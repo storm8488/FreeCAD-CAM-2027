@@ -76,6 +76,12 @@
   script en 26, rétablies ; commentaire « (libellé)) » du nouveau post grbl aplati. Suite sur le build
   hebdomadaire : 29 écarts → 6 (5 tests ignorés en 26 avec la raison : optimisations dont le code amont est
   réécrit). Suite 1.1.4 inchangée (303 tests OK, 2 échecs attendus).
+- **[T3]** **Projet rouvert dans une session neuve : recalculé par le code FreeCAD d'origine.** Les correctifs Fraiz
+  des stratégies FreeCAD (V-carving : morsure des coins et 25 min de calcul, poche dans un dessin, fusion des
+  faces, modèles maillés et Z constant parallèle) n'étaient posés qu'à la création d'une opération. Un projet 0.1.6
+  rouvert puis recalculé donnait un V-carving de 1 098 commandes au lieu de 4 366. Ils sont posés dès qu'un
+  document est reconnu comme projet (`Project.install_patches`) : les 20 stratégies du projet 0.1.6 se recalculent
+  à l'identique.
 - **[T3]** **Passe axiale nulle ou négative, profondeur démesurée : refusées au lieu de figer le calcul.** La poche
   Fraiz (`offsetpocket`) et l'ébauche sur brut (`stockrough`) bouclaient sans fin sur leurs niveaux avec une
   passe de 0 ou −2 mm (6 à 9 Go en moins de 30 s, plantage assuré) ; le contour Fraiz faisait une seule passe à
@@ -87,7 +93,8 @@
   pour l'adaptative et l'hélice (« Caught an unknown exception! »), intervalle d'échantillonnage 0 refusé pour la
   surface 3D et le Z constant (6 Go, plantage natif) ainsi qu'un échantillonnage estimé au-delà de 25 millions
   de points, marge de contour comprise (Z constant à 0,001 mm : 6,4 Go ; surface 3D à 0,0001 mm : plus de 300 s ;
-  marge de 10 000 mm : plantage natif), angle d'hélice d'entrée borné à 0,5–89° (0° : division par zéro dans la poche Fraiz).
+  marge de 10 000 mm : plantage natif), surépaisseur plus grande que le brut (ébauche 3D figée plus de 390 s),
+  chanfrein plus large que le rayon de l'outil (10 000 mm : coupe à Z −17 301), angle d'hélice d'entrée borné à 0,5–89° (0° : division par zéro dans la poche Fraiz).
 - **[T3]** **Processus de calcul parallèle figé : plus d'attente sans fin.** Un processus de niveaux de l'ébauche 3D
   est resté immobile 10 min pendant un test (1 s de processeur ; relancé seul, il finit en 1 s) et le calcul
   l'attendait sans limite. `project/workers.py` : un processus encore là 30 s + 4 × le temps du premier fini est

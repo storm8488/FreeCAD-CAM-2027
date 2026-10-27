@@ -392,6 +392,40 @@ class TestSaveReopen(_Robust):
         self.assertEqual([k for k in diff if k != "Op pocket2d"], [], "toolpaths changed after recomputing the reopened project")
         self.assertEqual({o.Label: proj.operation_state(o) for o in proj.operations()}, states)
 
+    def test_reopened_in_a_new_session_keeps_the_fraiz_patches(self):
+        """[T3-8] BLOQUANT : les correctifs Fraiz des stratégies FreeCAD n'étaient posés qu'à la création d'une
+        opération (``strategy_module``). Projet 0.1.6 rouvert dans une session neuve puis recalculé : V-carving
+        4 366 -> 1 098 commandes (code FreeCAD d'origine, morsure des coins revenue) ; de même la poche dans un
+        dessin, la fusion des faces, les modèles maillés et le Z constant parallèle. Rouvert et recalculé dans un
+        FreeCADCmd neuf : mêmes parcours, correctifs posés."""
+        import json
+        import subprocess
+
+        proj = all_ops_project("T3 new session", kinds=("vcarve", "pocket2d", "waterline", "adaptive"))
+        before = {k: len(v) for k, v in gcode_of(proj).items()}
+        path = os.path.join(self.tmp, "new-session.FCStd")
+        proj.save(path)
+        proj.close()
+        out = os.path.join(self.tmp, "new-session.json")
+        script = os.path.join(self.tmp, "new_session.py")
+        mod = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(script, "w", encoding="utf-8") as fp:
+            fp.write("import json, os, sys\nsys.path.insert(0, %r)\nimport FreeCAD\n"
+                     "FreeCAD.ConfigSet('SuppressRecomputeRequiredDialog', 'True')\n"
+                     "from cam2027.project.project import Project\n"
+                     "import Path.Op.Vcarve as V\n"
+                     "p = Project.open(%r)\n"
+                     "patched = bool(getattr(V.ObjectVcarve.buildMedialWires, 'cam2027_patched', False))\n"
+                     "[o.touch() for o in p.operations()]\np.compute()\n"
+                     "json.dump({'patched': patched, 'n': {o.Label: len(o.Path.Commands) for o in p.operations()}},"
+                     " open(%r, 'w'))\nos._exit(0)\n" % (mod, path, out))
+        exe = os.path.join(FreeCAD.getHomePath(), "bin", "FreeCADCmd.exe")
+        subprocess.run([exe, "-M", mod, script], timeout=900, capture_output=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        res = json.load(open(out))
+        self.assertTrue(res["patched"], "V-carving patch not installed after Project.open in a new session")
+        self.assertEqual(res["n"], before)
+
     @unittest.expectedFailure
     def test_pocket2d_recompute_is_deterministic(self):
         """[T3-4] MINEUR, ouvert, déjà en 0.1.6 (``3aa90b08``) : la poche dans un dessin (``Path.Op.PocketShape``)
@@ -586,7 +620,9 @@ class TestOtherLimits(_Robust):
                  ("helix", {"StepOver": 0}, "step over must be above 0"),
                  ("stockrough", {"Resolution": 0.0}, "resolution must be above 0"),
                  ("surface3d", {"SampleInterval": 0.0001}, "surface samples"),  # fuzz random-56 : > 300 s, 4,4 Go
-                 ("waterline", {"SampleInterval": 1.072, "BoundaryAdjustment": 10000.0}, "surface samples"))  # random-78 : plantage
+                 ("waterline", {"SampleInterval": 1.072, "BoundaryAdjustment": 10000.0}, "surface samples"),  # random-78 : plantage
+                 ("rough3d", {"StockToLeave": 1e6}, "larger than the stock"),  # random-244 : > 390 s
+                 ("chamfer", {"Width": 1e4}, "larger than the tool radius"))  # random-143 : coupe à Z -17 301
         for kind, params, text in cases:
             base, extra = base_for(kind, models)
             n = len(proj.doc.Objects)

@@ -577,6 +577,18 @@ def check_params(kind, params, op=None, bounds=None, tool_diameter=None):
         over = value("StepOver")
         if over is not None and over <= 0:
             raise UserError("{what}: the step over must be above 0 %", what=Msg(name))
+    if bounds:
+        size = max(bounds["length"], bounds["width"], bounds["height"])
+        for key in ("StockToLeave", "OffsetExtra", "ExtraOffset"):
+            leave = value(key) if key in (params or {}) and key in meta["params"] else None
+            if leave is not None and abs(leave) > size:  # 1 000 000 mm : ébauche 3D figée plus de 390 s (T3)
+                raise UserError("{what}: the stock to leave ({v} mm) is larger than the stock ({s} mm)",
+                                what=Msg(name), v="%g" % leave, s="%g" % size)
+    if kind == "chamfer" and tool_diameter and "Width" in (params or {}):
+        width = value("Width")
+        if width is not None and width > tool_diameter / 2.0 + 1e-6:  # 10 000 mm : coupe à Z -17 301 (T3)
+            raise UserError("{what}: the chamfer width ({w} mm) is larger than the tool radius ({r} mm)",
+                            what=Msg(name), w="%g" % width, r="%g" % (tool_diameter / 2.0))
     if kind == "stockrough" and "Resolution" in (params or {}):
         res = value("Resolution")
         if res is not None and res <= 0:  # 0 : la plus fine grille admise, plus de 150 s sur une petite pièce
