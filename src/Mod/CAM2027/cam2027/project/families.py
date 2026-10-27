@@ -36,7 +36,7 @@ STRATEGY_INFO = {
                  "selection": "One or more closed drawing contours.", "engine": "FreeCAD", "alternatives": ()},
     "contour2027": {"short": "Contour", "usage": "Follow the outside or the inside of a shape; cut-out with tabs, ramp entry and tangent arcs.",
                     "selection": "Nothing (outside of the part), faces, closed edges or drawing contours.",
-                    "engine": "CAM2027", "alternatives": ("profile",)},
+                    "engine": "Fraiz", "alternatives": ("profile",)},
     "profile": {"short": "Contour (FreeCAD engine)", "usage": "Follow the outside or the inside of a shape; cut-out with holding tags.",
                 "selection": "Nothing (outside of the part), edges, faces or drawing contours.", "engine": "FreeCAD", "alternatives": ()},
     "slot": {"short": "Slot", "usage": "One straight slot between two points or along an edge.",
