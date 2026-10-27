@@ -85,8 +85,9 @@
   (`stockrough.depth_levels`, au plus 2 000) et contrôle à l'ajout et dans l'éditeur (`operations.check_params`) :
   message clair, valeur non appliquée (le chanfrein à passe −2 mm montait aussi à 6 Go). Recouvrement 0 % refusé
   pour l'adaptative et l'hélice (« Caught an unknown exception! »), intervalle d'échantillonnage 0 refusé pour la
-  surface 3D et le Z constant (6 Go, plantage natif) ainsi qu'une grille du Z constant au-delà de 25 millions de
-  points (0,001 mm : 6,4 Go), angle d'hélice d'entrée borné à 0,5–89° (0° : division par zéro dans la poche Fraiz).
+  surface 3D et le Z constant (6 Go, plantage natif) ainsi qu'un échantillonnage estimé au-delà de 25 millions
+  de points, marge de contour comprise (Z constant à 0,001 mm : 6,4 Go ; surface 3D à 0,0001 mm : plus de 300 s ;
+  marge de 10 000 mm : plantage natif), angle d'hélice d'entrée borné à 0,5–89° (0° : division par zéro dans la poche Fraiz).
 - **[T3]** **Processus de calcul parallèle figé : plus d'attente sans fin.** Un processus de niveaux de l'ébauche 3D
   est resté immobile 10 min pendant un test (1 s de processeur ; relancé seul, il finit en 1 s) et le calcul
   l'attendait sans limite. `project/workers.py` : un processus encore là 30 s + 4 × le temps du premier fini est

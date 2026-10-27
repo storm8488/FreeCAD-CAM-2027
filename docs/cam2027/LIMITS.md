@@ -194,7 +194,7 @@ Statuts utilisés : **implémenté** / **testé automatiquement** / **vérifié 
 
 - Valeurs refusées à l'ajout et dans l'éditeur (nuit 3, T3) : passe axiale nulle ou négative, plus de
   2 000 passes de profondeur, recouvrement 0 % (adaptative, hélice), intervalle d'échantillonnage 0 (surface 3D,
-  Z constant), grille du Z constant au-delà de 25 millions de points. Les autres valeurs extrêmes passent à
+  Z constant), échantillonnage des finitions 3D estimé au-delà de 25 millions de points (marge de contour comprise). Les autres valeurs extrêmes passent à
   FreeCAD : surépaisseur énorme ou poche trop étroite = « aucun parcours valide » (raison brute dans le rapport
   seulement : « invalid extra count », « list index out of range »…) ; ébauche sur brut à résolution 0 ou
   0,01 mm = calcul de plusieurs minutes (arrêtable) ; gravure sans profondeur finale saisie = départ moins une

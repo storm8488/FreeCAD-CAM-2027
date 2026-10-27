@@ -584,7 +584,9 @@ class TestOtherLimits(_Robust):
                  ("chamfer", {"StepDown": -2.0}, "step down must be above 0"),
                  ("adaptive", {"StepOver": 0}, "step over must be above 0"),
                  ("helix", {"StepOver": 0}, "step over must be above 0"),
-                 ("stockrough", {"Resolution": 0.0}, "resolution must be above 0"))
+                 ("stockrough", {"Resolution": 0.0}, "resolution must be above 0"),
+                 ("surface3d", {"SampleInterval": 0.0001}, "surface samples"),  # fuzz random-56 : > 300 s, 4,4 Go
+                 ("waterline", {"SampleInterval": 1.072, "BoundaryAdjustment": 10000.0}, "surface samples"))  # random-78 : plantage
         for kind, params, text in cases:
             base, extra = base_for(kind, models)
             n = len(proj.doc.Objects)

@@ -337,7 +337,8 @@ class Project(object):
         preset = tool.preset(preset_id)
         values = preset.resolve(tool)
         params = opsmod.resolve_params(kind, tool, params)
-        opsmod.check_params(kind, params, bounds=self.stock_bounds())  # avant de créer quoi que ce soit : rien à défaire
+        # avant de créer quoi que ce soit : rien à défaire
+        opsmod.check_params(kind, params, bounds=self.stock_bounds(), tool_diameter=tool.geometry.diameter)
         base = sheetmod.expand_drawing_base(self.doc, kind, base)
         if index_deg is not None:
             index_deg = float(index_deg)
@@ -1110,7 +1111,12 @@ class Project(object):
             params = opsmod.resolve_params("threadmill", tool, params)
         if rec:
             # rien n'est appliqué si une valeur est refusée
-            opsmod.check_params(rec.get("kind"), params, op, self.stock_bounds() if self.has_job else None)
+            try:
+                tool = self.library.tool(rec["tool_id"])
+            except (KeyError, TypeError):  # outil absent de l'instantané (projet ancien) : pas d'estimation
+                tool = None
+            opsmod.check_params(rec.get("kind"), params, op, self.stock_bounds() if self.has_job else None,
+                                tool.geometry.diameter if tool is not None else None)
         ignored = opsmod.set_params(op, params)
         if rec is not None:
             merged = dict(rec.get("params", {}))

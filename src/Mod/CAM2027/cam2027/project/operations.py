@@ -539,18 +539,20 @@ _LAYERED = ("surface3d", "waterline")
 #: recouvrement 0 % refusé par FreeCAD avec une erreur brute (adaptative : « Caught an unknown exception! »,
 #: hélice : « Invalid value for parameter 'step_over' »)
 _STEP_OVER_REQUIRED = ("adaptive", "rough3d", "helix")
-#: échantillonnage OpenCamLib : intervalle 0 = 6 Go en 30 s (surface 3D) ou plantage (Z constant), 0,001 mm sur
-#: 86 x 66 mm = 6,4 Go (Z constant) ; au-delà de ce nombre de points de la grille du Z constant, refus
+#: échantillonnage OpenCamLib : intervalle 0 = 6 Go en 30 s (surface 3D) ou plantage (Z constant) ; 0,001 mm sur
+#: 86 x 66 mm = 6,4 Go (Z constant) ; 0,0001 mm = plus de 300 s et 4,4 Go (surface 3D) ; marge de contour de
+#: 10 000 mm = plantage natif (Z constant). Au-delà de ce nombre de points estimé (grille du Z constant, points des
+#: passes de la surface 3D), refus
 _SAMPLED = ("surface3d", "waterline")
-MAX_WATERLINE_SAMPLES = 25000000
+MAX_SAMPLES = 25000000
 
 
-def check_params(kind, params, op=None, bounds=None):
+def check_params(kind, params, op=None, bounds=None, tool_diameter=None):
     """Refuse avant de les appliquer les valeurs qui figent le calcul ou que FreeCAD rejette par une erreur Python
     brute (« float division by zero » pour une passe axiale nulle, T3) : passe axiale nulle ou négative, nombre de
     passes de profondeur démesuré (profondeur finale à -100 000 mm : 4 Go et plus de 150 s pour la poche). Les
     valeurs absentes de ``params`` sont lues sur ``op`` (modification), sinon non contrôlées (création) ; ``bounds`` :
-    brut (``stock_bounds``) pour estimer l'échantillonnage du Z constant."""
+    brut (``stock_bounds``) et ``tool_diameter`` pour estimer l'échantillonnage des finitions 3D."""
     from .stockrough import depth_levels
 
     meta = STRATEGIES.get(kind)
@@ -579,13 +581,19 @@ def check_params(kind, params, op=None, bounds=None):
         res = value("Resolution")
         if res is not None and res <= 0:  # 0 : la plus fine grille admise, plus de 150 s sur une petite pièce
             raise UserError("{what}: the resolution must be above 0 (now {s} mm)", what=Msg(name), s="%g" % res)
-    if kind in _SAMPLED and "SampleInterval" in (params or {}):
+    if kind in _SAMPLED and ("SampleInterval" in (params or {}) or "BoundaryAdjustment" in (params or {})):
         si = value("SampleInterval")
         if si is not None and si <= 0:
             raise UserError("{what}: the sample interval must be above 0 (now {s} mm)", what=Msg(name), s="%g" % si)
-        if si is not None and kind == "waterline" and bounds:
-            n = (bounds["length"] / si + 1) * (bounds["width"] / si + 1)  # grille de balayage OpenCamLib
-            if n > MAX_WATERLINE_SAMPLES:
+        if si is not None and bounds:
+            grow = 2.0 * max(0.0, value("BoundaryAdjustment") or 0.0)  # zone usinée grossie de chaque côté
+            length, width = bounds["length"] + grow, bounds["width"] + grow
+            if kind == "waterline":
+                n = (length / si + 1) * (width / si + 1)  # grille de balayage OpenCamLib
+            else:  # passes parallèles espacées du recouvrement, un point tous les ``si`` le long de chacune
+                over = (value("StepOver") or 100.0) / 100.0 * (tool_diameter or 1.0)
+                n = (max(length, width) / si + 1) * (min(length, width) / max(over, 1e-3) + 1)
+            if n > MAX_SAMPLES:
                 raise UserError("{what}: {n} surface samples with a {s} mm sample interval, increase the sample interval",
                                 what=Msg(name), n="%d" % n, s="%g" % si)
     step = value("StepDown") if "StepDown" in meta["params"] else None
