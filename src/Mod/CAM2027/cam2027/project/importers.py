@@ -35,6 +35,60 @@ def _new_objects(doc, before):
     return [o for o in doc.Objects if o.Name not in names]
 
 
+#: écart toléré entre deux bouts de traits pour les joindre (mm)
+JOIN_TOLERANCE = 1e-3
+
+
+def _edge_key(edge):
+    """Clé d'une arête indépendante de son sens (milieu, longueur) : retrouve l'objet d'origine après
+    ``Part.sortEdges``, qui peut retourner des copies retournées."""
+    a, b = edge.ParameterRange
+    mid = edge.valueAt((a + b) / 2.0)
+    return (round(mid.x, 4), round(mid.y, 4), round(mid.z, 4), round(edge.Length, 4))
+
+
+def join_line_chains(doc, objects):
+    """DXF : chaque entité LINE / ARC arrive en objet d'une seule arête ; un rectangle dessiné en 4 traits n'était
+    donc pas un contour (contour en échec, sans message, T2). Les traits bout à bout sont réunis en un fil (fermé
+    s'il se referme) ; les traits isolés et les autres objets restent tels quels. Retourne la liste des objets."""
+    import Part
+
+    singles = [o for o in objects if o.TypeId == "Part::Feature" and not o.Shape.isNull() and not o.Shape.Faces
+               and len(o.Shape.Edges) == 1 and not o.Shape.Edges[0].isClosed()]
+    if len(singles) < 2:
+        return objects
+    by_key = {}
+    for o in singles:
+        by_key.setdefault(_edge_key(o.Shape.Edges[0]), []).append(o)
+    try:
+        groups = Part.sortEdges([o.Shape.Edges[0] for o in singles], JOIN_TOLERANCE)
+    except Exception:
+        return objects
+    out = [o for o in objects if o not in singles]
+    for group in groups:
+        sources = [by_key.get(_edge_key(e), [None]).pop(0) if by_key.get(_edge_key(e)) else None for e in group]
+        if len(group) < 2 or None in sources:
+            out.extend(o for o in sources if o is not None)
+            continue
+        try:
+            wire = Part.Wire(group)
+        except Exception:
+            out.extend(sources)
+            continue
+        joined = doc.addObject("Part::Feature", sources[0].Name + "_joined")
+        joined.Shape = wire
+        joined.Label = sources[0].Label
+        for parent in sources[0].InList:  # calque du DXF : le fil reste dans le même groupe
+            if parent.isDerivedFrom("App::DocumentObjectGroup"):
+                parent.addObject(joined)
+        for o in sources:
+            doc.removeObject(o.Name)
+        out.append(joined)
+    out.extend(o for left in by_key.values() for o in left)  # arête non retrouvée : objet gardé tel quel
+    doc.recompute()
+    return out
+
+
 def import_file(doc, path, label=None):
     if not os.path.isfile(path):
         raise FileNotFoundError(path)
@@ -104,6 +158,8 @@ def import_file(doc, path, label=None):
                 pass
     doc.recompute()
     objects = _new_objects(doc, before)
+    if ext == ".dxf":
+        objects = join_line_chains(doc, objects)
     warnings = []
     if not objects:
         warnings.append(Msg("no object created from {file}", file=os.path.basename(path)))

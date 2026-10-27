@@ -76,6 +76,50 @@ class TestDxfDialog(unittest.TestCase):
             self.assertEqual(self.grp.GetBool("dxfShowDialog", not user_choice), user_choice)
 
 
+#: rectangle en 4 LINE (export courant d'un logiciel de CAO), un trait isolé, un cercle
+DXF_LINES = "0\nSECTION\n2\nENTITIES\n" + "".join(
+    "0\nLINE\n8\n0\n10\n%s\n20\n%s\n30\n0.0\n11\n%s\n21\n%s\n31\n0.0\n" % seg
+    for seg in ((0, 0, 60, 0), (60, 0, 60, 40), (0, 40, 60, 40), (0, 40, 0, 0), (100, 0, 140, 0))) + \
+    "0\nCIRCLE\n8\n0\n10\n90.0\n20\n20.0\n30\n0.0\n40\n12.0\n0\nENDSEC\n0\nEOF\n"
+
+
+class TestDxfLines(unittest.TestCase):
+    """Un rectangle DXF en 4 traits devient un contour fermé (vu en échec : 4 objets d'une arête, contour en
+    échec sans message dans t2-imports) ; le trait isolé et le cercle restent tels quels."""
+
+    def setUp(self):
+        self.doc = FreeCAD.newDocument("T2DxfLines")
+        fd, self.path = tempfile.mkstemp(suffix=".dxf")
+        with os.fdopen(fd, "w", encoding="utf-8") as fp:
+            fp.write(DXF_LINES)
+
+    def tearDown(self):
+        FreeCAD.closeDocument(self.doc.Name)
+        os.remove(self.path)
+
+    def test_rectangle_of_lines_is_one_closed_contour(self):
+        res = importers.import_file(self.doc, self.path)
+        shapes = [o.Shape for o in res.objects if getattr(o, "Shape", None) is not None and o.Shape.Edges]
+        closed = [s for s in shapes if len(s.Edges) == 4 and s.Wires and s.Wires[0].isClosed()]
+        self.assertEqual(len(closed), 1, [(len(s.Edges), [w.isClosed() for w in s.Wires]) for s in shapes])
+        self.assertAlmostEqual(closed[0].BoundBox.XLength, 60.0, places=6)
+        singles = sorted(round(s.Edges[0].Length, 3) for s in shapes if len(s.Edges) == 1)
+        self.assertEqual(singles, [40.0, round(2 * 3.141592653589793 * 12, 3)])
+        self.assertEqual(sum(len(s.Edges) for s in shapes), 6)  # rien de perdu
+        names = {o.Name for o in self.doc.Objects}
+        self.assertTrue(all(o.Name in names for o in res.objects))
+
+    def test_join_keeps_unconnected_lines(self):
+        import Part
+
+        a = self.doc.addObject("Part::Feature", "A")
+        a.Shape = Part.makeLine((0, 0, 0), (10, 0, 0))
+        b = self.doc.addObject("Part::Feature", "B")
+        b.Shape = Part.makeLine((20, 0, 0), (30, 0, 0))
+        out = importers.join_line_chains(self.doc, [a, b])
+        self.assertEqual(sorted(o.Name for o in out), ["A", "B"])
+
+
 @unittest.skipIf(_app() is None, "no offscreen Qt application in FreeCADCmd")
 class TestOperationListKeys(unittest.TestCase):
     def setUp(self):
