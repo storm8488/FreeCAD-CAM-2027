@@ -8,7 +8,8 @@
   - liste des opérations au clavier : Entrée ouvre l'opération, Suppr la supprime (avec la question, par la
     suppression du projet et non celle de FreeCAD) ; « Recalculer les parcours » sur sa propre ligne (libellé
     coupé en français) ; à 1366 × 768, les boutons Modifier / Supprimer / Recalculer d'Usiner ne passent plus
-    sous le bord du navigateur (la pile des espaces prenait la hauteur de Dessiner) ;
+    sous le bord du navigateur (la pile des espaces prenait la hauteur de Dessiner), ni ceux d'« Organiser » dans
+    Dessiner (la liste des vecteurs n'impose plus sa hauteur) ;
   - éditeur à 150 % : montrer une section ne décale plus le contenu vers la gauche (début des libellés coupé) ;
     les lignes longues des réglages se replient (libellé au-dessus du champ) ;
   - import DXF : plus de boîte « Importation des fichiers DXF » de FreeCAD au premier import (modale, et

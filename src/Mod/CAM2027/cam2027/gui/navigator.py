@@ -235,6 +235,10 @@ class Navigator(QtWidgets.QWidget):
         self.vectors.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         self.vectors.itemSelectionChanged.connect(self._select_vectors)
         self.vectors.itemDoubleClicked.connect(lambda _i: _run("CAM2027_EditVector"))
+        # la liste prend la place qui reste, sans imposer sa hauteur « naturelle » (~190 px) : à 1366 × 768, les
+        # boutons « Organiser » passaient sous le bord (T2)
+        self.vectors.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Ignored)
+        self.vectors.setMinimumHeight(72)
         lay.addWidget(self.vectors, 1)
         self.draw_groups = {}
         for title, items in (
