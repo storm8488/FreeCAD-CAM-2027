@@ -123,18 +123,20 @@ class HoleCommand(object):
         if not proj.has_job:
             commands._warn(tr("Define the stock and fixture first (this creates the job)."))
             return
-        dlg = HoleDialog(proj, FreeCADGui.getMainWindow())
-        if commands.exec_dialog(dlg) != QtWidgets.QDialog.Accepted:
-            return
-        made = []
-        try:
-            with undo.transaction(FreeCAD.ActiveDocument, tr(self.text)):
-                with commands.busy(tr("Computing the toolpaths...")):
-                    made = dlg.apply()  # outils FreeCAD (bibliothèque) créés ici
-                    proj.compute()
-        except Exception as exc:
-            commands._warn(tr("Operation failed: {error}", error=tr_msg(exc)))
-            return
-        commands._after_change()
-        lines = [tr("{n} drilling operation(s) added.", n=len(made))] + [tr_msg(n) for n in dlg.notes]
-        commands._info("\n".join(lines))
+        from . import dialogpage
+
+        def work(dlg):
+            made = []
+            try:
+                with undo.transaction(FreeCAD.ActiveDocument, tr(self.text)):
+                    with commands.busy(tr("Computing the toolpaths...")):
+                        made = dlg.apply()  # outils FreeCAD (bibliothèque) créés ici
+                        proj.compute()
+            except Exception as exc:
+                commands._warn(tr("Operation failed: {error}", error=tr_msg(exc)))
+                return
+            commands._after_change()
+            lines = [tr("{n} drilling operation(s) added.", n=len(made))] + [tr_msg(n) for n in dlg.notes]
+            commands._info("\n".join(lines))
+
+        dialogpage.run(HoleDialog(proj, None), work, doc=proj.doc)

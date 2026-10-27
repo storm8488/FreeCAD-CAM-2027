@@ -174,18 +174,20 @@ class PatternCommand(object):
             commands._warn(tr("Add an operation first."))
             return
         sel = [s.Object for s in FreeCADGui.Selection.getSelectionEx() if s.Object.Document.Name == proj.doc.Name]
-        dlg = PatternDialog(proj, FreeCADGui.getMainWindow(), selected=sel)
-        if commands.exec_dialog(dlg) != QtWidgets.QDialog.Accepted:
-            return
-        try:
-            with undo.transaction(FreeCAD.ActiveDocument, tr(self.text)):
-                made = dlg.apply()
-                with commands.busy(tr("Computing the toolpaths...")):
-                    proj.compute()
-        except Exception as exc:
-            commands._warn(tr("Operation failed: {error}", error=tr_msg(exc)))
-            return
-        commands._after_change()
-        if made:
-            commands._info(tr("{n} operation(s) repeated; tool changes: {t}.", n=len(made),
-                              t=patterns.tool_changes(proj)))
+        from . import dialogpage
+
+        def work(dlg):
+            try:
+                with undo.transaction(FreeCAD.ActiveDocument, tr(self.text)):
+                    made = dlg.apply()
+                    with commands.busy(tr("Computing the toolpaths...")):
+                        proj.compute()
+            except Exception as exc:
+                commands._warn(tr("Operation failed: {error}", error=tr_msg(exc)))
+                return
+            commands._after_change()
+            if made:
+                commands._info(tr("{n} operation(s) repeated; tool changes: {t}.", n=len(made),
+                                  t=patterns.tool_changes(proj)))
+
+        dialogpage.run(PatternDialog(proj, None, selected=sel), work, doc=proj.doc)

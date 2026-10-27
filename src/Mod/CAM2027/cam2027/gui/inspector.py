@@ -74,11 +74,80 @@ class Page(QtWidgets.QWidget):
         if cancel:
             self.cancel_button = QtWidgets.QPushButton(cancel)
             self.cancel_button.clicked.connect(self.reject)
+            self.cancel_button.setToolTip(tr("Esc"))
             row.addWidget(self.cancel_button)
         if extra or cancel:
             col.addLayout(row)
+        self.primary_button.setToolTip(tr("Enter"))
+        keys = QtWidgets.QLabel(tr("Enter: {action} · Esc: cancel", action=primary) if cancel else tr("Enter: {action}", action=primary))
+        keys.setWordWrap(True)
+        keys.setObjectName("pageKeys")
+        theme.set_role(keys, "muted")
+        col.addWidget(keys)
         self.outer.addWidget(bar)
         return bar
+
+    # -- clavier : Échap annule, Entrée applique (le bouton qui a le focus garde Entrée pour lui) ---------------
+
+    def keyPressEvent(self, event):
+        if self.handle_key(event):
+            return
+        super(Page, self).keyPressEvent(event)
+
+    def handle_key(self, event):
+        """Échap / Entrée remontés d'un champ de la page ; True si traité."""
+        key = event.key()
+        mods = event.modifiers() & ~(QtCore.Qt.KeypadModifier | QtCore.Qt.ControlModifier)
+        if key == QtCore.Qt.Key_Escape and not mods:
+            self.request_cancel()
+            return True
+        if key in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter) and not mods:
+            focus = QtWidgets.QApplication.focusWidget()
+            if focus is not None and not self.isAncestorOf(focus):
+                focus = None
+            if isinstance(focus, QtWidgets.QAbstractButton) and focus is not self.primary_button and focus.isEnabled():
+                focus.click()
+                return True
+            if isinstance(focus, (QtWidgets.QPlainTextEdit, QtWidgets.QTextEdit)) and \
+                    not event.modifiers() & QtCore.Qt.ControlModifier:
+                return False  # retour à la ligne ; Ctrl+Entrée applique
+            if self.primary_button is not None and self.primary_button.isVisible() and self.primary_button.isEnabled():
+                self.primary_button.click()
+                return True
+        return False
+
+    def request_cancel(self):
+        """Échap : comme la croix du panneau (question si des champs ont changé)."""
+        holder = self.parent()
+        while holder is not None and not isinstance(holder, Inspector):
+            holder = holder.parent()
+        if holder is not None and holder.page is self:
+            holder.close_page()
+        else:
+            self.reject()
+
+    def showEvent(self, event):
+        super(Page, self).showEvent(event)
+        if not getattr(self, "_focused", False):  # premier champ prêt au clavier
+            self._focused = True
+            QtCore.QTimer.singleShot(0, self._focus_first)
+
+    def _focus_first(self):
+        try:
+            target = self.first_field()
+        except RuntimeError:
+            return
+        if target is not None:
+            target.setFocus(QtCore.Qt.TabFocusReason)
+
+    def first_field(self):
+        for w in self.findChildren(QtWidgets.QWidget):
+            if w.isVisibleTo(self) and w.isEnabled() and int(w.focusPolicy()) & int(QtCore.Qt.TabFocus) and \
+                    isinstance(w, (QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox, QtWidgets.QLineEdit,
+                                   QtWidgets.QAbstractButton, QtWidgets.QAbstractItemView, QtWidgets.QPlainTextEdit)) and \
+                    not isinstance(w.parent(), (QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox)):
+                return w
+        return None
 
     # -- cycle de vie --------------------------------------------------------------------------------
 
@@ -128,7 +197,7 @@ class Inspector(QtWidgets.QWidget):
         hl.addWidget(self.title, 1)
         self.close_button = QtWidgets.QToolButton()
         self.close_button.setText("✕")
-        self.close_button.setToolTip(tr("Close this panel"))
+        self.close_button.setToolTip(tr("Close this panel (Esc)"))
         self.close_button.setAutoRaise(True)
         self.close_button.clicked.connect(self.close_page)
         hl.addWidget(self.close_button)
@@ -223,3 +292,4 @@ def _ask(box):
         return ask_hook(box)
     box.exec() if hasattr(box, "exec") else box.exec_()
     return box.clickedButton()
+

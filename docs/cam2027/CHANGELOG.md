@@ -2,6 +2,15 @@
 
 ## Non publié
 
+- **[D4] Fonctions secondaires dans le panneau de tâche** (`gui/dialogpage.py`, `inspector.py`). Recto-verso,
+  imbrication, incrustation, usinage rotatif et gravure enroulée, motif, relief, dessin (texte, formes, décalage,
+  combinaison, miroir, copies circulaires, nœuds), zones interdites, perçage intelligent, palpage, projection,
+  fond plat, vectorisation, Photo V-Carve, moulure, cannelures, texture et prisme s'ouvrent comme pages du
+  panneau de tâche au lieu de fenêtres modales : mêmes champs et même validation, bouton principal grisé tant
+  que le OK du dialogue l'était, formulaire replié pour un panneau de 360 px, une étape d'annulation par
+  application. **Clavier** sur toutes les pages : Entrée applique (le bouton qui a le focus garde Entrée),
+  Échap annule (question si des champs ont changé), premier champ prêt à la saisie, raccourcis écrits sous les
+  boutons. Reste modale : la comparaison des opérations (tableau large).
 - **Refonte UX/UI : une organisation métier unique** (`gui/shell.py`, `navigator.py`, `inspector.py`, `addop.py`,
   `preparepages.py`, `exportpage.py`, `opeditor.py`, `project/families.py`). Barre des espaces en haut
   (identité, projet et état d'enregistrement, Nouveau / Ouvrir / Enregistrer / Annuler / Rétablir / Cadrer,

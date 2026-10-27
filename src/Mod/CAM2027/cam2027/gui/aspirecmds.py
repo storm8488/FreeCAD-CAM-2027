@@ -114,11 +114,13 @@ class TraceBitmap(base._Base):
         path = _image_path(tr("Trace bitmap"))
         if not path:
             return
-        res = base._sheet_dialog(proj, "TraceBitmapDialog", path=path)
-        if res:
-            obj, n = res
-            base._info(tr("{n} closed outline(s) traced in {name}.", n=n, name=obj.Label))
-            FreeCADGui.SendMsgToActiveView("ViewFit")
+        base._sheet_dialog(proj, "TraceBitmapDialog", then=self.finish, path=path)
+
+    @staticmethod
+    def finish(res):
+        obj, n = res
+        base._info(tr("{n} closed outline(s) traced in {name}.", n=n, name=obj.Label))
+        FreeCADGui.SendMsgToActiveView("ViewFit")
 
 
 class PhotoVCarve(base._Base):
@@ -137,11 +139,13 @@ class PhotoVCarve(base._Base):
         path = _image_path(tr("Photo V-carve"))
         if not path:
             return
-        op = base._sheet_dialog(proj, "PhotoVCarveDialog", path=path)
-        if op:
-            op, rec = op
-            base._info(tr("{name}: {n} moves, lines every {s} mm.", name=op.Label, n=len(op.Path.Commands),
-                          s="%.3f" % rec["params"]["spacing"]))
+        base._sheet_dialog(proj, "PhotoVCarveDialog", then=self.finish, path=path)
+
+    @staticmethod
+    def finish(res):
+        op, rec = res
+        base._info(tr("{name}: {n} moves, lines every {s} mm.", name=op.Label, n=len(op.Path.Commands),
+                      s="%.3f" % rec["params"]["spacing"]))
 
 
 class SetupSheetPdf(base._Base):
@@ -195,10 +199,12 @@ class _DecorCommand(base._Base):
             base._warn(tr("Define the stock and fixture first (this creates the job)."))
             return
         sel = [s.Object for s in FreeCADGui.Selection.getSelectionEx() if s.Object.Document.Name == proj.doc.Name]
-        res = base._sheet_dialog(proj, self.dialog, selected=sel)
-        if res:
-            op, _rec = res
-            base._info(tr("{name}: {n} moves.", name=op.Label, n=len(op.Path.Commands)))
+        base._sheet_dialog(proj, self.dialog, then=self.finish, selected=sel)
+
+    @staticmethod
+    def finish(res):
+        op, _rec = res
+        base._info(tr("{name}: {n} moves.", name=op.Label, n=len(op.Path.Commands)))
 
 
 class Moulding(_DecorCommand):

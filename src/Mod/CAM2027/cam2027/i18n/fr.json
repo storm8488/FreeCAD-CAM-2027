@@ -1905,5 +1905,10 @@
   "Summary": "Récapitulatif",
   "G-code": "G-code",
   "Summary before export, checks, G-code preview, setup sheet": "Récapitulatif avant export, contrôles, aperçu du G-code, fiche de réglage",
-  "Material check outdated: the toolpaths changed": "Contrôle matière périmé : les parcours ont changé"
+  "Material check outdated: the toolpaths changed": "Contrôle matière périmé : les parcours ont changé",
+  "Close this panel (Esc)": "Fermer ce panneau (Échap)",
+  "Esc": "Échap",
+  "Enter": "Entrée",
+  "Enter: {action} · Esc: cancel": "Entrée : {action} · Échap : annuler",
+  "Enter: {action}": "Entrée : {action}"
 }

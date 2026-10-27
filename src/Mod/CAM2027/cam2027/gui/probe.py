@@ -144,15 +144,17 @@ class ProbeCommand(object):
         if not proj.has_job:
             commands._warn(tr("Define the stock and fixture first (this creates the job)."))
             return
-        dlg = ProbeDialog(proj, FreeCADGui.getMainWindow())
-        if commands.exec_dialog(dlg) != QtWidgets.QDialog.Accepted:
-            return
-        try:
-            with undo.transaction(FreeCAD.ActiveDocument, tr(self.text)):
-                op = dlg.apply()
-                proj.compute()
-        except Exception as exc:
-            commands._warn(tr("Operation failed: {error}", error=tr_msg(exc)))
-            return
-        commands._after_change()
-        commands._info(tr("{name} added at the start of the program.", name=op.Label))
+        from . import dialogpage
+
+        def work(dlg):
+            try:
+                with undo.transaction(FreeCAD.ActiveDocument, tr(self.text)):
+                    op = dlg.apply()
+                    proj.compute()
+            except Exception as exc:
+                commands._warn(tr("Operation failed: {error}", error=tr_msg(exc)))
+                return
+            commands._after_change()
+            commands._info(tr("{name} added at the start of the program.", name=op.Label))
+
+        dialogpage.run(ProbeDialog(proj, None), work, doc=proj.doc)
