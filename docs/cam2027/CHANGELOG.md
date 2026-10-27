@@ -2,6 +2,10 @@
 
 ## Non publié
 
+- **[T5]** Postprocesseurs `fanuc`, `fangling`, `KineticNCBeamicon2`, `wedm` : après la fermeture d'un projet,
+  l'export d'un autre projet échouait (« deleted object ») jusqu'au redémarrage (liste partagée de FreeCAD 1.1 qui
+  gardait les jobs fermés). Liste vidée avant chaque export.
+
 - **[T5]** Argument de postprocesseur mal tapé (« --precison=3 ») ou manquant (post `snapmaker` sans
   `--machine`), ou `--help` : argparse appelait `sys.exit`, et Fraiz se fermait sans enregistrer au clic sur
   Aperçu ou Exporter. Message à la place (« argument inconnu … (voir le champ Arguments) »), rien n'est écrit.

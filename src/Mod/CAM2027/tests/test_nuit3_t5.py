@@ -92,3 +92,29 @@ class TestPostArguments(unittest.TestCase):
         text, analysis, issues = self.proj.preview_gcode("grbl", "--no-show-editor --precision=3")
         self.assertIn("G21", text)
         self.assertFalse([m for lvl, m in issues if lvl == "error"], issues)
+
+
+class TestPostAfterClosedProject(unittest.TestCase):
+    """Problème T5-2 (MAJEUR) : ``Path.Post.Processor._TempObject.InList`` est une liste de classe, partagée par tous
+    les exports de la session (chaque export y ajoute son job). Après la fermeture d'un projet, son job supprimé reste
+    en tête : les posts qui cherchent le job par ``findParentJob(objectslist[0])`` (fanuc, fangling,
+    KineticNCBeamicon2, wedm) levaient ``ReferenceError`` jusqu'au redémarrage de Fraiz."""
+
+    def test_fanuc_after_closing_a_project(self):
+        tmp = tempfile.mkdtemp(prefix="fraiz-t5-")
+        try:
+            first = _plate_project(tmp)
+            exportmod.postprocess(first.job, "fanuc", "--no-show-editor")
+            first.close()
+            second = _plate_project(tmp)
+            try:
+                for post in ("fanuc", "fangling", "KineticNCBeamicon2"):
+                    sections = exportmod.postprocess(second.job, post, "--no-show-editor")
+                    self.assertIn("G1", "".join(g for _n, g in sections), post)
+                from Path.Post import Processor
+
+                self.assertLessEqual(len(getattr(Processor, "_TempObject").InList), 1)
+            finally:
+                second.close()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)

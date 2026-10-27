@@ -76,6 +76,20 @@ def _identity_placement_passthrough():
         PathUtils.getPathWithPlacement = original
 
 
+def _forget_closed_jobs():
+    """FreeCAD 1.1 : ``Path.Post.Processor._TempObject.InList`` est une liste de classe où chaque export ajoute son
+    job, jamais vidée. Après la fermeture d'un projet, son job supprimé reste en tête et les posts qui cherchent le
+    job par ``findParentJob(objectslist[0])`` (fanuc, fangling, KineticNCBeamicon2, wedm) levaient
+    ``ReferenceError`` jusqu'au redémarrage. Vidée avant chaque export (aucun fichier FreeCAD modifié)."""
+    try:
+        from Path.Post import Processor
+    except ImportError:  # pragma: no cover
+        return
+    in_list = getattr(getattr(Processor, "_TempObject", None), "InList", None)
+    if isinstance(in_list, list):
+        del in_list[:]
+
+
 @contextlib.contextmanager
 def _post_arguments_guard(job):
     """Les postprocesseurs lisent leurs arguments avec argparse, qui appelle ``sys.exit(2)`` sur un argument mal
@@ -116,6 +130,7 @@ def postprocess(job, post_name=None, post_args=None):
         job.PostProcessorArgs = post_args
     if not job.PostProcessor:
         raise UserError("no post-processor selected")
+    _forget_closed_jobs()
     with _post_arguments_guard(job):
         processor = PostProcessorFactory.get_post_processor(job, job.PostProcessor)
         if processor is None:
