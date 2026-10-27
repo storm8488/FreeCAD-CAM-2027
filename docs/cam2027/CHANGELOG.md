@@ -2,6 +2,18 @@
 
 ## Non publié
 
+- **[T2] Interface éprouvée comme un utilisateur** (nuit de tests 3) :
+  - l'éditeur d'opération ouvert suit Ctrl+Z / Ctrl+Y (il gardait la valeur annulée, que le prochain
+    « Appliquer » remettait en silence) ; le focus clavier reste où il était ;
+  - liste des opérations au clavier : Entrée ouvre l'opération, Suppr la supprime (avec la question, par la
+    suppression du projet et non celle de FreeCAD) ; « Recalculer les parcours » sur sa propre ligne (libellé
+    coupé en français) ; à 1366 × 768, les boutons Modifier / Supprimer / Recalculer d'Usiner ne passent plus
+    sous le bord du navigateur (la pile des espaces prenait la hauteur de Dessiner) ;
+  - import DXF : plus de boîte « Importation des fichiers DXF » de FreeCAD au premier import (modale, et
+    « Annuler » n'importait rien) ; les traits bout à bout sont réunis en un contour (un rectangle exporté en
+    4 lignes n'était pas un contour : le contour échouait sans message) ;
+  - scénarios `t2-journey`, `t2-imports`, `t2-keyboard` (`tests/gui_scenarios_t2.py`) en français et en anglais,
+    à 100 et 150 %, tests `test_nuit3_t2`.
 - **Nouveau nom : Fraiz** (anciennement CAM2027). Nouveau symbole (le Z est un parcours d'outil, le point
   orange la fraise) rendu depuis `Resources/icons/CAM2027.svg` par `scripts/make-branding.py` : logos clair /
   sombre, écran de démarrage, icône. Nom affiché dans le titre, les menus, les dialogues, l'accueil, la fiche de

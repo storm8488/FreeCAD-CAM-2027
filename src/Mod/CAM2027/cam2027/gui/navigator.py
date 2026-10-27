@@ -401,7 +401,13 @@ class Navigator(QtWidgets.QWidget):
 
     def set_space(self, key):
         self.space = key if key in self.SPACES else "prepare"
+        # la pile prend la hauteur minimale de sa page la plus haute (Dessiner) : à 1366 × 768, les boutons
+        # Modifier / Supprimer / Recalculer d'Usiner passaient sous le bord (T2) ; les pages cachées ne comptent plus
+        for k, page in self.pages.items():
+            policy = QtWidgets.QSizePolicy.Preferred if k == self.space else QtWidgets.QSizePolicy.Ignored
+            page.setSizePolicy(policy, policy)
         self.stack.setCurrentWidget(self.pages[self.space])
+        self.stack.updateGeometry()
         self.summary.setVisible(self.space != "prepare" and state.active_project() is not None)
         if self.space == "draw" and self._vectors_dirty:
             self._refresh_vectors(state.active_project())

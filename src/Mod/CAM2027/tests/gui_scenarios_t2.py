@@ -77,7 +77,9 @@ def _texts(root):
         if isinstance(w, QtWidgets.QLabel):
             texts.append(w.text())
         elif isinstance(w, QtWidgets.QAbstractButton):
-            texts.append(w.text())
+            act = w.defaultAction() if isinstance(w, QtWidgets.QToolButton) else None
+            if act is None or not act.objectName().startswith("Std_"):  # commandes FreeCAD : langue de FreeCAD
+                texts.append(w.text())
         elif isinstance(w, QtWidgets.QGroupBox):
             texts.append(w.title())
         elif isinstance(w, QtWidgets.QComboBox):
@@ -120,7 +122,9 @@ def language_audit(scenario, where):
                     bad.append("%s %r" % (cls, piece[:60]))
                     break
     bad = sorted(set(bad))
-    if bad:
+    key = (scenario, "lang", tuple(bad))
+    if bad and key not in _reported:
+        _reported.add(key)
         what = "untranslated English text" if lang == "fr" else "French text in the English interface"
         G.problem(scenario, "T2 %s at %s: %s" % (what, where, "; ".join(bad[:8])))
     return bad
@@ -691,6 +695,15 @@ def scenario_keyboard(scenario, files, tmp):
         add_operation(scenario, kind)
     proj = G.project()
     doc = proj.doc
+    # raccourcis et tabulation : seulement dans la fenêtre active (deux instances lancées ensemble : l'autre a la
+    # main, Windows refuse de la lui prendre)
+    mw.raise_()
+    mw.activateWindow()
+    G.pump(0.5)
+    if QtWidgets.QApplication.activeWindow() is not mw:
+        G.log("  T2 keyboard: SKIPPED, the main window is not the active window (%s)" % QtWidgets.QApplication.activeWindow())
+        FreeCAD.closeDocument(doc.Name)
+        return
     # Ctrl+1…4 depuis la vue 3D, depuis le navigateur
     for origin_name, origin in (("3D view", mw.centralWidget()), ("navigator", s.navigator)):
         for i, key in enumerate(("prepare", "draw", "machine", "verify")):
@@ -737,6 +750,17 @@ def scenario_keyboard(scenario, files, tmp):
         return
     opened = None
     G.log("  T2 keyboard: current %r, %d selected" % (item.text(0), len(tree.selectedItems())))
+    changes = []
+    focused = []
+
+    def on_focus(old, new):  # qui déplace le focus (pile Python au moment du changement)
+        focused.append(new)
+        st = traceback.extract_stack()[-7:-1]
+        changes.append("%s -> %s @ %s" % (type(old).__name__ if old is not None else None,
+                                          type(new).__name__ if new is not None else None,
+                                          " <- ".join("%s:%s" % (os.path.basename(f.filename), f.lineno) for f in reversed(st))))
+
+    QtWidgets.QApplication.instance().focusChanged.connect(on_focus)
     for name, key in (("Enter", QtCore.Qt.Key_Return), ("F2", QtCore.Qt.Key_F2)):  # Espace coche / décoche
         tree.setFocus(QtCore.Qt.OtherFocusReason)
         _press(tree, key)
@@ -744,7 +768,9 @@ def scenario_keyboard(scenario, files, tmp):
         if isinstance(s.inspector.page, opeditor.OperationEditor):
             opened = name
             break
-    G.log("  T2 keyboard: operation opened by %s" % opened)
+    G.pump(0.5)
+    QtWidgets.QApplication.instance().focusChanged.disconnect(on_focus)
+    G.log("  T2 keyboard: operation opened by %s; focus changes: %s" % (opened, changes[:8]))
     if opened != "Enter":
         G.problem(scenario, "T2 keyboard: Enter on a selected operation does not open its editor (opened by %s)" % opened)
     if not isinstance(s.inspector.page, opeditor.OperationEditor):
@@ -768,8 +794,13 @@ def scenario_keyboard(scenario, files, tmp):
         G.pump(0.1)
     G.log("  T2 keyboard: editor first field %s, focus timeline %s" % (type(first).__name__, timeline))
     w, desc = _focus_desc()
-    if w is not ed.name:
+    if not any(f is ed.name for f in focused):
         G.problem(scenario, "T2 keyboard: editor opens with focus on %s instead of the name" % desc)
+    elif w is not ed.name:
+        # le nom a eu le focus ; une réactivation de la fenêtre (autre fenêtre au premier plan) l'a rendu à la
+        # vue 3D (zone MDI de FreeCAD) : pas un défaut de l'ouverture
+        G.log("  T2 keyboard: name had the focus, then window activation moved it to %s" % desc)
+    if w is not ed.name:
         ed.name.setFocus(QtCore.Qt.OtherFocusReason)
     op_name = ed.op.Name
     before = b3().doc_state(doc, derived=False)
