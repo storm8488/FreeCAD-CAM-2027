@@ -32,6 +32,21 @@
   raccourci « Fraiz ». Identifiants internes inchangés (module `CAM2027`, commandes `CAM2027_*`, dossier de
   réglages `%APPDATA%\CAM2027`, bibliothèques `.cam2027tools`) : projets, réglages et bibliothèques des testeurs
   restent lus tels quels. Le dépôt GitHub garde son nom tant qu'il n'est pas renommé.
+- **[T6] Installation et désinstallation sûres.** `install-shortcut.ps1` retire l'ancien raccourci « CAM2027 »
+  devenu mort après la mise à jour (il visait `bin\CAM2027.exe`, absent de la distribution Fraiz) ; un raccourci
+  « CAM2027 » qui vise autre chose est laissé. `uninstall.ps1` sauvegarde la bibliothèque de chaque profil dans
+  son propre sous-dossier (les deux profils ont un `library.cam2027tools` : le second écrasait le premier dans la
+  sauvegarde, puis les deux profils étaient supprimés) et s'arrête à la première erreur. Les deux scripts
+  prennent leurs dossiers en paramètres (`-ShortcutDirs`, `-Profiles`, `-Backup`, séparés par « ; ») et
+  refusent un paramètre inconnu (`[CmdletBinding()]` ; avant, il était ignoré en silence et le script agissait
+  sur le vrai Bureau). Tests `test_nuit3_t6.py`, lancés sur des dossiers temporaires.
+- **[T6] Mémoire engagée au démarrage divisée par 7.** Dans Fraiz autonome, `import numpy` réservait un tampon
+  OpenBLAS par cœur : 3 003 Mo de mémoire engagée par processus sur 24 cœurs (Fraiz.exe comme FraizCmd.exe),
+  assez pour faire échouer des allocations (« Not enough memory available ») quand plusieurs instances tournent.
+  `Init.py` limite OpenBLAS à 4 fils avant le premier import (`standalone.limit_blas_threads`) : 435 Mo. Le code
+  n'utilise pas d'algèbre linéaire multi-fil ; temps des tests de contrôle matière et de simulation inchangés
+  (16,9 à 17,2 s, alternés, 2 répétitions). Valeur posée par l'utilisateur respectée ; FreeCAD ordinaire non
+  touché.
 - **[D1] Contour CAM2027** (`project/contour.py`, stratégie `contour2027`, en tête de « Contour et découpe »,
   le contour FreeCAD reste proposé en moteur alternatif). Contours fermés (pièce vue de dessus sans sélection,
   faces planes, arêtes fermées, dessins) décalés exactement par OpenCascade et émis en G1 / G2 / G3 (courbes

@@ -23,6 +23,23 @@ def is_standalone():
         return False
 
 
+#: fils OpenBLAS de numpy dans le logiciel autonome : sans limite, ``import numpy`` engage un tampon par cœur
+#: (3 Go de mémoire engagée sur 24 cœurs, 435 Mo à 4) ; le code n'utilise pas d'algèbre linéaire multi-fil
+#: (``np.linalg.norm`` seulement), temps de calcul inchangés (mesure nuit 3, flux T6)
+BLAS_THREADS = "4"
+
+
+def limit_blas_threads(environ=None):
+    """Limite les fils OpenBLAS avant le premier ``import numpy`` (appelé par ``Init.py``) ; logiciel autonome
+    seulement, une valeur déjà posée par l'utilisateur est gardée. Retourne la valeur en vigueur (ou ``None``)."""
+    import os
+
+    environ = os.environ if environ is None else environ
+    if not is_standalone():
+        return environ.get("OPENBLAS_NUM_THREADS")
+    return environ.setdefault("OPENBLAS_NUM_THREADS", BLAS_THREADS)
+
+
 def strip_workbenches():
     """Retire du sélecteur tous les ateliers sauf CAM2027 ; retourne la liste retirée."""
     import FreeCADGui

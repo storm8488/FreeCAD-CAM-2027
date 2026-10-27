@@ -1,6 +1,6 @@
-# CAM2027 — logiciel autonome (étape 1 : distribution sans compilation)
+# Fraiz (ex-CAM2027) — logiciel autonome (étape 1 : distribution sans compilation)
 
-CAM2027 est un **logiciel séparé**, fabriqué à partir de la distribution FreeCAD 1.1.4 portable :
+Fraiz est un **logiciel séparé**, fabriqué à partir de la distribution FreeCAD 1.1.4 portable :
 il garde la base CAM de FreeCAD (moteur de parcours, postprocesseurs, OpenCamLib) et **n'installe
 pas** les ateliers de modélisation et les autres modules. Aucun FreeCAD installé n'est modifié ; les
 deux coexistent.
@@ -12,11 +12,19 @@ powershell -ExecutionPolicy Bypass -File scripts\build-distribution.ps1
 powershell -ExecutionPolicy Bypass -File scripts\install-shortcut.ps1
 ```
 
-- Résultat : `%USERPROFILE%\CAM2027\` (≈ 2 Go), exécutables `bin\CAM2027.exe` (interface) et
-  `bin\CAM2027Cmd.exe` (console). Raccourcis « CAM2027 » sur le Bureau et dans le menu Démarrer.
+- Résultat : `%USERPROFILE%\CAM2027\` (≈ 2 Go), exécutables `bin\Fraiz.exe` (interface) et
+  `bin\FraizCmd.exe` (console). Raccourcis « Fraiz » sur le Bureau et dans le menu Démarrer.
+- Mise à jour depuis une distribution CAM2027 : relancer `install-shortcut.ps1` après la construction (l'ancien
+  raccourci « CAM2027 » visait `bin\CAM2027.exe`, qui n'existe plus ; le script le retire). Réglages,
+  bibliothèques et projets 0.1.6 sont repris tels quels (même dossier de réglages ; vérifié par le flux T6 de la
+  nuit 3 : parcours recalculés identiques, outils personnels et langue conservés).
 - Réglages et bibliothèque d'outils : `%APPDATA%\CAM2027\v1-1\` (séparé de FreeCAD).
 - Désinstaller : `scripts\uninstall.ps1 -RemoveApp` (bibliothèques d'outils copiées d'abord dans
-  `Documents\CAM2027-library-backup`, projets jamais supprimés).
+  `Documents\CAM2027-library-backup\<n>-<profil>`, projets jamais supprimés).
+- Les deux scripts prennent leurs dossiers en paramètres (`-App`, `-ShortcutDirs`, et pour la désinstallation
+  `-Profiles`, `-Backup` ; plusieurs dossiers séparés par « ; ») : les tests les lancent sur des dossiers
+  temporaires. Un paramètre mal orthographié est refusé (sans `[CmdletBinding()]`, PowerShell l'ignorerait et
+  le script agirait sur les vrais dossiers).
 - Pourquoi `%USERPROFILE%` et pas `%LOCALAPPDATA%` : depuis l'application Claude, `%LOCALAPPDATA%`
   est virtualisé (les processus ne voient pas le même dossier) ; le dossier du profil est réel.
 
@@ -27,8 +35,9 @@ Source : `src/Mod/CAM2027/Resources/branding/`.
 
 | Clé | Valeur |
 |---|---|
-| `ExeName`, `ExeVendor`, `Application`, `WindowTitle` | CAM2027 |
-| `ExeVersion` | version de `cam2027/version.py` (titre « CAM2027 0.1.3 ») |
+| `Application`, `WindowTitle` | Fraiz |
+| `ExeName`, `ExeVendor` | CAM2027 (identifiant interne : dossier de réglages des testeurs conservé) |
+| `ExeVersion` | version de `cam2027/version.py` (titre « Fraiz 0.1.6 alpha ») |
 | `WindowIcon`, `ProgramLogo`, `SplashScreen`, `AboutImage` | PNG de `branding/` : symbole, petit logo, écran de démarrage clair |
 | `StartWorkbench` | `CAM2027Workbench` |
 | `AppDataSkipVendor` | dossier de réglages `%APPDATA%\CAM2027` |

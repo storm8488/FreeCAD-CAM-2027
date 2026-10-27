@@ -1,25 +1,42 @@
-﻿# Désinstallation par utilisateur de CAM2027.
-#   - supprime les raccourcis Bureau / menu Démarrer ;
+﻿# Désinstallation par utilisateur de Fraiz (ex-CAM2027).
+#   - supprime les raccourcis Bureau / menu Démarrer (Fraiz et l'ancien CAM2027) ;
 #   - supprime les profils (%LOCALAPPDATA%\CAM2027\home du lanceur, %APPDATA%\CAM2027 du logiciel)
-#     après avoir copié les bibliothèques d'outils dans Documents\CAM2027-library-backup ;
+#     après avoir copié leurs bibliothèques d'outils dans Documents\CAM2027-library-backup\<profil> ;
 #   - avec -RemoveApp, supprime aussi le logiciel autonome (%USERPROFILE%\CAM2027).
 # Les projets (.FCStd, .nc, bibliothèques exportées) ne sont jamais supprimés, ni aucun FreeCAD installé.
-param([switch]$KeepProfile, [switch]$RemoveApp, [string]$App = "$env:USERPROFILE\CAM2027")
+# -ShortcutDirs, -Profiles, -Backup : dossiers visés (par défaut ceux de l'utilisateur ; les tests passent des dossiers
+# temporaires).
+[CmdletBinding()]
+param(
+    [switch]$KeepProfile,
+    [switch]$RemoveApp,
+    [string]$App = "$env:USERPROFILE\CAM2027",
+    [string[]]$ShortcutDirs = @([Environment]::GetFolderPath("Desktop"), (Join-Path ([Environment]::GetFolderPath("StartMenu")) "Programs")),
+    [string[]]$Profiles = @((Join-Path $env:LOCALAPPDATA "CAM2027\home"), (Join-Path $env:APPDATA "CAM2027")),
+    [string]$Backup = (Join-Path ([Environment]::GetFolderPath("MyDocuments")) "CAM2027-library-backup")
+)
+$ErrorActionPreference = "Stop"
+# -File ne sait pas passer un tableau : plusieurs dossiers séparés par « ; » dans une seule valeur
+$ShortcutDirs = @($ShortcutDirs | ForEach-Object { $_ -split ';' } | Where-Object { $_ })
+$Profiles = @($Profiles | ForEach-Object { $_ -split ';' } | Where-Object { $_ })
 
-foreach ($dir in @([Environment]::GetFolderPath("Desktop"), (Join-Path ([Environment]::GetFolderPath("StartMenu")) "Programs"))) {
+foreach ($dir in $ShortcutDirs) {
     foreach ($lnk in @((Join-Path $dir "Fraiz.lnk"), (Join-Path $dir "CAM2027.lnk"))) {
         if (Test-Path $lnk) { Remove-Item $lnk; Write-Host "Supprimé : $lnk" }
     }
 }
 if (-not $KeepProfile) {
-    $backup = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "CAM2027-library-backup"
-    foreach ($profile in @((Join-Path $env:LOCALAPPDATA "CAM2027\home"), (Join-Path $env:APPDATA "CAM2027"))) {
+    $n = 0
+    foreach ($profile in $Profiles) {
+        $n += 1
         if (-not (Test-Path $profile)) { continue }
         $lib = Get-ChildItem -Path $profile -Recurse -Filter "*.cam2027tools" -ErrorAction SilentlyContinue
         if ($lib) {
-            New-Item -ItemType Directory -Force $backup | Out-Null
-            $lib | Copy-Item -Destination $backup -Force
-            Write-Host "Bibliothèque(s) copiée(s) dans $backup"
+            # un sous-dossier par profil : deux profils ont chacun leur library.cam2027tools
+            $dest = Join-Path $Backup ("{0}-{1}" -f $n, (Split-Path -Leaf $profile))
+            New-Item -ItemType Directory -Force $dest | Out-Null
+            $lib | Copy-Item -Destination $dest -Force
+            Write-Host "Bibliothèque(s) copiée(s) dans $dest"
         }
         Remove-Item -Recurse -Force $profile
         Write-Host "Profil supprimé : $profile"
