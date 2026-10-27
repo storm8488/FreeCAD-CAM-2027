@@ -57,6 +57,15 @@ def _b3():
     return b3
 
 
+def _deferred_deletes():
+    """Suppressions différées (``deleteLater``) faites comme par la boucle d'événements de l'application : les
+    scénarios tournent avant elle et ``processEvents`` ne les traite pas (bilan D5) ; sans cela chaque tour
+    garde ~7 500 widgets des pages fermées, 0.1.6 comme aujourd'hui, et la mémoire mesurée est celle du pilote."""
+    from PySide import QtCore
+
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+
+
 def _ms(seconds):
     return int(round(seconds * 1000.0))
 
@@ -140,12 +149,16 @@ def _module_scenarios(files, tmp):
     g = G
     mod = sys.modules[g["__name__"]]
     out = []
-    out += list(_mod("tests.gui_scenarios_s2").scenarios(g, files, tmp))
-    out += list(_mod("tests.gui_scenarios_b4").scenarios(g, files, tmp))
-    out += list(_mod("tests.scenarios_s5").entries(mod, files, tmp))
-    out += list(_mod("tests.gui_scenarios_b3").entries(mod, files, tmp))
-    for name in ("b5", "c1", "c2", "c3", "c4", "d1", "d2", "d3", "d4", "d5"):
-        out += list(_mod("tests.gui_scenarios_%s" % name).scenarios(g, files, tmp))
+    calls = [("tests.gui_scenarios_s2", "scenarios", g), ("tests.gui_scenarios_b4", "scenarios", g),
+             ("tests.scenarios_s5", "entries", mod), ("tests.gui_scenarios_b3", "entries", mod)]
+    calls += [("tests.gui_scenarios_%s" % n, "scenarios", g) for n in ("b5", "c1", "c2", "c3", "c4", "d1", "d2", "d3",
+                                                                     "d4", "d5")]
+    for module, fn, arg in calls:
+        try:
+            m = _mod(module)
+        except ImportError:  # version plus ancienne (comparaison avec la 0.1.6)
+            continue
+        out += list(getattr(m, fn)(arg, files, tmp))
     return out
 
 
@@ -184,6 +197,7 @@ def scenario_endurance(scenario, files, tmp):
                 except Exception:
                     pass
             G["pump"](0.2)
+            _deferred_deletes()
         G["CURRENT_SCENARIO"] = scenario
         G["pump"](0.5)
         gc.collect()
