@@ -76,6 +76,59 @@ def _identity_placement_passthrough():
         PathUtils.getPathWithPlacement = original
 
 
+def _forget_closed_jobs():
+    """FreeCAD 1.1 : ``Path.Post.Processor._TempObject.InList`` est une liste de classe où chaque export ajoute son
+    job, jamais vidée. Après la fermeture d'un projet, son job supprimé reste en tête et les posts qui cherchent le
+    job par ``findParentJob(objectslist[0])`` (fanuc, fangling, KineticNCBeamicon2, wedm) levaient
+    ``ReferenceError`` jusqu'au redémarrage. Vidée avant chaque export (aucun fichier FreeCAD modifié)."""
+    try:
+        from Path.Post import Processor
+    except ImportError:  # pragma: no cover
+        return
+    in_list = getattr(getattr(Processor, "_TempObject", None), "InList", None)
+    if isinstance(in_list, list):
+        del in_list[:]
+
+
+@contextlib.contextmanager
+def _post_arguments_guard(job):
+    """Les postprocesseurs lisent leurs arguments avec argparse, qui appelle ``sys.exit(2)`` sur un argument mal
+    tapé (« --precison=3 ») ou absent (``snapmaker`` exige ``--machine``), et ``sys.exit(0)`` sur ``--help`` :
+    ``SystemExit`` traversait la page d'export et FreeCAD fermait l'application sans enregistrer. Converti en
+    message ; la ligne d'erreur d'argparse (écrite sur stderr) est reprise dans le message."""
+    import io
+    import shutil
+    import tempfile
+
+    err = io.StringIO()
+    # dynapath, rml, heidenhain, comparams écrivent aussi leur sortie dans un fichier « - » du dossier courant
+    # (celui d'où Fraiz est lancé) : le post tourne dans un dossier temporaire, supprimé ensuite
+    here = os.getcwd()
+    scratch = tempfile.mkdtemp(prefix="fraiz-post-")
+    try:
+        os.chdir(scratch)
+        with contextlib.redirect_stderr(err):
+            yield
+    except SystemExit:
+        lines = [l.strip() for l in err.getvalue().splitlines() if l.strip()]
+        detail = lines[-1].split("error: ", 1)[-1] if lines else ""
+        for prefix, template in (("unrecognized arguments: ", "post-processor {post}: unknown argument {detail}"),
+                                 ("the following arguments are required: ",
+                                  "post-processor {post}: required argument missing: {detail}")):
+            if detail.startswith(prefix):
+                raise UserError(template, post=job.PostProcessor, detail=detail[len(prefix):])
+        raise UserError("post-processor {post} rejected the arguments \"{args}\": {detail}", post=job.PostProcessor,
+                        args=job.PostProcessorArgs, detail=detail or "-")
+    finally:
+        os.chdir(here)
+        shutil.rmtree(scratch, ignore_errors=True)
+        text = err.getvalue()
+        if text:
+            import sys
+
+            sys.stderr.write(text)
+
+
 def postprocess(job, post_name=None, post_args=None):
     """Retourne la liste ``[(nom_section, gcode), ...]`` produite par le postprocesseur."""
     from Path.Post.Processor import PostProcessorFactory
@@ -86,11 +139,17 @@ def postprocess(job, post_name=None, post_args=None):
         job.PostProcessorArgs = post_args
     if not job.PostProcessor:
         raise UserError("no post-processor selected")
-    processor = PostProcessorFactory.get_post_processor(job, job.PostProcessor)
-    if processor is None:
-        raise UserError("post-processor not found: {post}", post=job.PostProcessor)
-    with _identity_placement_passthrough():
-        sections = processor.export()
+    _forget_closed_jobs()
+    with _post_arguments_guard(job):
+        processor = PostProcessorFactory.get_post_processor(job, job.PostProcessor)
+        if processor is None:
+            raise UserError("post-processor not found: {post}", post=job.PostProcessor)
+        with _identity_placement_passthrough():
+            sections = processor.export()
+        if len(sections) == 1 and sections[0][1] is None and os.path.isfile("-"):
+            # dynapath, rml, heidenhain : rien de renvoyé, le programme est seulement dans le fichier « - »
+            with open("-", encoding="utf-8", errors="replace") as fp:
+                sections = [(sections[0][0], fp.read())]
     out = []
     for name, gcode in sections:
         if not isinstance(gcode, str):
@@ -207,6 +266,8 @@ def analyze_gcode(text):
     tool_changes = 0
     pauses = 0  # M0 (changements d'outil manuels)
     max_feed = 0.0
+    max_feed_z = 0.0  # avance des plongées (G1 en Z seul), comparée à l'avance maximale Z du profil
+    feed = None  # dernier F en G94 (modal)
     spindle = set()
     motion = None  # mode de déplacement modal (G0 / G1 / G2 / G3)
     a_feed_lines = 0  # lignes où A change pendant un mouvement de coupe hors G93 (avance ambiguë)
@@ -351,6 +412,9 @@ def analyze_gcode(text):
                 bbox[letter] = (span[0], v)
         if fs and not inverse_time:  # en G93, F n'est pas une vitesse en mm/min
             max_feed = max(max_feed, max(fs))
+            feed = fs[-1]
+        if motion == "G1" and "Z" in values and "X" not in values and "Y" not in values and feed and not inverse_time                 and not relative and not not_position:
+            max_feed_z = max(max_feed_z, feed)
         del fs[:]
         for axis in "XYZ":
             if axis not in values:
@@ -373,6 +437,7 @@ def analyze_gcode(text):
         "tool_changes": tool_changes,
         "pauses": pauses,
         "max_feed": max_feed,
+        "max_feed_z": max_feed_z,
         "spindle_speeds": sorted(spindle),
         "a_feed_lines": a_feed_lines,
         "a_positions": a_positions,
@@ -411,7 +476,11 @@ def verify(analysis, machine, stock_bounds=None):
         if machine.controller == "grbl" and "mist" in (machine.coolant_options or []):
             allowed = allowed | {"M7"}
         bad = [c for c in analysis["codes"] if c not in allowed]
-        if bad:
+        if bad and machine.controller == "grbl" and any(c in ("G73", "G81", "G82", "G83") for c in bad):
+            # refactored_grbl écrit les cycles de perçage tels quels sans --translate_drill (grbl les traduit)
+            issues.append(("error", Msg("commands not supported by {c}: {codes} (drilling cycles: choose the grbl post-processor, or add --translate_drill to the post arguments)",
+                                        c=machine.controller, codes=", ".join(bad))))
+        elif bad:
             issues.append(("error", Msg("commands not supported by {c}: {codes}", c=machine.controller,
                                         codes=", ".join(bad))))
     rot = [a for a in analysis["axes"] if a in ("A", "B", "C")]
@@ -464,6 +533,9 @@ def verify(analysis, machine, stock_bounds=None):
     elif analysis["max_feed"] > machine.max_feed_xy_mm_min:
         issues.append(("error", Msg("feed F{f:.0f} exceeds machine maximum {m:.0f}", f=analysis["max_feed"],
                                     m=machine.max_feed_xy_mm_min)))
+    if machine.max_feed_z_mm_min is not None and analysis.get("max_feed_z", 0.0) > machine.max_feed_z_mm_min:
+        issues.append(("error", Msg("plunge feed F{f:.0f} exceeds machine Z maximum {m:.0f}", f=analysis["max_feed_z"],
+                                    m=machine.max_feed_z_mm_min)))
     if analysis["spindle_speeds"]:
         smax = max(analysis["spindle_speeds"])
         smin = min(s for s in analysis["spindle_speeds"] if s > 0) if any(s > 0 for s in analysis["spindle_speeds"]) else 0

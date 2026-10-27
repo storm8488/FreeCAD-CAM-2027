@@ -2,6 +2,29 @@
 
 ## Non publié
 
+- **[T5]** Postprocesseurs `dynapath`, `rml`, `heidenhain`, `comparams` : plus de fichier parasite « - » laissé
+  dans le dossier d'où Fraiz est lancé ; `dynapath` (qui ne renvoyait que « None ») donne de nouveau son programme.
+
+- **[T5]** Export bloqué par des cycles de perçage (G81...) avec un contrôleur GRBL : le message indique la
+  solution (post `grbl`, ou `--translate_drill` dans les arguments de `refactored_grbl`).
+- **[T5]** Banc G-code stratégie × postprocesseur (`tests/machine_trials/t5_matrix.py` + `t5_check.py`) : relecture
+  indépendante du G-code de chaque post, positions comparées au parcours à ± 0,01 mm, arcs, avances, broche,
+  courses, hauteurs, en-tête ; posts GRBL passés dans le simulateur GRBL de cncjs. Version réduite dans les tests.
+
+- **[T5]** Perçage et fraisage de filet ajoutés par « Ajouter une opération » : plus d'état « Avertissement —
+  paramètres ignorés : StepDown » sur l'opération neuve (passe axiale donnée par les réglages initiaux).
+
+- **[T5]** L'avance maximale Z du profil machine est maintenant contrôlée à l'export : une plongée (G1 en Z seul)
+  plus rapide bloque l'export comme une avance XY trop forte. Le champ était saisi mais lu nulle part.
+
+- **[T5]** Postprocesseurs `fanuc`, `fangling`, `KineticNCBeamicon2`, `wedm` : après la fermeture d'un projet,
+  l'export d'un autre projet échouait (« deleted object ») jusqu'au redémarrage (liste partagée de FreeCAD 1.1 qui
+  gardait les jobs fermés). Liste vidée avant chaque export.
+
+- **[T5]** Argument de postprocesseur mal tapé (« --precison=3 ») ou manquant (post `snapmaker` sans
+  `--machine`), ou `--help` : argparse appelait `sys.exit`, et Fraiz se fermait sans enregistrer au clic sur
+  Aperçu ou Exporter. Message à la place (« argument inconnu … (voir le champ Arguments) »), rien n'est écrit.
+
 - **Nouveau nom : Fraiz** (anciennement CAM2027). Nouveau symbole (le Z est un parcours d'outil, le point
   orange la fraise) rendu depuis `Resources/icons/CAM2027.svg` par `scripts/make-branding.py` : logos clair /
   sombre, écran de démarrage, icône. Nom affiché dans le titre, les menus, les dialogues, l'accueil, la fiche de
