@@ -242,6 +242,11 @@ class TestContour2027(unittest.TestCase):
         self.assertLessEqual(rep["gouge_max"] or 0.0, 0.02, rep)
         self._no_plunge(op, 9.0)
         self._deviation(op, l_shape(0.0), 0.0, skip_vertices=[(30, 30)])
+        # dogbones : le dépassement voulu au coin intérieur est reconnu (comme l'habillage Dogbone)
+        op.Dogbones = True
+        rep = self.proj.material_check()
+        self.assertGreater(rep["dogbone_overcut"]["bones"], 0, rep["dogbone_overcut"])
+        self.assertLessEqual(rep["gouge_max"] or 0.0, 0.02, rep)
 
 
 if __name__ == "__main__":
