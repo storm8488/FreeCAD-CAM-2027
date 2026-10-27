@@ -69,7 +69,16 @@ def import_file(doc, path, label=None):
             if FreeCAD.GuiUp:
                 import importDXF
 
-                importDXF.insert(path, doc.Name)
+                # T2 : sans cela, FreeCAD ouvre sa boîte « Importation des fichiers DXF » (modale ; Annuler
+                # n'importe rien, en silence). Le mode reste celui des préférences Draft (par défaut : formes
+                # Part séparées, celui que la boîte recommande).
+                grp = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Mod/Draft")
+                shown = grp.GetBool("dxfShowDialog", True)
+                grp.SetBool("dxfShowDialog", False)
+                try:
+                    importDXF.insert(path, doc.Name)
+                finally:
+                    grp.SetBool("dxfShowDialog", shown)
             else:
                 # importDXF.insert exige ImportGui ; en console, le lecteur C++ suffit.
                 # Contournement (FreeCAD 1.0.2) : readDXF laisse une exception pendante
