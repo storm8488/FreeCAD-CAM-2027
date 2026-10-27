@@ -181,8 +181,41 @@ def scenario_editor_limits(scenario, files):
     G.pump(0.3)
 
 
+def scenario_open_broken(scenario, tmp):
+    """Accueil, liste « Récents » : un projet abîmé ou supprimé depuis l'affichage de la liste donne un message
+    (avant T3 : exception dans le slot Qt, rien à l'écran)."""
+    import FreeCADGui
+    from PySide import QtCore, QtWidgets
+
+    from cam2027.gui import welcome
+
+    page = welcome._page or welcome.install()  # installé par Fraiz.exe (mode autonome), pas par freecad.exe
+    if page is None:
+        G.problem(scenario, "T3 welcome page not found")
+        return
+    broken = os.path.join(tmp, "t3-broken.FCStd")
+    with open(broken, "wb") as fp:
+        fp.write(b"PK\x03\x04 not a project" * 50)
+    for path, what in ((broken, "damaged"), (os.path.join(tmp, "t3-deleted.FCStd"), "deleted")):
+        item = QtWidgets.QListWidgetItem("x")
+        item.setData(QtCore.Qt.UserRole, path)
+        docs = set(FreeCAD.listDocuments())
+        try:
+            page._open_item(item)
+        except Exception:
+            G.problem(scenario, "T3 recent %s project raised:\n%s" % (what, traceback.format_exc()[-600:]))
+        G.pump(0.2)
+        msgs = [t for _k, t in G.driver.take()]
+        G.log("  T3 recent %s project: messages %s" % (what, [m[:160] for m in msgs]))
+        if not msgs:
+            G.problem(scenario, "T3 recent %s project: nothing shown to the user" % what)
+        for d in set(FreeCAD.listDocuments()) - docs:
+            FreeCAD.closeDocument(d)
+
+
 def scenarios(gs, files, tmp):
     global G
     G = sys.modules[gs["__name__"]] if isinstance(gs, dict) else gs  # ``globals()`` du pilote
     return (("t3-undo-burst", lambda: scenario_undo_burst("t3-undo-burst", files)),
-            ("t3-editor-limits", lambda: scenario_editor_limits("t3-editor-limits", files)))
+            ("t3-editor-limits", lambda: scenario_editor_limits("t3-editor-limits", files)),
+            ("t3-open-broken", lambda: scenario_open_broken("t3-open-broken", tmp)))

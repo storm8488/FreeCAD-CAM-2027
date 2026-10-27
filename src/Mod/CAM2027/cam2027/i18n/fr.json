@@ -1954,5 +1954,7 @@
   "{what}: {n} surface samples with a {s} mm sample interval, increase the sample interval": "{what} : {n} points de surface avec un intervalle de {s} mm, augmentez l'intervalle d'échantillonnage",
   "{what}: the resolution must be above 0 (now {s} mm)": "{what} : la résolution doit être supérieure à 0 (actuellement {s} mm)",
   "{what}: the stock to leave ({v} mm) is larger than the stock ({s} mm)": "{what} : la surépaisseur ({v} mm) dépasse la taille du brut ({s} mm)",
-  "{what}: the chamfer width ({w} mm) is larger than the tool radius ({r} mm)": "{what} : la largeur du chanfrein ({w} mm) dépasse le rayon de l'outil ({r} mm)"
+  "{what}: the chamfer width ({w} mm) is larger than the tool radius ({r} mm)": "{what} : la largeur du chanfrein ({w} mm) dépasse le rayon de l'outil ({r} mm)",
+  "{file} no longer exists (moved or deleted).": "{file} n'existe plus (déplacé ou supprimé).",
+  "Cannot open {file}: {error}": "Impossible d'ouvrir {file} : {error}"
 }

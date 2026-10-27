@@ -103,10 +103,11 @@
   (7 orphelins figés à 3 Go chacun, 19 Go de mémoire virtuelle) : ils sont rattachés à un objet « job » Windows
   et s'arrêtent avec FreeCAD. Ébauche sur brut : résolution 0 refusée (plus de 150 s sur une petite pièce).
 - **[T3]** Import d'un SVG qui n'est pas du XML, d'un STEP tronqué… : « fichier illisible ou abîmé » au lieu de
-  « syntax error: line 1, column 0 ». Tests `test_nuit3_t3.py` (géométries dégénérées, fichiers vides ou abîmés,
+  « syntax error: line 1, column 0 ». Accueil, liste « Récents » : un projet abîmé (« Impossible d'ouvrir … ») ou
+  supprimé depuis l'affichage (« … n'existe plus ») donne un message au lieu de ne rien faire. Tests `test_nuit3_t3.py` (géométries dégénérées, fichiers vides ou abîmés,
   images blanches, pièce plus petite que l'outil, enregistrement / réouverture de chaque stratégie, projets
   corrompus, lecture seule, 200 actions avec Annuler / Rétablir), pilote de paramètres aléatoires et limites
-  `tests/fuzz_t3.py` + `fuzz_t3_run.py`, scénarios `t3-undo-burst` et `t3-editor-limits`.
+  `tests/fuzz_t3.py` + `fuzz_t3_run.py`, scénarios `t3-undo-burst`, `t3-editor-limits` et `t3-open-broken`.
 
 - **Refonte UX/UI : une organisation métier unique** (`gui/shell.py`, `navigator.py`, `inspector.py`, `addop.py`,
   `preparepages.py`, `exportpage.py`, `opeditor.py`, `project/families.py`). Barre des espaces en haut

@@ -109,9 +109,19 @@ class WelcomePage(QtWidgets.QWidget):
         self.empty.setVisible(not has)
 
     def _open_item(self, item):
+        from . import commands
+
         path = item.data(QtCore.Qt.UserRole)
-        if path and os.path.isfile(path):
+        if not path:
+            return
+        if not os.path.isfile(path):  # supprimé ou déplacé depuis l'affichage de la liste (T3 : rien ne se passait)
+            commands._warn(tr("{file} no longer exists (moved or deleted).", file=path))
+            self.refresh()
+            return
+        try:
             FreeCAD.openDocument(path)
+        except Exception as exc:  # projet abîmé : l'exception restait dans le slot Qt, rien à l'écran (T3)
+            commands._warn(tr("Cannot open {file}: {error}", file=os.path.basename(path), error=str(exc).strip()))
 
     def run_demo(self):
         runpy.run_path(DEMO, run_name="cam2027_demo")
