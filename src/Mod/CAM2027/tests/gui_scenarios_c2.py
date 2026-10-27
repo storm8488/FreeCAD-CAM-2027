@@ -39,6 +39,13 @@ KNOWN_CPP = ("getEnvelope",  # poche 3D : enveloppe des fonds (Path.Area), 0,7-1
 
 freezes = []  # (scénario, commande, pause)
 _scenario = [""]
+_live = {}  # globals du pilote (dict vivant) : ``CURRENT_SCENARIO`` posé par la boucle de ``gui_scenarios.main``
+
+
+def current_scenario():
+    """[T4] Scénario en cours : la sonde reste en place après les scénarios C2 et signalait les pauses des
+    scénarios suivants sous le nom du dernier scénario C2 (``c2-holes``)."""
+    return _live.get("CURRENT_SCENARIO") or _scenario[0]
 
 
 class Heartbeat(object):
@@ -156,11 +163,11 @@ def probed(cls, name):
             G.log("  C2 %s: %.2f s, longest interface pause %.2f s (%d interface updates, %.2f s)" % (
                 name, elapsed, hb.worst, opsmod.GUI_STATS["calls"] - calls, opsmod.GUI_STATS["seconds"] - spent))
             for start, gap in hb.long:
-                freezes.append((_scenario[0], name, round(gap, 2)))
+                freezes.append((current_scenario(), name, round(gap, 2)))
                 if sw.known(start):
                     G.log("  C2 %s: known C++ pause %.2f s (%s)" % (name, gap, sw.samples[start].split(": ", 1)[1][:120]))
                 else:
-                    G.problem(_scenario[0], "C2 %s: interface not refreshed for %.2f s (command %.1f s) %s"
+                    G.problem(current_scenario(), "C2 %s: interface not refreshed for %.2f s (command %.1f s) %s"
                               % (name, gap, elapsed, sw.samples.get(start, "")[:200]))
             return result
 
@@ -291,8 +298,9 @@ def scenarios(g, files, tmp):
     """Scénarios C2 pour la boucle de ``gui_scenarios.main``."""
     import types
 
-    global G
+    global G, _live
     G = types.SimpleNamespace(**g)
+    _live = g
     if os.environ.get("CAM2027_C2_PROBE"):
         install_probe()
 

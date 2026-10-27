@@ -25,6 +25,20 @@
   `--machine`), ou `--help` : argparse appelait `sys.exit`, et Fraiz se fermait sans enregistrer au clic sur
   Aperçu ou Exporter. Message à la place (« argument inconnu … (voir le champ Arguments) »), rien n'est écrit.
 
+- **[T4]** Panneau Projet plus fluide avec de gros parcours : chaque opération n'est plus lue qu'une fois par
+  rafraîchissement (le résumé puis l'état copiaient chacun le parcours et recalculaient son empreinte : 0,24 s
+  par opération de 270 000 commandes). Plateau, poche + adaptatif : 0,53 s → 0,23 s par rafraîchissement,
+  mêmes états et résumés.
+- **[T4]** Scénarios d'interface : `t4-fluidity` (pauses de l'interface pendant l'ajout, le recalcul et le
+  contrôle, changement d'espace et ouverture de l'éditeur, en ms) et `t4-endurance`
+  (`CAM2027_T4_ENDURANCE_MIN` minutes de tours de scénarios dans la même instance, mémoire par tour). La sonde
+  de pauses de C2 signale maintenant chaque pause sous le nom du scénario en cours (elle reprenait celui du
+  dernier scénario C2, `c2-holes`).
+- **[T4]** Panneau sous un dessin tracé beaucoup plus rapide : les faces des contours imbriqués sont faites
+  directement (imbrication calculée sur les polygones, contours orientés) au lieu de `FaceMakerBullseye`. Dragon
+  tracé (186 contours) : création du panneau 0,8 s au lieu de 34-36 s d'interface figée, mêmes 26 faces dans le
+  même ordre, parcours de V-carving identique (174 692 commandes). Repli sur Bullseye si les contours ne sont
+  pas plans ou si une aire diffère.
 - **Nouveau nom : Fraiz** (anciennement CAM2027). Nouveau symbole (le Z est un parcours d'outil, le point
   orange la fraise) rendu depuis `Resources/icons/CAM2027.svg` par `scripts/make-branding.py` : logos clair /
   sombre, écran de démarrage, icône. Nom affiché dans le titre, les menus, les dialogues, l'accueil, la fiche de
