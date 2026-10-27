@@ -300,15 +300,29 @@ def enable_crash_log():
 _task_timer = None
 
 
+def _in_overlay(dock):
+    """Vrai quand le panneau est logé dans une superposition FreeCAD (Gui::OverlayTabWidget)."""
+    w = dock.parentWidget()
+    while w is not None:
+        if w.metaObject().className() == "Gui::OverlayTabWidget":
+            return True
+        w = w.parentWidget()
+    return False
+
+
 def tidy_task_dock():
     """Masque le panneau « Tâches » quand aucune tâche n'est ouverte (sinon il reste vide à côté de l'arbre).
     FreeCAD le rouvre de lui-même à l'ouverture d'une tâche (simulateur...). Retourne True s'il a été masqué."""
     import FreeCADGui
     from .qt import QtWidgets
 
+    dock = FreeCADGui.getMainWindow().findChild(QtWidgets.QDockWidget, "Tasks")
+    if dock is not None and _in_overlay(dock):
+        # mode superposition de FreeCAD (profil) : le panneau passe pour masqué, mais son cadre vide de la
+        # superposition reste par-dessus la vue 3D ; tous les panneaux reviennent à leur place
+        FreeCADGui.runCommand("Std_DockOverlayAll")
     if FreeCADGui.Control.activeDialog():
         return False
-    dock = FreeCADGui.getMainWindow().findChild(QtWidgets.QDockWidget, "Tasks")
     if dock is not None and dock.isVisible():
         dock.hide()
         return True

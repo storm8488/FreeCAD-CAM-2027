@@ -983,6 +983,40 @@ def scenario_welcome_buttons(scenario):
                                                               nav.start_row.isVisibleTo(nav)))
 
 
+def scenario_task_overlay(scenario):
+    """Profil avec le panneau Tâches en superposition FreeCAD : son cadre vide restait par-dessus la vue 3D. Le
+    nettoyeur du panneau le remet à sa place."""
+    QtCore, QtGui, QtWidgets = _qt()
+    from cam2027.gui import standalone
+
+    mw = FreeCADGui.getMainWindow()
+    dock = mw.findChild(QtWidgets.QDockWidget, "Tasks")
+    timer = standalone._task_timer
+    if timer is not None:
+        timer.stop()  # le nettoyeur périodique ne doit pas défaire la mise en place
+    try:
+        dock.show()  # FreeCAD ne met en superposition que les panneaux visibles
+        G.pump(0.3)
+        FreeCADGui.runCommand("Std_DockOverlayAll")  # tous les panneaux en superposition, comme le profil fautif
+        G.pump(0.3)
+        if not standalone._in_overlay(dock):
+            FreeCADGui.runCommand("Std_DockOverlayAll")  # une superposition existait déjà : la bascule l'a vidée
+            G.pump(0.3)
+        if not standalone._in_overlay(dock):
+            G.problem(scenario, "T2 setup: Tasks panel not put in overlay by Std_DockOverlayAll")
+            return
+    finally:
+        if timer is not None:
+            timer.start()
+    standalone.tidy_task_dock()
+    G.pump(0.5)
+    left = [w.objectName() for w in mw.findChildren(QtWidgets.QWidget)
+            if w.metaObject().className() == "Gui::OverlayTabWidget" and w.count()]
+    if standalone._in_overlay(dock) or left:
+        G.problem(scenario, "T2 panels still in overlay over the 3D view: %s" % left)
+    G.log("  Tasks in overlay after tidy: %s, overlays with panels %s" % (standalone._in_overlay(dock), left))
+
+
 def _run(scenario, fn):
     try:
         with _StandaloneLayout(), _ModalWatch(scenario):
@@ -1001,4 +1035,5 @@ def scenarios(h, files, tmp):
         ("t2-imports", lambda: _run("t2-imports", lambda: scenario_imports("t2-imports", files, tmp))),
         ("t2-keyboard", lambda: _run("t2-keyboard", lambda: scenario_keyboard("t2-keyboard", files, tmp))),
         ("t2-welcome-buttons", lambda: _run("t2-welcome-buttons", lambda: scenario_welcome_buttons("t2-welcome-buttons"))),
+        ("t2-task-overlay", lambda: _run("t2-task-overlay", lambda: scenario_task_overlay("t2-task-overlay"))),
     )
