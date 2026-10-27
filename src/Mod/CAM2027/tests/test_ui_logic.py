@@ -342,6 +342,10 @@ class TestUiLogic(unittest.TestCase):
         # adaptatives : 3 régions en processus = en série
         import area
 
+        from cam2027 import compat26
+
+        if compat26.adaptive2d_next_api(area):
+            self.skipTest(compat26.NOT_PORTED["adaptive"])  # niveaux vérifiés ci-dessus
         def job(square):
             return {"params": {"stepOverFactor": 0.4, "toolDiameter": 6.0, "helixRampDiameter": 5.0,
                                "keepToolDownDistRatio": 3.0, "stockToLeave": 0.5, "tolerance": 0.1,

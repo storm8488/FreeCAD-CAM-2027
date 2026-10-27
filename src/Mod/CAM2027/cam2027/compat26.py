@@ -39,6 +39,8 @@ NOT_PORTED = {
                 "pocket not installed",
     "pocket2d": "Path.Op.Area._buildPathArea rewritten upstream (finishing passes, linking): parallel 2D pocket "
                 "not installed",
+    "adaptive": "area.Adaptive2d: Execute(stock, path, clearedArea, progress), helixRampTargetDiameter / "
+                "helixRampMinDiameter (FreeCAD shrinks the helix itself): parallel adaptive not installed",
     "waterline": "Waterline layers now chain through SafeHeight and OCL Adaptive (layerEndPnt): parallel layers "
                  "fall back to FreeCAD's serial computation",
 }
