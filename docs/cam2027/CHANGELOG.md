@@ -76,6 +76,14 @@
   script en 26, rétablies ; commentaire « (libellé)) » du nouveau post grbl aplati. Suite sur le build
   hebdomadaire : 29 écarts → 6 (5 tests ignorés en 26 avec la raison : optimisations dont le code amont est
   réécrit). Suite 1.1.4 inchangée (303 tests OK, 2 échecs attendus).
+- **[T1]** **Contour CAM2027 sur une pièce de plusieurs corps empilés** : sans sélection, chaque corps était
+  contourné seul, et le contour du corps du dessus descendait à travers celui du dessous jusqu'au fond (chauffage
+  Vz330 : fraise à 10,9 mm dans le socle, 30,8 mm d'entaille). Les silhouettes de tous les corps sont réunies
+  (`contour.target_faces`) ; pièces d'un seul corps : parcours inchangé. Test `test_nuit3_t1`.
+- **[T1]** Matrice de non-régression contre une version de référence (`tests/run_matrix_t1.py`,
+  `t1_matrix_case.py`, `compare_matrix_t1.py`) : chaque case dans son propre `freecad.exe`, par le chemin de la
+  page « Ajouter une opération » (`addop.create_operation`) ; l'ancienne `run_strategy_matrix.py` s'arrête sur
+  « no-job » depuis que « Brut et montage » et « Ajouter une opération » ont quitté les dialogues.
 
 - **Refonte UX/UI : une organisation métier unique** (`gui/shell.py`, `navigator.py`, `inspector.py`, `addop.py`,
   `preparepages.py`, `exportpage.py`, `opeditor.py`, `project/families.py`). Barre des espaces en haut

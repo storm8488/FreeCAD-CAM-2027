@@ -107,5 +107,56 @@ class TestNewStrategiesSynthetic(unittest.TestCase):
         self._all(tiny, may_be_empty=True)
 
 
+
+def _stacked(proj):
+    """Deux corps comme le chauffage Vz330 : socle 60 x 60 x 10 et plaque 40 x 40 x 5 posée dessus, au centre."""
+    base = proj.doc.addObject("Part::Feature", "Base")
+    base.Shape = Part.makeBox(60, 60, 10)
+    top = proj.doc.addObject("Part::Feature", "Top")
+    top.Shape = Part.makeBox(40, 40, 5, V(10, 10, 10))
+    proj.doc.recompute()
+    proj.create_job([base, top], stock={"kind": "box_margins", "xy": 2.0, "z_top": 1.0, "z_bottom": 0.0})
+    return base, top
+
+
+def _centres_inside(op, solids):
+    """Positions de la fraise (fin des mouvements de coupe) à plus de 0,5 mm à l'intérieur d'un des solides."""
+    pos, bad = FreeCAD.Vector(), []
+    for c in op.Path.Commands:
+        p = c.Parameters
+        pos = FreeCAD.Vector(p.get("X", pos.x), p.get("Y", pos.y), p.get("Z", pos.z))
+        if c.Name in ("G1", "G2", "G3"):
+            for s in solids:
+                if s.isInside(pos, 0.01, False) and Part.Vertex(pos).distToShape(s.Shells[0])[0] > 0.5:
+                    bad.append(tuple(round(v, 2) for v in pos))
+    return bad
+
+
+class TestStackedBodies(unittest.TestCase):
+    """[T1-1] Chauffage Vz330 (2 corps) : ``contour2027`` sans sélection contournait chaque corps seul, la
+    plaque du dessus jusqu'au fond du socle : fraise à 10,9 mm dans le socle, entaille de 30,8 mm."""
+
+    def tearDown(self):
+        for name in list(FreeCAD.listDocuments()):
+            FreeCAD.closeDocument(name)
+
+    def _contour(self):
+        lib = starter_library()
+        proj = Project.create("T1", lib)
+        bodies = _stacked(proj)
+        tool = lib.search("6 mm flat end mill")[0]
+        asm = lib.assemblies_for_tool(tool.id)[0]
+        preset = tool.presets[0]
+        op, _rec = proj.add_operation("contour2027", "C", asm.id, preset.id, base=[(m, []) for m in proj.job.Model.Group],
+                                      params=default_params("contour2027", tool, preset.resolve(tool)))
+        proj.compute()
+        return proj, op, [b.Shape for b in bodies]
+
+    def test_whole_part_outline_does_not_cut_lower_body(self):
+        _proj, op, solids = self._contour()
+        self.assertEqual(_centres_inside(op, solids), [], op.Report)
+        self.assertIn("1 contour(s)", op.Report)
+
+
 if __name__ == "__main__":
     unittest.main()
