@@ -46,6 +46,86 @@ def closed_wires(obj):
     return [w for w in wires if w.isClosed()]
 
 
+def _inside(poly, pts):
+    """Points ``pts`` (m × 2) dans le polygone ``poly`` (n × 2), règle pair-impair."""
+    import numpy as np
+
+    x, y = pts[:, 0][:, None], pts[:, 1][:, None]
+    x0, y0 = poly[:, 0][None, :], poly[:, 1][None, :]
+    x1, y1 = np.roll(poly[:, 0], -1)[None, :], np.roll(poly[:, 1], -1)[None, :]
+    cross = (y0 > y) != (y1 > y)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        xi = x0 + (y - y0) * (x1 - x0) / (y1 - y0)
+    return np.count_nonzero(cross & (x < xi), axis=1) % 2 == 1
+
+
+def nested_faces(wires):
+    """[T4] Faces de contours fermés plans imbriqués (trous, îlots dans les trous...), comme
+    ``FaceMakerBullseye`` mais avec l'imbrication calculée sur les polygones discrétisés et chaque face posée
+    directement sur le plan, contours orientés (extérieur dans le sens trigonométrique, trous en sens horaire) :
+    Bullseye et Cheese comparent chaque contour aux faces déjà faites par OpenCascade (dragon tracé,
+    186 contours : 21 s d'interface figée). Retourne ``None`` (Bullseye prend la main) si les contours ne sont
+    pas dans un plan horizontal ou si l'aire d'une face n'est pas celle attendue."""
+    import numpy as np
+
+    if len(wires) < 2:
+        return None
+    boxes = [w.BoundBox for w in wires]
+    z = boxes[0].ZMin
+    if any(b.ZLength > 1e-6 or abs(b.ZMin - z) > 1e-6 for b in boxes):
+        return None
+    polys = []
+    for w in wires:
+        pts = np.array([(p.x, p.y) for p in w.discretize(Deflection=0.005)], dtype=float)
+        if len(pts) > 1 and np.allclose(pts[0], pts[-1]):
+            pts = pts[:-1]
+        if len(pts) < 3:
+            return None
+        polys.append(pts)
+    signed = [0.5 * float(np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1])) for p in polys]
+    area = [abs(a) for a in signed]
+    lo = np.array([p.min(axis=0) for p in polys])
+    hi = np.array([p.max(axis=0) for p in polys])
+    n = len(polys)
+    # trois sommets répartis de chaque contour : contenu dans un autre si la majorité y est (contacts ponctuels)
+    samples = [p[[0, len(p) // 3, (2 * len(p)) // 3]] for p in polys]
+    parent = [None] * n
+    depth = [0] * n
+    order = sorted(range(n), key=lambda i: -area[i])
+    for k, i in enumerate(order):
+        for j in reversed(order[:k]):  # plus petit contenant d'abord
+            if area[j] <= area[i] or np.any(lo[i] < lo[j] - 1e-9) or np.any(hi[i] > hi[j] + 1e-9):
+                continue
+            if np.count_nonzero(_inside(polys[j], samples[i])) >= 2:
+                parent[i] = j
+                depth[i] = depth[j] + 1
+                break
+    plane = Part.Plane(FreeCAD.Vector(0, 0, z), FreeCAD.Vector(0, 0, 1))
+
+    def oriented(i, ccw):
+        return wires[i] if (signed[i] > 0) == ccw else wires[i].reversed()
+
+    faces = []
+    # comme Bullseye : faces dans l'ordre des diagonales de boîte décroissantes (même ordre d'usinage)
+    for i in sorted(range(n), key=lambda i: -float(np.hypot(*(hi[i] - lo[i])))):
+        if depth[i] % 2:
+            continue
+        holes = [h for h in range(n) if parent[h] == i]
+        try:
+            face = Part.Face(plane, [oriented(i, True)] + [oriented(h, False) for h in holes])
+        except Part.OCCError:
+            return None
+        # aires exactes des contours (arcs compris) : un trou mal placé ou mal orienté change l'aire
+        exact = [Part.Face(wires[k]).Area for k in [i] + holes]
+        expected = exact[0] - sum(exact[1:])
+        if face.isNull() or expected <= 0 or abs(face.Area - expected) > 1e-6 * max(1.0, exact[0]):
+            return None
+        faces.append(face)
+    if not faces:
+        return None
+    return faces[0] if len(faces) == 1 else Part.makeCompound(faces)
+
+
 def make_faces(doc, vectors):
     """Crée une face plane par vecteur fermé (trous intérieurs respectés) ; retourne les objets créés."""
     faces = []
@@ -63,10 +143,12 @@ def make_faces(doc, vectors):
         wires = closed_wires(o)
         if not wires:
             continue
-        try:
-            face = Part.makeFace(wires, "Part::FaceMakerBullseye")
-        except Exception:
-            face = Part.Face(wires[0])
+        face = nested_faces(wires)
+        if face is None:
+            try:
+                face = Part.makeFace(wires, "Part::FaceMakerBullseye")
+            except Exception:
+                face = Part.Face(wires[0])
         f = doc.addObject("Part::Feature", o.Name + FACE_SUFFIX)
         f.Label = o.Label + FACE_SUFFIX
         f.Shape = face

@@ -2,6 +2,11 @@
 
 ## Non publié
 
+- **[T4]** Panneau sous un dessin tracé beaucoup plus rapide : les faces des contours imbriqués sont faites
+  directement (imbrication calculée sur les polygones, contours orientés) au lieu de `FaceMakerBullseye`. Dragon
+  tracé (186 contours) : création du panneau 0,8 s au lieu de 34-36 s d'interface figée, mêmes 26 faces dans le
+  même ordre, parcours de V-carving identique (174 692 commandes). Repli sur Bullseye si les contours ne sont
+  pas plans ou si une aire diffère.
 - **Nouveau nom : Fraiz** (anciennement CAM2027). Nouveau symbole (le Z est un parcours d'outil, le point
   orange la fraise) rendu depuis `Resources/icons/CAM2027.svg` par `scripts/make-branding.py` : logos clair /
   sombre, écran de démarrage, icône. Nom affiché dans le titre, les menus, les dialogues, l'accueil, la fiche de
