@@ -10,6 +10,8 @@ import os
 import re
 import unittest
 
+import FreeCAD
+
 from cam2027.gui import theme
 
 GUI = os.path.join(os.path.dirname(theme.__file__))
@@ -77,12 +79,16 @@ class TestTheme(unittest.TestCase):
                                            "DefaultHighlightPathColor", "DefaultBBoxSelectionColor",
                                            "DefaultBBoxNormalColor"})
             self.assertNotEqual(colors["DefaultNormalPathColor"], colors["DefaultRapidPathColor"])
-        # hors lanceur CAM2027 : rien n'est écrit dans les préférences FreeCAD
+        # hors lanceur CAM2027 : rien n'est écrit dans les préférences FreeCAD (dans la distribution Fraiz, la
+        # suite tourne dans le logiciel autonome : il est simulé comme un FreeCAD ordinaire le temps du contrôle)
         import os
         saved = os.environ.pop("CAM2027_HOME", None)
+        exe_name = FreeCAD.ConfigGet("ExeName")
+        FreeCAD.ConfigSet("ExeName", "FreeCAD")
         try:
             self.assertIsNone(prefs.apply_scene_colors("dark"))
         finally:
+            FreeCAD.ConfigSet("ExeName", exe_name)
             if saved is not None:
                 os.environ["CAM2027_HOME"] = saved
 
