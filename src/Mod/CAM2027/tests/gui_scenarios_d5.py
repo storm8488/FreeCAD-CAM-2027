@@ -75,7 +75,25 @@ def _deferred_deletes():
         return
     from PySide import QtCore
 
+    probe = os.environ.get("CAM2027_D5_DUMPMW")  # diagnostic : la fenêtre principale survit-elle ?
+    if probe:
+        import shiboken6
+        from cam2027.gui import shell
+
+        mw = shell._shell.mw if shell._shell is not None else FreeCADGui.getMainWindow()
+        before = [(o, type(o).__name__) for o in gc.get_objects()
+                  if isinstance(o, QtCore.QObject) and shiboken6.isValid(o)]
+        G.log("  D5 probe: main window valid %s before, %d valid wrappers, released by qtrelease so far %s" % (
+            shiboken6.isValid(mw), len(before), getattr(G, "d5_released", None)))
     QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+    if probe:
+        gone = {}
+        for o, name in before:
+            if not shiboken6.isValid(o):
+                gone[name] = gone.get(name, 0) + 1
+        G.log("  D5 probe: main window valid %s after; wrappers invalidated by the deferred deletions %s" % (
+            shiboken6.isValid(mw), sorted(gone.items(), key=lambda kv: -kv[1])[:30]))
+        del before
 
 
 def _cycle(scenario, i, n_ops):
