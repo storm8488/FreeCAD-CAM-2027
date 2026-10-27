@@ -178,6 +178,13 @@ class TestContour2027(unittest.TestCase):
         self.assertIn("3 helix(es)", op.Report)
         self._deviation(op, disc, 4.0, outside=False)
 
+    def test_round_part_gets_all_tabs(self):
+        self._plate()
+        disc = Part.Face(Part.Wire(Part.makeCircle(20, V(50, 30, TOP))))
+        op = self._add([(self._drawing("Disc", disc), ["Face1"])], FinalDepth=0.0, StepDown=3.0, TabCount=4, TabHeight=2.0)
+        self.assertIn("4 tab(s)", op.Report)  # aucun segment droit : attaches réparties sur les arcs
+        self._no_plunge(op)
+
     def test_l_shape_dogbone_and_tabs(self):
         self._plate()
         ell = l_shape(TOP)

@@ -616,9 +616,11 @@ def place_tabs(loop, count, width, radius, height, s0, keep_out):
         for a, L in straights:  # point du segment droit le plus proche de la cible, plateau et pentes compris
             lo, hi = a + foot / 2.0, a + L - foot / 2.0
             cands.append(min(max(target, lo), hi))
-        if not straights:
-            cands = [target + j * foot / 4.0 for j in range(-8, 9)]
+        # repli : n'importe où sur le périmètre (contour rond, segments trop courts), au plus près de la cible
+        steps = max(8, int(P / (foot / 4.0)))
+        rest = [target + P * j / steps for j in range(steps)]
         cands.sort(key=lambda c: gap(c, target))
+        cands += sorted(rest, key=lambda c: gap(c, target))
         for c in cands:
             c %= P
             if not excluded(c) and apart(c, chosen):
