@@ -224,6 +224,38 @@ def step_levels(levels, start, max_step):
     return sorted(out, reverse=True)
 
 
+#: écart de hauteur entre deux disques de l'empilement qui remplace le profil torique dans la mise à jour du brut
+STACK_DZ = 0.1
+
+
+def sweep_stock(zmap, P0, P1, profile):
+    """Brut partagé mis à jour avec les passes d'un niveau. Fraise torique : ``sim`` n'a de chemin rapide que pour
+    la plate et la boule (le torique passait tout par fenêtres, et les points des hélices par une recherche du point
+    bas : 240 s au lieu de 7 sur le plateau) ; les passes y sont balayées par un empilement de disques plats
+    contenus dans la fraise (rayon ``d`` à la hauteur ``lift(d)``, tous les ``STACK_DZ``) : matière enlevée sous-estimée d'au plus ``STACK_DZ`` (sûr :
+    le planificateur voit un peu plus de matière qu'il n'en reste, jamais moins)."""
+    np = _np()
+    if profile.kind != "bull" or not len(P0):
+        zmap.sweep_arrays(P0, P1, profile)
+        return
+    rc = profile.corner_radius
+    flat = profile.radius - rc
+    # rampes des hélices : disque plat central seulement (les demi-tours plats du fond, au même rayon et plus bas,
+    # enlèvent tout ce que la rampe enlèverait) ; le reste (passes, liaisons, plongées) par l'empilement
+    ramp = np.abs(P1[:, 2] - P0[:, 2]) > 1e-9
+    ramp &= np.hypot(P1[:, 0] - P0[:, 0], P1[:, 1] - P0[:, 1]) > 1e-9
+    if ramp.any() and flat > 1e-9:
+        zmap.sweep_arrays(P0[ramp], P1[ramp], sim.ToolProfile("flat", 2.0 * flat))
+    P0, P1 = P0[~ramp], P1[~ramp]
+    n = max(1, int(math.ceil(rc / STACK_DZ)))
+    for j in range(n + 1):
+        h = rc * j / n
+        d = flat + math.sqrt(max(rc * rc - (rc - h) ** 2, 0.0))
+        if d > 1e-9:
+            off = np.array([0.0, 0.0, h])
+            zmap.sweep_arrays(P0 + off, P1 + off, sim.ToolProfile("flat", 2.0 * d))
+
+
 def plan(stock_shape, part_shapes, radius, start, final, step_down, step_over, leave, resolution=0.5,
          helix_angle=3.0, helix_limit=0.0, walls=True, previous=None, profile=None, max_step=0.0):
     """Mouvements de l'ébauche : ``(genre, x, y, z)`` avec genre ``link`` (remontée + rapide), ``plunge``
@@ -385,7 +417,7 @@ def plan(stock_shape, part_shapes, radius, start, final, step_down, step_over, l
                     P0.append((a[0], a[1], z)); P1.append((b[0], b[1], z))
                 pos = b
         if P0:
-            zmap.sweep_arrays(np.array(P0, dtype=float), np.array(P1, dtype=float), profile)  # brut partagé mis à jour
+            sweep_stock(zmap, np.array(P0, dtype=float), np.array(P1, dtype=float), profile)  # brut partagé mis à jour
     return moves, stats
 
 
