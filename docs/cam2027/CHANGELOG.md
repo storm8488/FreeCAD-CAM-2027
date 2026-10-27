@@ -2,6 +2,16 @@
 
 ## Non publié
 
+- **[D2]** **Contrôle matière du V-carving 15 à 23 fois plus rapide** (dragon vectorisé, 174 692 commandes, V-bit
+  60° : 980 / 1 523 s → 65 / 66 s, mesures alternées). Deux changements dans `project/sim.py` : (1) le dessous
+  d'une **conique sur une pente** est pris au minimum exact de la plage couverte (fonction convexe : bornes, zéro
+  de la dérivée de la partie conique, bords de la pointe plate) au lieu de 17 évaluations de section dorée, et le
+  segment n'est plus découpé en morceaux de 0,5 mm / 0,05 mm (le minimum sur tout le segment est le même) ;
+  (2) les **pentes et plongées** de tous les profils sont balayées sur les seules cellules de la capsule de chaque
+  segment (paires segment-cellule, comme la boule à Z constant) au lieu de fenêtres communes de 512 segments.
+  Même rapport : dragon 0 entaille, 8,064 cm³, carte au plus 0,019 µm plus basse (minimum exact) ; plateau
+  (Z constant boule) et chauffage (ébauche plate + finition boule, 439 466 commandes, 3 collisions) cartes
+  identiques bit à bit, même volume, mêmes collisions. Tests `test_jour5_d2`.
 - **Refonte UX/UI : une organisation métier unique** (`gui/shell.py`, `navigator.py`, `inspector.py`, `addop.py`,
   `preparepages.py`, `exportpage.py`, `opeditor.py`, `project/families.py`). Barre des espaces en haut
   (identité, projet et état d'enregistrement, Nouveau / Ouvrir / Enregistrer / Annuler / Rétablir / Cadrer,
