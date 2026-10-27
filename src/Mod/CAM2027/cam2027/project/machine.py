@@ -130,11 +130,16 @@ class MachineProfile(object):
         if self.controller not in CONTROLLERS:
             raise UserError("machine: unknown controller {controller}", controller=repr(self.controller))
 
+    #: champs demandés par la page Machine ; les autres n'y ont pas de case : les exiger empêchait toute
+    #: validation de la machine (mode d'avance rotatif, mandrin, contre-pointe...)
+    NOT_ASKED = ("feed_mode_rotary",)
+    ROTARY_ASKED = ("positive_direction", "center_offset_mm", "min_deg", "max_deg", "max_feed_deg_min")
+
     def unknown_fields(self):
-        """Champs encore à renseigner (None)."""
-        missing = [f for f in self.FIELDS if getattr(self, f) is None]
+        """Champs de la page Machine encore à renseigner (None)."""
+        missing = [f for f in self.FIELDS if f not in self.NOT_ASKED and getattr(self, f) is None]
         if self.rotary.present:
-            missing += ["rotary.%s" % f for f in RotaryAxis.FIELDS if getattr(self.rotary, f) is None]
+            missing += ["rotary.%s" % f for f in self.ROTARY_ASKED if getattr(self.rotary, f) is None]
         return missing
 
     def to_dict(self):

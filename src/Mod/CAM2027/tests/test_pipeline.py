@@ -836,6 +836,23 @@ class TestPipeline(unittest.TestCase):
         m = MachineProfile("x")
         self.assertTrue(all(f in FIELD_LABELS for f in m.unknown_fields()))
 
+    def test_machine_complete_once_page_fields_filled(self):
+        """Toutes les cases de la page Machine remplies : plus rien à renseigner (la ligne Machine du navigateur
+        se valide), avec ou sans axe A. Avant : le mode d'avance rotatif, sans case, restait toujours manquant."""
+        from cam2027.project.machine import lunyee_4040_nova
+
+        m = lunyee_4040_nova()
+        for f, v in (("travel_x_mm", 400.0), ("travel_y_mm", 400.0), ("travel_z_mm", 90.0),
+                     ("max_feed_xy_mm_min", 5000.0), ("max_feed_z_mm_min", 3000.0), ("acceleration_mm_s2", 500.0),
+                     ("spindle_min_rpm", 8000.0), ("spindle_max_rpm", 24000.0), ("collet", "ER11")):
+            setattr(m, f, v)
+        self.assertEqual(m.unknown_fields(), [])
+        m.rotary.present = True
+        self.assertEqual(sorted(m.unknown_fields()), sorted("rotary.%s" % f for f in MachineProfile.ROTARY_ASKED))
+        m.rotary.positive_direction, m.rotary.center_offset_mm = "right_hand", (0.0, 30.0)
+        m.rotary.min_deg, m.rotary.max_deg, m.rotary.max_feed_deg_min = -360.0, 360.0, 3600.0
+        self.assertEqual(m.unknown_fields(), [])
+
     def test_3d_finishing(self):
         """Dôme sur plaque : surfaçage 3D sans pénétration de la surface, Z constant en plusieurs niveaux."""
         import math
