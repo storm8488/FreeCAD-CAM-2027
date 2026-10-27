@@ -93,6 +93,20 @@ G-code prévisualisé, projet sauvegardé, FreeCAD fermé sans erreur ; onglet �
 attaches » : 3 attaches ajoutées depuis l'éditeur. Même résultat sur 1.0.2 (PySide2, profil
 temporaire : 19 ateliers masqués, thème sombre « FreeCAD Dark.qss »).
 
+### Pages du panneau de tâche (`tests/gui_scenarios_d4.py`, jour 5)
+
+```bat
+set CAM2027_SCENARIOS=d4-two-sided;d4-nest;d4-inlay;d4-rotary;d4-pattern;d4-relief;d4-drawing;d4-keep-out;d4-holes;d4-probe
+set QT_SCALE_FACTOR=2
+freecad.exe -M src\Mod\CAM2027 src\Mod\CAM2027\tests\gui_scenarios.py
+```
+
+Chaque page est ouverte dans le vrai panneau de tâche (crochet du pilote débranché) : panneau ramené à 360 px
+(aucun champ hors de la zone visible, pas de défilement horizontal, capture `screenshots/d4/<page>_x<échelle>.png`),
+tabulation (tous les champs avant Appliquer, puis Annuler), croix, Échap (rien d'appliqué), champ modifié puis
+Échap (question posée), Entrée (appliqué, page fermée), enregistrement et réouverture (résultat conservé).
+Résultat du 2026-10-27 sur 1.1.4 : 10 pages, 0 problème à 100, 125, 150 et 200 %.
+
 ## Démonstration guidée
 
 ```bat

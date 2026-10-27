@@ -138,7 +138,8 @@ class Driver(object):
             safe = "".join(c if c.isalnum() else "_" for c in title)[:40]
             os.makedirs(os.path.join(OUT, "dialogs"), exist_ok=True)
             page.grab().save(os.path.join(OUT, "dialogs", "%02d_%s.png" % (len(self.grabbed), safe)))
-        ok = True if handler is None else handler(page)
+        # dialogue logé dans une page (D4) : le handler reçoit le dialogue, comme avant
+        ok = True if handler is None else handler(page.dialog if type(page).__name__ == "DialogPage" else page)
         if ok:
             page.accept()
         else:
@@ -958,7 +959,8 @@ def main():
             + __import__("tests.gui_scenarios_c4", fromlist=["*"]).scenarios(globals(), files, tmp) \
             + __import__("tests.gui_scenarios_d1", fromlist=["*"]).scenarios(globals(), files, tmp) \
             + __import__("tests.gui_scenarios_d2", fromlist=["*"]).scenarios(globals(), files, tmp) \
-            + __import__("tests.gui_scenarios_d3", fromlist=["*"]).scenarios(globals(), files, tmp):
+            + __import__("tests.gui_scenarios_d3", fromlist=["*"]).scenarios(globals(), files, tmp) \
+            + __import__("tests.gui_scenarios_d4", fromlist=["*"]).scenarios(globals(), files, tmp):
         if os.environ.get("CAM2027_SCENARIO_ONLY") and not name.startswith(os.environ["CAM2027_SCENARIO_ONLY"]):
             continue
         only = os.environ.get("CAM2027_SCENARIOS")  # liste « a;b » : seulement ces scénarios

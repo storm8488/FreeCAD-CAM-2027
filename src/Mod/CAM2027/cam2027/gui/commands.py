@@ -229,20 +229,22 @@ def import_relief_dialog(proj, path=""):
     """Dialogue relief puis création ; retourne l'objet créé ou None."""
     from .reliefdlg import ReliefDialog
 
-    dlg = ReliefDialog(FreeCADGui.getMainWindow(), path)
-    if exec_dialog(dlg) != QtWidgets.QDialog.Accepted:
-        return None
-    opts = dlg.options()
-    try:
-        res = proj.import_relief(opts.pop("path"), opts.pop("width"), opts.pop("relief_height"), **opts)
-    except Exception as exc:
-        _warn(tr("Import failed: {error}", error=tr_msg(exc)))
-        return None
-    if res.warnings:
-        _info("\n".join(tr_msg(w) for w in res.warnings))
-    FreeCADGui.SendMsgToActiveView("ViewFit")
-    _after_change()
-    return res.objects[0]
+    from . import dialogpage
+
+    def work(dlg):
+        opts = dlg.options()
+        try:
+            res = proj.import_relief(opts.pop("path"), opts.pop("width"), opts.pop("relief_height"), **opts)
+        except Exception as exc:
+            _warn(tr("Import failed: {error}", error=tr_msg(exc)))
+            return None
+        if res.warnings:
+            _info("\n".join(tr_msg(w) for w in res.warnings))
+        FreeCADGui.SendMsgToActiveView("ViewFit")
+        _after_change()
+        return res.objects[0]
+
+    return dialogpage.result(dialogpage.run(ReliefDialog(None, path), work, doc=proj.doc))
 
 
 class ImportRelief(_Base):
@@ -363,15 +365,17 @@ class ProjectOnPart(_Base):
             return
         from .projectiondlg import ProjectionDialog
 
-        dlg = ProjectionDialog(proj, FreeCADGui.getMainWindow())
-        if exec_dialog(dlg) != QtWidgets.QDialog.Accepted:
-            return
-        try:
-            dlg.apply()
-            proj.compute()
-        except Exception as exc:
-            _warn(tr("Operation failed: {error}", error=tr_msg(exc)))
-        _after_change()
+        from . import dialogpage
+
+        def work(dlg):
+            try:
+                dlg.apply()
+                proj.compute()
+            except Exception as exc:
+                _warn(tr("Operation failed: {error}", error=tr_msg(exc)))
+            _after_change()
+
+        dialogpage.run(ProjectionDialog(proj, None), work, doc=proj.doc)
 
 
 def open_wrap_dialog(proj, op=None, rotary=False):
@@ -384,53 +388,59 @@ def open_wrap_dialog(proj, op=None, rotary=False):
     if rotary or (op is not None and proj.registry.get(op.Name, {}).get("kind") in rotarymod.KINDS):
         from .rotarydlg import RotaryDialog
 
-        dlg = RotaryDialog(proj, FreeCADGui.getMainWindow(), selected=selected, op=op)
+        dlg = RotaryDialog(proj, None, selected=selected, op=op)
     else:
-        dlg = WrapDialog(proj, FreeCADGui.getMainWindow(), selected=selected, op=op)
-    if exec_dialog(dlg) != QtWidgets.QDialog.Accepted:
-        return None
-    result = None
-    try:
-        with undo.transaction(proj.doc, dlg.windowTitle()):
+        dlg = WrapDialog(proj, None, selected=selected, op=op)
+    from . import dialogpage
+
+    def work(dlg):
+        result = None
+        try:
             with busy(tr("Computing the toolpaths..."), stoppable=proj) as b:
                 result = dlg.apply()
                 proj.compute()
-    except Exception as exc:
-        _warn(tr("Operation failed: {error}", error=tr_msg(exc)))
+        except Exception as exc:
+            _warn(tr("Operation failed: {error}", error=tr_msg(exc)))
+            _after_change()
+            return None
+        if b.stopped:
+            panels.refresh_project_panel()  # pas de recalcul : il referait ce qui vient d'être arrêté
+            return result
+        if result is None:
+            _after_change()
+            return result
+        rec = proj.registry.get(result.Name, {})
+        if rec.get("warnings"):
+            _info("\n".join(tr_msg(w) for w in rec["warnings"]))
         _after_change()
-        return None
-    if b.stopped:
-        panels.refresh_project_panel()  # pas de recalcul : il referait ce qui vient d'être arrêté
         return result
-    if result is None:
+
+    return dialogpage.result(dialogpage.run(dlg, work, doc=proj.doc))
+
+
+def _sheet_dialog(proj, dlg_cls, then=None, **kw):
+    """Dialogue du flux 2D en page du panneau ; ``then(result)`` suit l'application réussie (messages, mâle de
+    l'incrustation…). Retourne le résultat quand la page est traitée sur place (scénarios), sinon None."""
+    from . import dialogpage, sheetdlgs
+
+    def work(dlg):
+        try:
+            with busy(tr("Computing the toolpaths..."), stoppable=proj if proj.has_job else None) as b:
+                result = dlg.apply()
+                if proj.has_job:
+                    proj.compute()
+        except Exception as exc:
+            _warn(tr("Operation failed: {error}", error=tr_msg(exc)))
+            return None
+        if b.stopped:
+            panels.refresh_project_panel()  # pas de recalcul : il referait ce qui vient d'être arrêté
+            return None
         _after_change()
+        if then is not None and result:
+            then(result)
         return result
-    rec = proj.registry.get(result.Name, {})
-    if rec.get("warnings"):
-        _info("\n".join(tr_msg(w) for w in rec["warnings"]))
-    _after_change()
-    return result
 
-
-def _sheet_dialog(proj, dlg_cls, **kw):
-    from . import sheetdlgs
-
-    dlg = getattr(sheetdlgs, dlg_cls)(proj, FreeCADGui.getMainWindow(), **kw)
-    if exec_dialog(dlg) != QtWidgets.QDialog.Accepted:
-        return None
-    try:
-        with busy(tr("Computing the toolpaths..."), stoppable=proj if proj.has_job else None) as b:
-            result = dlg.apply()
-            if proj.has_job:
-                proj.compute()
-    except Exception as exc:
-        _warn(tr("Operation failed: {error}", error=tr_msg(exc)))
-        return None
-    if b.stopped:
-        panels.refresh_project_panel()  # pas de recalcul : il referait ce qui vient d'être arrêté
-        return None
-    _after_change()
-    return result
+    return dialogpage.result(dialogpage.run(getattr(sheetdlgs, dlg_cls)(proj, None, **kw), work, doc=proj.doc))
 
 
 class FlatDepth(_Base):
@@ -461,7 +471,10 @@ class Inlay(_Base):
             _warn(tr("Define the stock and fixture first (this creates the job)."))
             return
         sel = [s.Object for s in FreeCADGui.Selection.getSelectionEx() if s.Object.Document.Name == proj.doc.Name]
-        res = _sheet_dialog(proj, "InlayDialog", selected=sel)
+        _sheet_dialog(proj, "InlayDialog", then=lambda res: self.finish(proj, res), selected=sel)
+
+    @staticmethod
+    def finish(proj, res):
         if res:
             male = res["male_project"]
             with busy(tr("Computing the toolpaths...")):
@@ -496,7 +509,10 @@ class Nest(_Base):
         if proj.has_job:
             _warn(tr("Nesting is done before Stock and fixture (the job is already created)."))
             return
-        rep = _sheet_dialog(proj, "NestDialog")
+        _sheet_dialog(proj, "NestDialog", then=self.finish)
+
+    @staticmethod
+    def finish(rep):
         if rep:
             lines = [tr("Placed: {n} part(s), sheet use {u} %.", n=len(rep["placed"]), u="%.0f" % (100 * rep["utilization"]))]
             if rep.get("sheets", 1) > 1:
@@ -586,16 +602,18 @@ class TwoSided(_Base):
             return
         from . import twosided as tsgui
 
-        dlg = tsgui.TwoSidedDialog(proj, FreeCADGui.getMainWindow())
-        if exec_dialog(dlg) != QtWidgets.QDialog.Accepted:
-            return
-        try:
-            dlg.apply()
-        except Exception as exc:
-            _warn(tsgui.describe_error(exc))
-            return
-        _after_change()
-        _info(tr("Side B created. Switch between side A and side B in the Project panel."))
+        from . import dialogpage
+
+        def work(dlg):
+            try:
+                dlg.apply()
+            except Exception as exc:
+                _warn(tsgui.describe_error(exc))
+                return
+            _after_change()
+            _info(tr("Side B created. Switch between side A and side B in the Project panel."))
+
+        dialogpage.run(tsgui.TwoSidedDialog(proj, None), work, doc=proj.doc)
 
 
 class KeepOut(_Base):
@@ -613,18 +631,19 @@ class KeepOut(_Base):
             return
         from . import keepout as kogui
 
-        dlg = kogui.KeepOutDialog(proj, FreeCADGui.getMainWindow())
-        if exec_dialog(dlg) != QtWidgets.QDialog.Accepted:
-            return
-        with busy(tr("Computing the toolpaths...")):
-            dlg.apply()
-            proj.compute()
-        _after_change()
+        from . import dialogpage
         from ..project import keepout
 
-        errors = keepout.issues(proj)
-        if errors:
-            _warn("\n".join(tr_msg(m) for _lvl, m in errors))
+        def work(dlg):
+            with busy(tr("Computing the toolpaths...")):
+                dlg.apply()
+                proj.compute()
+            _after_change()
+            errors = keepout.issues(proj)
+            if errors:
+                _warn("\n".join(tr_msg(m) for _lvl, m in errors))
+
+        dialogpage.run(kogui.KeepOutDialog(proj, None), work, doc=proj.doc)
 
 
 class BulkEdit(_Base):

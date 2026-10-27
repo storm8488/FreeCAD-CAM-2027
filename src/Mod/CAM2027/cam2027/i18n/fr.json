@@ -1937,5 +1937,10 @@
   "Add intermediate levels where the steps left on slopes are higher than the maximum step.": "Ajoute des niveaux intermédiaires là où les marches laissées sur les pentes dépassent la marche maximale.",
   "Maximum step": "Marche maximale",
   "Highest step left on slopes by the step rest, above what the tool can reach.": "Marche la plus haute laissée sur les pentes par la reprise des marches, au-dessus de ce que la fraise peut atteindre.",
-  "Flat, bull-nose or ball end mill; clears the whole stock above the part level by level on a height map shared with the material check (pocket floors at every depth in one operation, other bodies never cut); helical entries, raster passes then a wall pass; steps remain on slopes (intermediate levels with 'step rest', then a 3D finishing).": "Fraise plate, torique ou boule ; dégage tout le brut au-dessus de la pièce niveau par niveau sur une carte de hauteur partagée avec le contrôle matière (fonds de poche à toutes les profondeurs en une opération, autres corps jamais entamés) ; entrées en hélice, balayage puis passe le long des parois ; marches sur les pentes (niveaux intermédiaires avec la « reprise des marches », puis une finition 3D)."
+  "Flat, bull-nose or ball end mill; clears the whole stock above the part level by level on a height map shared with the material check (pocket floors at every depth in one operation, other bodies never cut); helical entries, raster passes then a wall pass; steps remain on slopes (intermediate levels with 'step rest', then a 3D finishing).": "Fraise plate, torique ou boule ; dégage tout le brut au-dessus de la pièce niveau par niveau sur une carte de hauteur partagée avec le contrôle matière (fonds de poche à toutes les profondeurs en une opération, autres corps jamais entamés) ; entrées en hélice, balayage puis passe le long des parois ; marches sur les pentes (niveaux intermédiaires avec la « reprise des marches », puis une finition 3D).",
+  "Close this panel (Esc)": "Fermer ce panneau (Échap)",
+  "Esc": "Échap",
+  "Enter": "Entrée",
+  "Enter: {action} · Esc: cancel": "Entrée : {action} · Échap : annuler",
+  "Enter: {action}": "Entrée : {action}"
 }

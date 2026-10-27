@@ -255,19 +255,22 @@ def edit_vector(proj, obj, nodes_only=False):
     """Rouvre le dialogue d'un vecteur paramétrique (nœuds si ``nodes_only``) ; True si modifié."""
     cls = NodesDialog if nodes_only else EDIT_DIALOGS[obj.VectorKind]
     try:
-        dlg = cls(proj, FreeCADGui.getMainWindow(), edit=obj)
+        dlg = cls(proj, None, edit=obj)
     except Exception as exc:
         base._warn(tr_msg(exc))
         return False
-    if base.exec_dialog(dlg) != QtWidgets.QDialog.Accepted:
-        return False
-    try:
-        dlg.apply()
-    except Exception as exc:
-        base._warn(tr("Operation failed: {error}", error=tr_msg(exc)))
-        return False
-    base._after_change()
-    return True
+    from . import dialogpage
+
+    def work(dlg):
+        try:
+            dlg.apply()
+        except Exception as exc:
+            base._warn(tr("Operation failed: {error}", error=tr_msg(exc)))
+            return False
+        base._after_change()
+        return True
+
+    return bool(dialogpage.result(dialogpage.run(dlg, work, doc=proj.doc)))
 
 
 class ViewProviderVector(object):
@@ -388,27 +391,31 @@ def _run(dlg_cls, hide_source=False):
     if proj is None:
         return None
     sel = [s.Object for s in FreeCADGui.Selection.getSelectionEx() if s.Object.Document.Name == proj.doc.Name]
-    dlg = dlg_cls(proj, FreeCADGui.getMainWindow(), selected=sel)
+    dlg = dlg_cls(proj, None, selected=sel)
     if not issubclass(dlg_cls, (TextDialog, ShapeDialog)) and getattr(dlg, "source", getattr(dlg, "first", None)) is not None \
             and getattr(dlg, "source", getattr(dlg, "first", None)).count() == 0:
         base._warn(tr("No drawing vector in the project: import an SVG / DXF or draw a text first."))
+        dlg.deleteLater()
         return None
-    if base.exec_dialog(dlg) != QtWidgets.QDialog.Accepted:
-        return None
-    try:
-        obj = dlg.apply()
-    except Exception as exc:
-        base._warn(tr("Operation failed: {error}", error=tr_msg(exc)))
-        return None
-    if hide_source and FreeCAD.GuiUp:
-        for combo in (getattr(dlg, "source", None), getattr(dlg, "first", None), getattr(dlg, "second", None)):
-            src = dlg.obj(combo) if combo is not None else None
-            if src is not None and src.ViewObject is not None:
-                src.ViewObject.Visibility = False
-    FreeCADGui.Selection.clearSelection()
-    FreeCADGui.Selection.addSelection(obj)
-    base._after_change()
-    return obj
+    from . import dialogpage
+
+    def work(dlg):
+        try:
+            obj = dlg.apply()
+        except Exception as exc:
+            base._warn(tr("Operation failed: {error}", error=tr_msg(exc)))
+            return None
+        if hide_source and FreeCAD.GuiUp:
+            for combo in (getattr(dlg, "source", None), getattr(dlg, "first", None), getattr(dlg, "second", None)):
+                src = dlg.obj(combo) if combo is not None else None
+                if src is not None and src.ViewObject is not None:
+                    src.ViewObject.Visibility = False
+        FreeCADGui.Selection.clearSelection()
+        FreeCADGui.Selection.addSelection(obj)
+        base._after_change()
+        return obj
+
+    return dialogpage.result(dialogpage.run(dlg, work, doc=proj.doc, space="draw"))
 
 
 class DrawText(base._Base):

@@ -72,14 +72,18 @@ dans la liste (« À recalculer »), dans Vérifier et exporter (« périmé »)
 - Logo : les PNG du dossier restent des propositions ; l'icône d'atelier reste `Resources/icons/CAM2027.svg`.
 - Couleurs de scène 3D : appliquées au profil du lanceur (voir `gui/prefs.py`) ; motifs de trait non
   disponibles dans FreeCAD.
-- Les dialogues secondaires (zones interdites, recto-verso, imbrication, incrustation, gravure enroulée,
-  rotatif, motifs, trous, palpage, relief, dessin, comparaison d'opérations) restent des dialogues modaux,
-  atteints depuis le navigateur ou les menus (accès transitoire aux fonctions secondaires).
+- Les fonctions secondaires (zones interdites, recto-verso, imbrication, incrustation, gravure enroulée,
+  rotatif, motifs, trous, palpage, relief, dessin, projection, fond plat, décors 2D) s'ouvrent comme pages du
+  panneau de tâche (`gui/dialogpage.py` : le dialogue existant est logé dans la page, ses boutons OK / Annuler
+  remplacés par la barre de la page, sa validation conservée). Entrée applique, Échap annule sur toutes les
+  pages. Restent modaux : la comparaison d'opérations (tableau large) et les choix ponctuels ouverts depuis une
+  page (sélection d'outil, fichiers, questions).
 - La bibliothèque d'outils complète reste un dock (bouton de la barre ou champ Outil > Éditer…), fermée par
   défaut ; le choix d'un outil passe par « Sélectionner… » (`gui/toolpicker.py`).
-- Non vérifié : mise à l'échelle native de Windows (paramètre d'affichage), navigation clavier complète hors
-  éditeur, rendu sur un écran 4K réel ; voir TESTS.md pour ce qui a été observé (1280 × 800, 1920 × 1080,
-  150 % et 200 % par `QT_SCALE_FACTOR`, thèmes sombre et clair).
+- Non vérifié : mise à l'échelle native de Windows (paramètre d'affichage), clavier dans le navigateur et la
+  barre des espaces au-delà de Ctrl+1…4, rendu sur un écran 4K réel ; voir TESTS.md pour ce qui a été observé
+  (1280 × 800, 1920 × 1080, 150 % et 200 % par `QT_SCALE_FACTOR`, thèmes sombre et clair ; pages du panneau de
+  tâche à 360 px, 125 / 150 / 200 %, tabulation, Échap et Entrée par les scénarios `d4-*`).
 
 ## 5. Relevé avant / après (FreeCAD 1.1.4, mode autonome, profil isolé)
 
