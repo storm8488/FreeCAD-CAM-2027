@@ -214,13 +214,20 @@ class MachinePage(Page):
         form.setFieldGrowthPolicy(QtWidgets.QFormLayout.ExpandingFieldsGrow)
         outer.addLayout(form)
         self.widgets = {}
-        from ..project.machine import FIELD_LABELS
+        from ..project.machine import FIELD_LABELS, default_machine
 
+        # projet d'avant l'enregistrement du profil : cases vides pré-remplies par le profil enregistré de la
+        # même machine (Appliquer les écrit dans le projet)
+        saved = default_machine()
+        saved = saved if saved.name == m.name else None
         for key in ("name", "vendor", "model", "controller", "post_processor", "post_processor_args", "travel_x_mm",
                     "travel_y_mm", "travel_z_mm", "max_feed_xy_mm_min", "max_feed_z_mm_min", "acceleration_mm_s2", "spindle_min_rpm",
                     "spindle_max_rpm", "spindle_power_w", "collet", "notes"):
             label = FIELD_LABELS[key]
-            w = QtWidgets.QLineEdit("" if getattr(m, key) is None else str(getattr(m, key)))
+            value = getattr(m, key)
+            if value is None and saved is not None:
+                value = getattr(saved, key)
+            w = QtWidgets.QLineEdit("" if value is None else str(value))
             w.setPlaceholderText(tr("to fill in"))
             w.setCursorPosition(0)
             form.addRow(tr(label), w)
@@ -302,6 +309,9 @@ class MachinePage(Page):
         except ValueError as exc:
             _warn(tr_msg(exc))
             return False
+        from ..project.machine import save_default_machine
+
+        save_default_machine(new)  # repris par les prochains projets (sinon tout était à ressaisir)
         with undo.transaction(self.proj.doc, tr("Machine profile")):
             self.proj.set_machine(new)
             if self.proj.has_job and new.post_processor:

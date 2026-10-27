@@ -157,6 +157,36 @@ class MachineProfile(object):
         return cls(d.pop("name"), **d)
 
 
+#: dernier profil appliqué par l'utilisateur (JSON) : repris par chaque nouveau projet
+DEFAULT_PARAM = "User parameter:BaseApp/Preferences/CAM2027"
+
+
+def default_machine():
+    """Profil des nouveaux projets : le dernier appliqué dans la page Machine, sinon ``lunyee_4040_nova()``."""
+    import json
+
+    import FreeCAD
+
+    text = FreeCAD.ParamGet(DEFAULT_PARAM).GetString("DefaultMachine", "")
+    if text:
+        try:
+            m = MachineProfile.from_dict(json.loads(text))
+            m.id = new_id()
+            return m
+        except Exception as exc:  # préférence abîmée : profil d'origine, sans bloquer le nouveau projet
+            FreeCAD.Console.PrintWarning("Fraiz: saved machine profile ignored (%s)\n" % exc)
+    return lunyee_4040_nova()
+
+
+def save_default_machine(machine):
+    """Garde ``machine`` pour les prochains projets."""
+    import json
+
+    import FreeCAD
+
+    FreeCAD.ParamGet(DEFAULT_PARAM).SetString("DefaultMachine", json.dumps(machine.to_dict()))
+
+
 def lunyee_4040_nova():
     """Profil de la machine de l'utilisateur ; les valeurs inconnues restent None.
 

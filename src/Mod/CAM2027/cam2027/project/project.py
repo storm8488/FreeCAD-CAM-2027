@@ -38,7 +38,7 @@ PENDING_SEGMENTS = 4096
 LEVEL_BATCH_MIN = 64
 #: strategies qui acceptent une surface 3D issue d'un maillage (pas un solide)
 SURFACE_STRATEGIES = ("surface3d", "waterline", "millface", "scallop", "stockrough")  # surfaçage : le dessus du brut (voir commands)
-from .machine import MachineProfile, lunyee_4040_nova
+from .machine import MachineProfile, default_machine
 
 
 def attach_job_view(job):
@@ -88,7 +88,7 @@ class Project(object):
         info = docobjects.create_info(doc)
         snapshot = library.snapshot() if hasattr(library, "snapshot") else dict(library)
         docobjects.ProjectInfo.set_json(info, "LibrarySnapshot", snapshot)
-        machine = machine or lunyee_4040_nova()
+        machine = machine or default_machine()
         docobjects.ProjectInfo.set_json(info, "Machine", machine.to_dict())
         docobjects.ProjectInfo.set_json(info, "OperationRegistry", {})
         doc.recompute()

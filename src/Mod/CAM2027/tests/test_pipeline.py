@@ -836,6 +836,32 @@ class TestPipeline(unittest.TestCase):
         m = MachineProfile("x")
         self.assertTrue(all(f in FIELD_LABELS for f in m.unknown_fields()))
 
+    def test_new_project_takes_last_applied_machine(self):
+        """Le profil appliqué dans la page Machine est repris par le projet suivant (avant : profil d'origine,
+        courses / avances / broche à ressaisir à chaque projet) ; préférence abîmée : profil d'origine."""
+        from cam2027.project import machine as machmod
+
+        grp = FreeCAD.ParamGet(machmod.DEFAULT_PARAM)
+        old = grp.GetString("DefaultMachine", "")
+        try:
+            m = machmod.lunyee_4040_nova()
+            m.travel_x_mm, m.max_feed_xy_mm_min, m.collet = 400.0, 5000.0, "ER11"
+            machmod.save_default_machine(m)
+            proj = Project.create("t_default_machine", starter_library())
+            try:
+                self.assertEqual((proj.machine.travel_x_mm, proj.machine.max_feed_xy_mm_min, proj.machine.collet),
+                                 (400.0, 5000.0, "ER11"))
+                self.assertNotEqual(proj.machine.id, m.id)
+            finally:
+                FreeCAD.closeDocument(proj.doc.Name)
+            grp.SetString("DefaultMachine", "{abîmé")
+            self.assertIsNone(machmod.default_machine().travel_x_mm)
+        finally:
+            if old:
+                grp.SetString("DefaultMachine", old)
+            else:
+                grp.RemString("DefaultMachine")
+
     def test_machine_complete_once_page_fields_filled(self):
         """Toutes les cases de la page Machine remplies : plus rien à renseigner (la ligne Machine du navigateur
         se valide), avec ou sans axe A. Avant : le mode d'avance rotatif, sans case, restait toujours manquant."""
