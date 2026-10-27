@@ -30,8 +30,7 @@ FREEZE_S = 0.5
 #: hausse moyenne de la mémoire privée par tour de l'endurance (après le premier)
 ROUND_MB = 50.0
 #: scénarios trop longs pour des tours répétés (dragon : 1 à 2 min chacun ; mesures mémoire : leurs propres boucles)
-SKIP = ("s5-dragon-vcarve", "d2-dragon-check", "c3-memory-cycles", "d5-memory-ops", "b3-long-session", "c2-summary",
-        "d5-task-page-release")  # fenêtre principale détruite après les autres scénarios (problème connu, flux D5)
+SKIP = ("s5-dragon-vcarve", "d2-dragon-check", "c3-memory-cycles", "d5-memory-ops", "b3-long-session", "c2-summary")
 
 G = None  # module gui_scenarios (globals du pilote)
 
