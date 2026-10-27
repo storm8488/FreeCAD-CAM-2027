@@ -893,10 +893,13 @@ class _DocumentObserver(object):
                 QtCore.QTimer.singleShot(0, lambda ed=ed: _close_orphan(ed))
 
     def slotUndoDocument(self, doc):
-        # l'annulation retire l'objet sans signaler sa suppression
+        # l'annulation retire l'objet sans signaler sa suppression ; sinon l'éditeur relit l'opération
         for ed in list(_open_editors):
             if getattr(ed, "op_key", (None,))[0] == doc.Name:
-                QtCore.QTimer.singleShot(0, lambda ed=ed: _close_orphan(ed))
+                QtCore.QTimer.singleShot(0, lambda ed=ed: _close_orphan(ed) or _reload_after_undo(ed))
+
+    def slotRedoDocument(self, doc):
+        self.slotUndoDocument(doc)
 
     def slotDeletedDocument(self, doc):
         for ed in list(_open_editors):
@@ -927,6 +930,36 @@ def _close_orphan(ed):
         ed.done(0)
     except RuntimeError:
         pass
+
+
+def _reload_after_undo(ed):
+    """Ctrl+Z / Ctrl+Y avec l'éditeur ouvert sur une opération toujours là : sans saisie en attente, la page est
+    reconstruite depuis l'opération (T2 : elle gardait la valeur annulée, que le prochain Appliquer remettait en
+    silence). Une saisie en attente est laissée telle quelle."""
+    if ed not in _open_editors or ed.is_done():
+        return
+    try:
+        if ed.has_unsaved_changes():
+            return
+        op = FreeCAD.getDocument(ed.op_key[0]).getObject(ed.op_key[1])
+    except Exception:  # document fermé, page déjà détruite
+        return
+    if op is None:
+        return
+    focus = QtWidgets.QApplication.focusWidget()
+    keep = focus is not None and not ed.isAncestorOf(focus) and focus is not ed
+    cb, ed.on_close = ed.on_close, None
+    ed.done(0)
+    open_editor(ed.proj, op, on_close=cb)
+    if keep:
+        # le focus reste où il était (vue 3D, liste) : sinon Ctrl+Y suivant partait dans le champ Nom ; après le
+        # placement du focus de la nouvelle page (même file d'attente)
+        def restore():
+            try:
+                focus.setFocus(QtCore.Qt.OtherFocusReason)
+            except RuntimeError:
+                pass
+        QtCore.QTimer.singleShot(0, restore)
 
 
 def open_editor(proj, op, on_close=None, title=None):
