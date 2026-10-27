@@ -161,8 +161,8 @@ class ZMap(object):
                     k = sel[s0:s0 + BALL_LEVEL_SEGMENTS]
                     self._sweep_ball_level(H0[k], H1[k], tool)
             P0, P1 = P0[~level], P1[~level]
-        for start, stop in chunk_bounds(P0, P1, self.res, tool.radius):
-            self._sweep_chunk(P0[start:stop], P1[start:stop], tool)
+        for s0 in range(0, len(P0), PAIR_SEGMENTS):
+            self._sweep_pairs(P0[s0:s0 + PAIR_SEGMENTS], P1[s0:s0 + PAIR_SEGMENTS], tool)
 
     def _sweep_ball_level(self, P0, P1, tool):
         """Boule, segments horizontaux de même hauteur : seules les cellules de la capsule de chaque segment
@@ -200,6 +200,38 @@ class ZMap(object):
             d = np.hypot(X - (x0 + t * dx), Y - (y0 + t * dy))
             inside = d <= r + 1e-9
             z = z0 + tool.lift(np.minimum(d, r))
+            np.minimum.at(self.top, (ii[inside], jj[inside]), z[inside])
+            start = stop
+
+    def _sweep_pairs(self, P0, P1, tool):
+        """Segments quelconques (pentes, plongées) : comme ``_sweep_ball_level``, seules les cellules de la capsule
+        de chaque segment vue de dessus (une cellule de marge) sont évaluées, par paires (segment, cellule), avec
+        les formules de ``_bottom`` (``_under``), puis gardées au minimum. Même carte que par fenêtres communes
+        sans les cellules de la fenêtre que le segment ne couvre pas (le V-carving du dragon : fenêtres de
+        512 segments courts le long d'une courbe, la plupart de leurs cellules loin de chacun)."""
+        np = _np()
+        r = tool.radius
+        win = self._window(min(P0[:, 0].min(), P1[:, 0].min()) - r, max(P0[:, 0].max(), P1[:, 0].max()) + r,
+                           min(P0[:, 1].min(), P1[:, 1].min()) - r, max(P0[:, 1].max(), P1[:, 1].max()) + r,
+                           grid=False)
+        if win is None:
+            return
+        i0, i1, j0, j1, _grid = win
+        seg, cols, lo, hi, ok = self._capsule_columns(P0, P1, r, i0, i1)
+        seg, cols, lo, hi = seg[ok], cols[ok], lo[ok], hi[ok]
+        jlo = np.clip(np.ceil((lo - self.y0) / self.res - 0.5) - 1, j0, j1 - 1).astype(int)
+        jhi = np.clip(np.floor((hi - self.y0) / self.res - 0.5) + 1, j0, j1 - 1).astype(int)
+        counts = np.maximum(jhi - jlo + 1, 0)
+        ends = np.cumsum(counts)
+        start = 0
+        while start < len(counts):  # paquets de paires d'au plus PAIR_CELLS cellules
+            stop = max(int(np.searchsorted(ends, (ends[start - 1] if start else 0) + PAIR_CELLS, "right")), start + 1)
+            p, q = _ragged(counts[start:stop])  # (segment-colonne, cellule)
+            p += start
+            jj = jlo[p] + q
+            s, ii = seg[p], cols[p]
+            z, inside, _vertical = self._under(self.xs[ii], self.ys[jj], P0[s, 0], P0[s, 1], P0[s, 2],
+                                               P1[s, 0], P1[s, 1], P1[s, 2], tool)
             np.minimum.at(self.top, (ii[inside], jj[inside]), z[inside])
             start = stop
 
@@ -325,8 +357,8 @@ class ZMap(object):
 
         Sur une pente, la fraise plate est au plus bas à l'extrémité basse de la plage de paramètres où son
         disque couvre la colonne ; la boule, sphère balayée le long du segment 3D (capsule), au paramètre
-        ``t* - dz/L * sqrt((r² - d⊥²) / (L² + dz²))`` borné à cette plage (fonction convexe). Les autres
-        profils sont découpés avant (``split_segments``) et pris au point le plus proche."""
+        ``t* - dz/L * sqrt((r² - d⊥²) / (L² + dz²))`` borné à cette plage (fonction convexe). Conique : minimum
+        exact sur la plage, torique : découpé avant (``split_segments``), section dorée (``_slope_bottom``)."""
         np = _np()
         r = tool.radius
         win = self._window(min(P0[:, 0].min(), P1[:, 0].min()) - r, max(P0[:, 0].max(), P1[:, 0].max()) + r,
@@ -339,6 +371,15 @@ class ZMap(object):
         Y = self.ys[j0:j1][None, None, :]
         x0, y0, z0 = (P0[:, k][:, None, None] for k in range(3))
         x1, y1, z1 = (P1[:, k][:, None, None] for k in range(3))
+        z, inside, vertical = self._under(X, Y, x0, y0, z0, x1, y1, z1, tool)
+        return i0, i1, j0, j1, np.where(inside, z, np.inf), vertical[:, 0, 0]
+
+    def _under(self, X, Y, x0, y0, z0, x1, y1, z1, tool):
+        """Dessous de la fraise au-dessus des colonnes ``(X, Y)`` pour les segments ``(x0, y0, z0)`` ->
+        ``(x1, y1, z1)`` (tableaux diffusables entre eux, fenêtres communes ou paires segment-cellule) :
+        ``(hauteur, couverte, vertical)``. Formules de ``_bottom``."""
+        np = _np()
+        r = tool.radius
         dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
         L2 = dx * dx + dy * dy
         vertical = L2 < 1e-18
@@ -372,7 +413,7 @@ class ZMap(object):
             z = z_tip + tool.lift(np.minimum(d, r))
             if (dz != 0).any():
                 z = np.minimum(z, self._slope_bottom(X, Y, x0, y0, z0, dx, dy, dz, L2s, vertical, t_foot, tool))
-        return i0, i1, j0, j1, np.where(inside, z, np.inf), vertical[:, 0, 0]
+        return z, inside, vertical
 
     @staticmethod
     def _slope_bottom(X, Y, x0, y0, z0, dx, dy, dz, L2s, vertical, t_foot, tool):
@@ -393,6 +434,21 @@ class ZMap(object):
             return z0 + tt * dz + tool.lift(np.minimum(dd, r))
 
         best = np.minimum(f(a), f(b))
+        if tool.kind == "cone":
+            # conique : dz t + k max(d(t) - rayon de pointe, 0), d(t) = hypot(d⊥, L (t - t_pied)). Minimum exact
+            # parmi les bornes, le point où la dérivée de la partie conique s'annule (L (t - t_pied) =
+            # -s d⊥ / √(1 - s²), s = dz / (k L)) et les bords de la pointe plate (d(t) = rayon de pointe) :
+            # la fonction est convexe, son minimum est l'un d'eux. Remplace la section dorée (17 évaluations)
+            k = 1.0 / math.tan(math.radians(tool.included_angle_deg / 2.0))
+            L = np.sqrt(L2s)
+            s = dz / (k * L)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                u = np.where(np.abs(s) < 1.0, -s * d_perp / np.sqrt(np.maximum(1.0 - s * s, 1e-300)), 0.0)
+            best = np.minimum(best, f(np.clip(t_foot + u / L, a, b)))
+            if tool.tip_radius > 0:
+                w = np.sqrt(np.maximum(tool.tip_radius ** 2 - d_perp * d_perp, 0.0)) / L
+                best = np.minimum(best, np.minimum(f(np.clip(t_foot - w, a, b)), f(np.clip(t_foot + w, a, b))))
+            return best
         g = (math.sqrt(5.0) - 1.0) / 2.0
         c, e = b - g * (b - a), a + g * (b - a)
         fc, fe = f(c), f(e)
@@ -455,6 +511,9 @@ class ZMap(object):
 #: paquets vectorisés : segments × cellules de la fenêtre commune au plus (~100 Mo de tableaux temporaires)
 CHUNK_CELLS = 1_500_000
 CHUNK_SEGMENTS = 512
+#: pentes et plongées balayées par paires (segment, cellule) : segments d'un coup, cellules par paquet
+PAIR_SEGMENTS = 20000
+PAIR_CELLS = 1_000_000
 #: boule à Z constant : segments d'un même niveau remplis d'un coup (une centaine de cellules chacun)
 BALL_LEVEL_SEGMENTS = 20000
 #: suites de segments plats au même Z traitées par colonnes : au moins / au plus tant de segments d'un coup
@@ -518,10 +577,10 @@ def flat_groups_ready(P0, P1):
 
 
 def split_segments(P0, P1, tool):
-    """Profils sans formule exacte sur une pente (torique, conique) : découpe des segments inclinés en morceaux
-    courts et peu inclinés ; fraise plate et boule : inchangés."""
+    """Profil sans formule exacte sur une pente (torique) : découpe des segments inclinés en morceaux courts et peu
+    inclinés ; fraise plate, boule et conique (minimum exact sur tout le segment, ``_slope_bottom``) : inchangés."""
     np = _np()
-    if tool.kind in ("flat", "ball") or not len(P0):
+    if tool.kind in ("flat", "ball", "cone") or not len(P0):
         return P0, P1
     length = np.hypot(P1[:, 0] - P0[:, 0], P1[:, 1] - P0[:, 1])
     dz = np.abs(P1[:, 2] - P0[:, 2])
