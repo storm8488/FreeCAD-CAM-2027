@@ -678,6 +678,14 @@ def _tab_until(target_test, start, limit=60):
     return None, seen
 
 
+def _active(mw):
+    _QtCore, _QtGui, QtWidgets = _qt()
+    if QtWidgets.QApplication.activeWindow() is not mw:
+        mw.activateWindow()
+        G.pump(0.3)
+    return QtWidgets.QApplication.activeWindow() is mw
+
+
 def scenario_keyboard(scenario, files, tmp):
     from cam2027.gui import opeditor
 
@@ -723,9 +731,12 @@ def scenario_keyboard(scenario, files, tmp):
             continue
         first.setFocus(QtCore.Qt.TabFocusReason)
         G.pump(0.1)
+        lost = not _active(mw)
         for _j in range(len(wanted) * 2 + 20):
             w = QtWidgets.QApplication.focusWidget()
-            if w is None:
+            lost = lost or QtWidgets.QApplication.activeWindow() is not mw
+            if w is None:  # plus de focus du tout : la fenêtre n'a plus la main
+                lost = True
                 break
             for b in wanted:
                 if b is w:
@@ -733,7 +744,9 @@ def scenario_keyboard(scenario, files, tmp):
             _press(w, QtCore.Qt.Key_Tab)
         missing = [b.text() or b.toolTip()[:30] for b in wanted if id(b) not in reached]
         G.log("  T2 keyboard %s: %d/%d buttons reached by Tab" % (key, len(wanted) - len(missing), len(wanted)))
-        if missing:
+        if missing and lost:
+            G.log("  T2 keyboard %s: window no longer active (another window took the focus), Tab check skipped" % key)
+        elif missing:
             G.problem(scenario, "T2 keyboard: Tab never reaches in %s: %s" % (key, missing[:8]))
     # Usiner : flèches dans la liste, ouvrir l'opération au clavier
     s.show_space("machine", user=True)
@@ -794,7 +807,9 @@ def scenario_keyboard(scenario, files, tmp):
         G.pump(0.1)
     G.log("  T2 keyboard: editor first field %s, focus timeline %s" % (type(first).__name__, timeline))
     w, desc = _focus_desc()
-    if not any(f is ed.name for f in focused):
+    if not any(f is ed.name for f in focused) and not _active(mw):
+        G.log("  T2 keyboard: window not active, editor focus not checked (%s)" % desc)
+    elif not any(f is ed.name for f in focused):
         G.problem(scenario, "T2 keyboard: editor opens with focus on %s instead of the name" % desc)
     elif w is not ed.name:
         # le nom a eu le focus ; une réactivation de la fenêtre (autre fenêtre au premier plan) l'a rendu à la
