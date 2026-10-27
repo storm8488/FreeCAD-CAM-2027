@@ -28,6 +28,18 @@
   Même rapport : dragon 0 entaille, 8,064 cm³, carte au plus 0,019 µm plus basse (minimum exact) ; plateau
   (Z constant boule) et chauffage (ébauche plate + finition boule, 439 466 commandes, 3 collisions) cartes
   identiques bit à bit, même volume, mêmes collisions. Tests `test_jour5_d2`.
+- **[D3] Ébauche sur le modèle de brut avec fraises torique et boule, reprise des marches** (`project/stockrough.py`).
+  Le plancher de la pointe est l'enveloppe du profil réel de la fraise (`tip_floor` : une cellule de la pièce à la
+  distance d de l'axe autorise la pointe jusqu'à `lift(d)` sous elle), et non plus le disque d'une fraise plate :
+  la torique et la boule descendent plus près des pentes sans entailler. Profil lu sur l'outil de la bibliothèque
+  (le même que le contrôle matière), sinon sur le ToolBit (`CornerRadius` en 1.1, `FlatRadius` en 1.0) ; cité dans
+  le rapport de l'opération. Option **« Reprise des marches »** (+ « Marche maximale », 0,5 mm) : après les niveaux
+  principaux, niveaux intermédiaires de haut en bas, limités aux cellules dont la marche au-dessus de la surface
+  atteignable par la fraise (`reach_surface`) dépasse la consigne. Fraise plate sans l'option : parcours identique
+  à la 0.1.6 (même G-code octet pour octet sur le plateau et le chauffage). Brut du planificateur mis à jour,
+  pour la torique, par un empilement de disques plats contenus dans la fraise (`sweep_stock`, matière enlevée
+  sous-estimée d'au plus 0,1 mm) : plateau en torique 6 mm R1,5 calculé en 15 s au lieu de 257 s. Tests
+  `test_jour5_d3`, scénario `d3-stockrough-ball`.
 - **Refonte UX/UI : une organisation métier unique** (`gui/shell.py`, `navigator.py`, `inspector.py`, `addop.py`,
   `preparepages.py`, `exportpage.py`, `opeditor.py`, `project/families.py`). Barre des espaces en haut
   (identité, projet et état d'enregistrement, Nouveau / Ouvrir / Enregistrer / Annuler / Rétablir / Cadrer,

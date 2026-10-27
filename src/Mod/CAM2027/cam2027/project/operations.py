@@ -121,10 +121,11 @@ STRATEGIES = {
         "module": "cam2027.project.stockrough",
         "label": "2.5D roughing on the stock model (all depths, every body protected)",
         "params": ("StepDown", "StepOver", "StockToLeave", "RestMachining", "Resolution", "HelixAngle", "HelixDiameterLimit",
-                   "WallPass", "StartDepth", "FinalDepth", "ClearanceHeight", "SafeHeight"),
-        "limits": "Flat end mill; clears the whole stock above the part level by level on a height map shared with the "
+                   "WallPass", "StepRest", "MaxStepHeight", "StartDepth", "FinalDepth", "ClearanceHeight", "SafeHeight"),
+        "limits": "Flat, bull-nose or ball end mill; clears the whole stock above the part level by level on a height map shared with the "
                   "material check (pocket floors at every depth in one operation, other bodies never cut); helical "
-                  "entries, raster passes then a wall pass; steps remain on slopes (use a 3D finishing).",
+                  "entries, raster passes then a wall pass; steps remain on slopes (intermediate levels with 'step rest', then a "
+                  "3D finishing).",
     },
     "rough3d": {
         "module": "Path.Op.Adaptive",
@@ -223,7 +224,7 @@ TOOLS_FOR = {
     "vcarve": ("vbit", "engrave", "chamfer"), "engrave": ("vbit", "engrave", "chamfer", "ballend", "endmill"),
     "chamfer": ("chamfer", "vbit", "engrave"),
     "flat3d": ("endmill", "bullnose", "facemill"),
-    "stockrough": ("endmill",),
+    "stockrough": ("endmill", "bullnose", "ballend"),
     "offsetpocket": ("endmill", "bullnose"),
     "contour2027": ("endmill", "bullnose", "ballend"),
     "pencil": ("ballend",),
