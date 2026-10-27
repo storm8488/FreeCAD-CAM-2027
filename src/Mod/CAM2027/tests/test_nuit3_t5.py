@@ -118,3 +118,33 @@ class TestPostAfterClosedProject(unittest.TestCase):
                 second.close()
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+class TestPlungeFeedChecked(unittest.TestCase):
+    """Problème T5-3 (MINEUR) : l'avance maximale Z du profil machine (« Avance max Z ») n'était lue nulle part ;
+    une plongée plus rapide que l'axe Z passait l'export sans remarque (seule l'avance XY était comparée)."""
+
+    GCODE = "G21\nG90\nG54\nM3 S12000\nG0 Z5\nG0 X0 Y0\nG1 Z-2 F800\nG1 X10 F1200\nG0 Z5\nM5\nM2\n"
+
+    def _machine(self, z_max):
+        from cam2027.project.machine import lunyee_4040_nova
+
+        m = lunyee_4040_nova()
+        m.max_feed_xy_mm_min = 5000.0
+        m.max_feed_z_mm_min = z_max
+        return m
+
+    def test_plunge_above_z_maximum(self):
+        an = exportmod.analyze_gcode(self.GCODE)
+        self.assertEqual(an["max_feed_z"], 800.0)  # la plongée, pas l'avance XY
+        issues = exportmod.verify(an, self._machine(500.0))
+        errors = [str(m) for lvl, m in issues if lvl == "error"]
+        self.assertTrue(any("F800" in e and "500" in e for e in errors), issues)
+
+    def test_plunge_within_z_maximum(self):
+        issues = exportmod.verify(exportmod.analyze_gcode(self.GCODE), self._machine(1000.0))
+        self.assertFalse([m for lvl, m in issues if lvl == "error"], issues)
+
+    def test_ramp_is_not_a_plunge(self):
+        an = exportmod.analyze_gcode("G21\nG90\nM3 S12000\nG0 X0 Y0 Z5\nG1 X10 Z-1 F1500\nM5\nM2\n")
+        self.assertEqual(an["max_feed_z"], 0.0)

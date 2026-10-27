@@ -2,6 +2,9 @@
 
 ## Non publié
 
+- **[T5]** L'avance maximale Z du profil machine est maintenant contrôlée à l'export : une plongée (G1 en Z seul)
+  plus rapide bloque l'export comme une avance XY trop forte. Le champ était saisi mais lu nulle part.
+
 - **[T5]** Postprocesseurs `fanuc`, `fangling`, `KineticNCBeamicon2`, `wedm` : après la fermeture d'un projet,
   l'export d'un autre projet échouait (« deleted object ») jusqu'au redémarrage (liste partagée de FreeCAD 1.1 qui
   gardait les jobs fermés). Liste vidée avant chaque export.

@@ -253,6 +253,8 @@ def analyze_gcode(text):
     tool_changes = 0
     pauses = 0  # M0 (changements d'outil manuels)
     max_feed = 0.0
+    max_feed_z = 0.0  # avance des plongées (G1 en Z seul), comparée à l'avance maximale Z du profil
+    feed = None  # dernier F en G94 (modal)
     spindle = set()
     motion = None  # mode de déplacement modal (G0 / G1 / G2 / G3)
     a_feed_lines = 0  # lignes où A change pendant un mouvement de coupe hors G93 (avance ambiguë)
@@ -397,6 +399,9 @@ def analyze_gcode(text):
                 bbox[letter] = (span[0], v)
         if fs and not inverse_time:  # en G93, F n'est pas une vitesse en mm/min
             max_feed = max(max_feed, max(fs))
+            feed = fs[-1]
+        if motion == "G1" and "Z" in values and "X" not in values and "Y" not in values and feed and not inverse_time                 and not relative and not not_position:
+            max_feed_z = max(max_feed_z, feed)
         del fs[:]
         for axis in "XYZ":
             if axis not in values:
@@ -419,6 +424,7 @@ def analyze_gcode(text):
         "tool_changes": tool_changes,
         "pauses": pauses,
         "max_feed": max_feed,
+        "max_feed_z": max_feed_z,
         "spindle_speeds": sorted(spindle),
         "a_feed_lines": a_feed_lines,
         "a_positions": a_positions,
@@ -510,6 +516,9 @@ def verify(analysis, machine, stock_bounds=None):
     elif analysis["max_feed"] > machine.max_feed_xy_mm_min:
         issues.append(("error", Msg("feed F{f:.0f} exceeds machine maximum {m:.0f}", f=analysis["max_feed"],
                                     m=machine.max_feed_xy_mm_min)))
+    if machine.max_feed_z_mm_min is not None and analysis.get("max_feed_z", 0.0) > machine.max_feed_z_mm_min:
+        issues.append(("error", Msg("plunge feed F{f:.0f} exceeds machine Z maximum {m:.0f}", f=analysis["max_feed_z"],
+                                    m=machine.max_feed_z_mm_min)))
     if analysis["spindle_speeds"]:
         smax = max(analysis["spindle_speeds"])
         smin = min(s for s in analysis["spindle_speeds"] if s > 0) if any(s > 0 for s in analysis["spindle_speeds"]) else 0
