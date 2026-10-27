@@ -949,6 +949,40 @@ class _ModalWatch(object):
         return False
 
 
+def scenario_welcome_buttons(scenario):
+    """Sans document, la page d'accueil seule propose Nouveau projet / Ouvrir : pas de doublon dans le navigateur.
+    Avec un document sans projet Fraiz, les boutons du navigateur reviennent."""
+    from cam2027.gui import welcome
+
+    page = welcome.install()
+    nav = _shell().navigator
+    for name in list(FreeCAD.listDocuments()):
+        FreeCAD.closeDocument(name)
+    if page is not None:
+        page._follower.area.closeAllSubWindows()  # hors distribution : page Start de FreeCAD encore ouverte
+    G.pump(0.5)
+    if page is not None:
+        page._follower.update()  # posée en cours de session : pas encore de changement de fenêtre suivi
+    nav.refresh()
+    G.pump(0.3)
+    if page is None or page.isHidden():  # isHidden : les scénarios tournent avant l'affichage de la fenêtre
+        G.problem(scenario, "T2 welcome page not shown without a document")
+    if nav.start_row.isVisibleTo(nav):
+        G.problem(scenario, "T2 New project / Open shown twice: welcome page and navigator")
+    doc = FreeCAD.newDocument("T2_plain")
+    G.pump(0.5)
+    nav.refresh()
+    G.pump(0.3)
+    if not nav.start_row.isVisibleTo(nav):
+        G.problem(scenario, "T2 document without a Fraiz project: navigator offers no New project / Open")
+    FreeCAD.closeDocument(doc.Name)
+    G.pump(0.5)
+    if nav.start_row.isVisibleTo(nav):
+        G.problem(scenario, "T2 last document closed: navigator buttons back next to the welcome page")
+    G.log("  welcome page %s, navigator start buttons %s" % (page is not None and not page.isHidden(),
+                                                              nav.start_row.isVisibleTo(nav)))
+
+
 def _run(scenario, fn):
     try:
         with _StandaloneLayout(), _ModalWatch(scenario):
@@ -966,4 +1000,5 @@ def scenarios(h, files, tmp):
         ("t2-journey", lambda: _run("t2-journey", lambda: scenario_journey("t2-journey", files, tmp))),
         ("t2-imports", lambda: _run("t2-imports", lambda: scenario_imports("t2-imports", files, tmp))),
         ("t2-keyboard", lambda: _run("t2-keyboard", lambda: scenario_keyboard("t2-keyboard", files, tmp))),
+        ("t2-welcome-buttons", lambda: _run("t2-welcome-buttons", lambda: scenario_welcome_buttons("t2-welcome-buttons"))),
     )

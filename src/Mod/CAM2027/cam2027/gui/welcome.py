@@ -156,6 +156,11 @@ class _Follower(QtCore.QObject):
 _page = None
 
 
+def shown():
+    """Vrai quand la page d'accueil occupe la zone centrale (posée, aucun document ouvert)."""
+    return _page is not None and not FreeCAD.listDocuments()
+
+
 def install():
     """Pose la page d'accueil sur la zone centrale (une fois) ; retourne la page."""
     global _page

@@ -20,7 +20,7 @@ from .qt import QtCore, QtGui, QtWidgets
 from ..i18n import tr, tr_msg
 from ..tools import bridge
 from ..project import undo
-from . import state, theme
+from . import state, theme, welcome
 
 _STATE_ICONS = {"inactive": "visibility", "todo": "calculate", "stale": "recalculate", "failed": "error",
                 "warning": "warning", "computed": "check"}
@@ -435,7 +435,8 @@ class Navigator(QtWidgets.QWidget):
         self.problems.clear()
         proj = state.active_project()
         has_project = proj is not None
-        self.start_row.setVisible(not has_project)
+        # la page d'accueil a déjà Nouveau projet / Ouvrir : pas de doublon dans le navigateur
+        self.start_row.setVisible(not has_project and not welcome.shown())
         self.stack.setVisible(has_project)
         self.summary.setVisible(has_project and self.space != "prepare")
         for b in self.buttons.values():
