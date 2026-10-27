@@ -158,5 +158,37 @@ class TestStackedBodies(unittest.TestCase):
         self.assertIn("1 contour(s)", op.Report)
 
 
+class TestThroughCutGouge(unittest.TestCase):
+    """T1-2 : une colonne coupée jusqu'au dessous de la pièce a son point coupé sur la face du dessous ; le
+    contrôle matière effaçait l'entaille ou la gardait selon le bruit de 1e-14 de l'import (0,93 mm dans
+    l'interface, 30,8 mm sous FreeCADCmd pour le même G-code du chauffage Vz330)."""
+
+    def test_through_cut_is_reported_whatever_the_bottom_noise(self):
+        from cam2027.project import sim
+        # fond de la coupe : Z 0, ou Z 0,000001 comme le contour FreeCAD
+        for dz, cut in ((0.0, 0.0), (-2.3e-14, 0.0), (2.3e-14, 0.0), (0.0, 1e-6), (-2.3e-14, 1e-6)):
+            box = Part.makeBox(40, 40, 40)
+            box.translate(V(0, 0, dz))
+            zmap = sim.ZMap(-5, -5, 45, 45, 41.0, 0.5)
+            zmap.top[30:40, 30:40] = cut  # x, y 10..15 : traversé jusqu'au fond, 10 mm dans la pièce
+            heights, low = sim.model_heights(zmap, [box], lateral=sim.WALL_TOLERANCE)
+            low = sim.refine_gouges(zmap, [box], low)
+            report = sim.compare(zmap, heights, gouge_heights=low)
+            what = "dessous à Z {}, coupe à Z {}".format(dz, cut)
+            self.assertGreater(report["gouge_max"], 10.0, what)
+            self.assertEqual(report["gouge_cells"], 100, what)
+
+    def test_floor_and_shallow_cut_unchanged(self):
+        from cam2027.project import sim
+        box = Part.makeBox(40, 40, 40)
+        zmap = sim.ZMap(-5, -5, 45, 45, 41.0, 0.5)
+        zmap.top[:, :] = 40.0
+        zmap.top[30:40, 30:40] = 39.7  # 0,3 mm dans le dessus
+        heights, low = sim.model_heights(zmap, [box], lateral=sim.WALL_TOLERANCE)
+        report = sim.compare(zmap, heights, gouge_heights=sim.refine_gouges(zmap, [box], low))
+        self.assertAlmostEqual(report["gouge_max"], 0.3, places=3)
+        self.assertEqual(report["gouge_cells"], 100)
+
+
 if __name__ == "__main__":
     unittest.main()
