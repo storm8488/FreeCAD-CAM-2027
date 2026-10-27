@@ -89,5 +89,27 @@ class TestNestedFaces(unittest.TestCase):
         self.assertEqual(signature(got), signature(Part.makeFace(wires, "Part::FaceMakerBullseye")))
 
 
+class TestStatsPassedOnce(unittest.TestCase):
+    def test_summary_and_state_with_given_stats(self):
+        """Le panneau Projet lit les statistiques d'un parcours une fois et les passe au résumé et à l'état :
+        mêmes résultats que lus par chacun."""
+        import Path
+
+        from cam2027.project import operations as opsmod
+
+        doc = FreeCAD.newDocument("T4Stats")
+        try:
+            o = doc.addObject("Path::Feature", "Toolpath")
+            o.Path = Path.Path([Path.Command("G0", {"Z": 5.0}), Path.Command("G1", {"X": 10.0, "Y": 2.0, "Z": -1.0, "F": 5.0}),
+                                Path.Command("G1", {"X": 20.0, "Y": -3.0}), Path.Command("G0", {"Z": 5.0})])
+            doc.recompute()
+            st = opsmod.path_stats(o.Path, o)
+            self.assertEqual(opsmod.toolpath_summary(o, st), opsmod.toolpath_summary(o))
+            self.assertEqual(opsmod.compute_state(o, o, None, st), opsmod.compute_state(o, o, None))
+            self.assertEqual(opsmod.compute_state(o, o, None, st), "computed")
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+
+
 if __name__ == "__main__":
     unittest.main()

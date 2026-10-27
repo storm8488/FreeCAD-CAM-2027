@@ -433,7 +433,7 @@ class Navigator(QtWidgets.QWidget):
             self.machine_note.setText("")
             return
         self.side_bar.refresh(proj)
-        from ..project.operations import toolpath_summary, STRATEGIES, COMPUTE_STATES, compute_state
+        from ..project.operations import toolpath_summary, STRATEGIES, COMPUTE_STATES, compute_state, path_stats
         from ..project import indexing, sheet as sheetmod
         from .opeditor import extra_label  # gravure enroulée, angles vifs, palpage, Photo V-Carve, décors
         from .panels import _seconds, _hms
@@ -493,7 +493,10 @@ class Navigator(QtWidgets.QWidget):
         bad = pending = total_seconds = 0
         states = []
         for op in ops:
-            s = toolpath_summary(op)
+            # [T4] parcours lu une fois par ligne : copier ``op.Path`` et calculer l'empreinte du cache coûtent
+            # 0,24 s sur 270 000 commandes, et le résumé puis l'état le faisaient chacun
+            st = path_stats(op.Path, op)
+            s = toolpath_summary(op, st)
             total_seconds += _seconds(s["cycle_time"])
             base = proj.base_operation(op)
             rec = reg.get(base.Name, {})
@@ -504,7 +507,7 @@ class Navigator(QtWidgets.QWidget):
                 v = bridge.tool_controller_values(tc)
                 tool_text = "T%d Ø%.3g" % (v["tool_number"], v["diameter_mm"] or 0)
             # registre déjà lu : ``operation_state`` le relisait (JSON) pour chaque ligne
-            op_state = proj.operation_state(op) if indexing.is_index_op(op) else compute_state(op, base, rec or None)
+            op_state = proj.operation_state(op) if indexing.is_index_op(op) else compute_state(op, base, rec or None, st)
             states.append((op.Label, op_state))
             valid = op_state not in ("failed",)
             if not valid:

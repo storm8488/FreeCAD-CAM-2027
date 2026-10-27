@@ -1783,7 +1783,7 @@ COMPUTE_STATES = {
 _CUTTING_CODES = ("G1", "G01", "G2", "G02", "G3", "G03", "G73", "G81", "G82", "G83", "G84", "G85")
 
 
-def compute_state(obj, base=None, record=None):
+def compute_state(obj, base=None, record=None, stats=None):
     """État de calcul d'une opération (ou de son habillage ``obj``) d'après l'objet FreeCAD.
 
     Lu sur l'état réel du document (``State`` / ``isValid`` / commandes), jamais maintenu à part :
@@ -1796,7 +1796,8 @@ def compute_state(obj, base=None, record=None):
     if getattr(base, "Active", True) is False:
         return "inactive"
     states = set(getattr(obj, "State", []) or []) | set(getattr(base, "State", []) or [])
-    stats = path_stats(obj.Path, obj) if getattr(obj, "Path", None) is not None else None
+    if stats is None:  # [T4] ``stats`` : déjà lues par l'appelant (``path_stats(obj.Path, obj)``)
+        stats = path_stats(obj.Path, obj) if getattr(obj, "Path", None) is not None else None
     cutting = stats["cutting"] if stats else 0
     if "Invalid" in states or not obj.isValid():
         return "failed"
@@ -1867,14 +1868,14 @@ def path_stats(path, owner=None):
     return stats
 
 
-def toolpath_summary(op):
+def toolpath_summary(op, stats=None):
     """Résumé du parcours calculé (pour l'examen et les tests).
 
     Les avances des commandes Path sont en mm/s (unité interne FreeCAD) ; elles
     sont converties en mm/min. L'enveloppe est calculée sur les points
     programmés (``Path.BoundBox`` inclut l'origine et n'est pas utilisable).
     """
-    st = path_stats(op.Path, op)
+    st = stats if stats is not None else path_stats(op.Path, op)
     bbox = st["bbox"]
     return {
         "name": op.Label,
