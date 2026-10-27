@@ -2,6 +2,19 @@
 
 ## Non publié
 
+- **[D6]** **Compatibilité FreeCAD 26 préparée** (`cam2027/compat26.py`, build hebdomadaire 2026.10.21, qui se
+  déclare 27.1.0) : chaque écart est détecté sur le code ou l'objet FreeCAD (nom de propriété, signature,
+  empreinte SHA-1), rien ne change sous 1.1.4. Propriétés et valeurs renommées traduites (`ZigZagAngle` → `Angle`,
+  `HelixDiameterLimit` mm → `HelixMaxDiameterPercent`, `StepOver` → `StepOverPercent` de l'adaptative, « Drill Tip »
+  → « Tool Tip », « ZigZagOffset » → « ZigZag » + passe de finition…) ; habillages `ObjectDressup(obj, base)`,
+  `generateTags(obj)`, `holeDiameter` / `holePosition` sans `obj`, `getDrillableTargets(toolDiameter)`, trous
+  cherchés après la pose de l'outil ; calcul parallèle de l'adaptative non installé sur la nouvelle
+  `Adaptive2d` ; patchs d'ébauche par régions et de V-carving acceptés sur le code 26 (seuls du code mort et des
+  caches de débogage y changent) ; processus de calcul : `import FreeCAD` retire `json`, `time`… des globales du
+  script en 26, rétablies ; commentaire « (libellé)) » du nouveau post grbl aplati. Suite sur le build
+  hebdomadaire : 29 écarts → 6 (5 tests ignorés en 26 avec la raison : optimisations dont le code amont est
+  réécrit). Suite 1.1.4 inchangée (303 tests OK, 2 échecs attendus).
+
 - **Refonte UX/UI : une organisation métier unique** (`gui/shell.py`, `navigator.py`, `inspector.py`, `addop.py`,
   `preparepages.py`, `exportpage.py`, `opeditor.py`, `project/families.py`). Barre des espaces en haut
   (identité, projet et état d'enregistrement, Nouveau / Ouvrir / Enregistrer / Annuler / Rétablir / Cadrer,
