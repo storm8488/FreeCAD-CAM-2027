@@ -76,6 +76,36 @@ def _identity_placement_passthrough():
         PathUtils.getPathWithPlacement = original
 
 
+@contextlib.contextmanager
+def _post_arguments_guard(job):
+    """Les postprocesseurs lisent leurs arguments avec argparse, qui appelle ``sys.exit(2)`` sur un argument mal
+    tapé (« --precison=3 ») ou absent (``snapmaker`` exige ``--machine``), et ``sys.exit(0)`` sur ``--help`` :
+    ``SystemExit`` traversait la page d'export et FreeCAD fermait l'application sans enregistrer. Converti en
+    message ; la ligne d'erreur d'argparse (écrite sur stderr) est reprise dans le message."""
+    import io
+
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err):
+            yield
+    except SystemExit:
+        lines = [l.strip() for l in err.getvalue().splitlines() if l.strip()]
+        detail = lines[-1].split("error: ", 1)[-1] if lines else ""
+        for prefix, template in (("unrecognized arguments: ", "post-processor {post}: unknown argument {detail}"),
+                                 ("the following arguments are required: ",
+                                  "post-processor {post}: required argument missing: {detail}")):
+            if detail.startswith(prefix):
+                raise UserError(template, post=job.PostProcessor, detail=detail[len(prefix):])
+        raise UserError("post-processor {post} rejected the arguments \"{args}\": {detail}", post=job.PostProcessor,
+                        args=job.PostProcessorArgs, detail=detail or "-")
+    finally:
+        text = err.getvalue()
+        if text:
+            import sys
+
+            sys.stderr.write(text)
+
+
 def postprocess(job, post_name=None, post_args=None):
     """Retourne la liste ``[(nom_section, gcode), ...]`` produite par le postprocesseur."""
     from Path.Post.Processor import PostProcessorFactory
@@ -86,11 +116,12 @@ def postprocess(job, post_name=None, post_args=None):
         job.PostProcessorArgs = post_args
     if not job.PostProcessor:
         raise UserError("no post-processor selected")
-    processor = PostProcessorFactory.get_post_processor(job, job.PostProcessor)
-    if processor is None:
-        raise UserError("post-processor not found: {post}", post=job.PostProcessor)
-    with _identity_placement_passthrough():
-        sections = processor.export()
+    with _post_arguments_guard(job):
+        processor = PostProcessorFactory.get_post_processor(job, job.PostProcessor)
+        if processor is None:
+            raise UserError("post-processor not found: {post}", post=job.PostProcessor)
+        with _identity_placement_passthrough():
+            sections = processor.export()
     out = []
     for name, gcode in sections:
         if not isinstance(gcode, str):

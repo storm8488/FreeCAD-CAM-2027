@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+"""Nuit 3, flux T5 : G-code et machine (sans la machine).
+
+- arguments de postprocesseur refusés par argparse : message, plus de ``SystemExit`` qui fermait Fraiz ;
+- matrice réduite stratégie × postprocesseur (``machine_trials/t5_matrix.py`` + ``t5_check.py``) : G-code relu,
+  positions = parcours à ± 0,01 mm, arcs, avances, broche, courses, hauteurs, en-tête ; posts GRBL passés dans le
+  simulateur GRBL 1.1 de cncjs (ignoré sans Node ou sans simulateur).
+
+La matrice complète (toutes les stratégies × tous les posts, ~10 min) : ``FreeCADCmd -M <CAM2027>
+tests/machine_trials/t5_matrix.py`` puis ``python tests/machine_trials/t5_check.py <sortie>``.
+"""
+
+import os
+import shutil
+import tempfile
+import unittest
+
+import FreeCAD
+
+from cam2027.i18n import UserError
+from cam2027.project import export as exportmod
+from cam2027.project.project import Project
+from cam2027.tools.library import starter_library
+from tests.machine_trials import validate as valmod
+
+NODE = valmod.node_executable()
+SIM_OK = NODE is not None and os.path.isfile(valmod.simulator_path())
+
+
+def _plate_project(tmp):
+    from tests.test_pipeline import make_part
+
+    path = os.path.join(tmp, "plate.step")
+    make_part(path)
+    proj = Project.create("T5 post args", starter_library())
+    part = proj.import_model(path).objects[0]
+    proj.create_job([part], stock={"kind": "box_margins", "xy": 2.0, "z_top": 1.0, "z_bottom": 0.0})
+    lib = proj.library
+    tool = [t for t in lib.tools.values() if t.name == "6 mm flat end mill 2F"][0]
+    proj.add_operation("profile", "Contour", lib.assemblies_for_tool(tool.id)[0].id, tool.presets[0].id,
+                       base=[(proj.job.Model.Group[0], [])], params={"StepDown": 5.0})
+    proj.compute()
+    return proj
+
+
+class TestPostArguments(unittest.TestCase):
+    """Problème T5-1 (BLOQUANT) : argparse appelle ``sys.exit(2)`` sur un argument de post mal tapé ou manquant ;
+    ``SystemExit`` n'est pas une ``Exception`` et traversait la page d'export : Fraiz se fermait (code 2) sans
+    enregistrer, à l'Aperçu comme à l'Export."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="fraiz-t5-")
+        cls.proj = _plate_project(cls.tmp)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proj.close()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def _refused(self, post, args):
+        try:
+            exportmod.postprocess(self.proj.job, post, args)
+        except SystemExit as exc:  # pragma: no cover - le défaut
+            self.fail("SystemExit(%r) escaped from post-processing %s %r" % (exc.code, post, args))
+        except UserError as exc:
+            return exc
+        self.fail("%s %r accepted" % (post, args))
+
+    def test_mistyped_argument(self):
+        exc = self._refused("grbl", "--no-show-editor --precison=3")
+        self.assertEqual(exc.template, "post-processor {post}: unknown argument {detail}")
+        self.assertEqual(exc.params["detail"], "--precison=3")
+
+    def test_required_argument(self):
+        exc = self._refused("snapmaker", "--no-show-editor")
+        self.assertIn("--machine", exc.params["detail"])
+
+    def test_help_argument(self):
+        self._refused("linuxcnc", "--help")
+
+    def test_preview_and_export_refuse(self):
+        self.proj.job.PostProcessorArgs = "--no-show-editor --precison=3"
+        with self.assertRaises(UserError):
+            self.proj.preview_gcode("grbl", "--no-show-editor --precison=3")
+        out = os.path.join(self.tmp, "x.nc")
+        with self.assertRaises(UserError):
+            self.proj.export_gcode(out, "grbl", "--no-show-editor --precison=3")
+        self.assertFalse(os.path.exists(out))
+
+    def test_good_arguments_still_work(self):
+        text, analysis, issues = self.proj.preview_gcode("grbl", "--no-show-editor --precision=3")
+        self.assertIn("G21", text)
+        self.assertFalse([m for lvl, m in issues if lvl == "error"], issues)

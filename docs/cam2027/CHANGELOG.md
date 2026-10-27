@@ -2,6 +2,10 @@
 
 ## Non publié
 
+- **[T5]** Argument de postprocesseur mal tapé (« --precison=3 ») ou manquant (post `snapmaker` sans
+  `--machine`), ou `--help` : argparse appelait `sys.exit`, et Fraiz se fermait sans enregistrer au clic sur
+  Aperçu ou Exporter. Message à la place (« argument inconnu … (voir le champ Arguments) »), rien n'est écrit.
+
 - **Nouveau nom : Fraiz** (anciennement CAM2027). Nouveau symbole (le Z est un parcours d'outil, le point
   orange la fraise) rendu depuis `Resources/icons/CAM2027.svg` par `scripts/make-branding.py` : logos clair /
   sombre, écran de démarrage, icône. Nom affiché dans le titre, les menus, les dialogues, l'accueil, la fiche de
