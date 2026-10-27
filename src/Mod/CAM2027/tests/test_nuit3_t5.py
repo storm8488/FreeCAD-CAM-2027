@@ -250,3 +250,28 @@ class TestDrillCycleHint(unittest.TestCase):
         an = exportmod.analyze_gcode("G21\nG90\nG54\nM3 S12000\nG0 Z5\nG98\nG81 X1 Y1 Z-2 R1 F100\nG80\nM5\nM2\n")
         msgs = [str(m) for lvl, m in exportmod.verify(an, lunyee_4040_nova()) if lvl == "error"]
         self.assertTrue(any("G81" in m and "--translate_drill" in m for m in msgs), msgs)
+
+
+class TestNoStrayDashFile(unittest.TestCase):
+    """Problème T5-6 (MINEUR) : les posts ``dynapath``, ``rml``, ``heidenhain``, ``comparams`` écrivent aussi leur
+    sortie dans un fichier nommé « - » du dossier courant (celui d'où Fraiz est lancé) : fichier parasite de
+    plusieurs Mo, ou échec si le dossier est en lecture seule. ``dynapath`` ne renvoie même que ``None`` : l'aperçu
+    montrait « None » et l'export était bloqué ; le programme est maintenant relu dans ce fichier."""
+
+    def test_dynapath_leaves_no_file(self):
+        tmp = tempfile.mkdtemp(prefix="fraiz-t5-")
+        here = os.getcwd()
+        try:
+            proj = _plate_project(tmp)
+            os.chdir(tmp)
+            try:
+                sections = exportmod.postprocess(proj.job, "dynapath", "--no-show-editor")
+            finally:
+                os.chdir(here)
+                proj.close()
+            self.assertIn("G21", "".join(g for _n, g in sections))
+            self.assertFalse(os.path.exists(os.path.join(tmp, "-")))
+            self.assertEqual(os.getcwd(), here)
+        finally:
+            os.chdir(here)
+            shutil.rmtree(tmp, ignore_errors=True)

@@ -97,9 +97,16 @@ def _post_arguments_guard(job):
     ``SystemExit`` traversait la page d'export et FreeCAD fermait l'application sans enregistrer. Converti en
     message ; la ligne d'erreur d'argparse (écrite sur stderr) est reprise dans le message."""
     import io
+    import shutil
+    import tempfile
 
     err = io.StringIO()
+    # dynapath, rml, heidenhain, comparams écrivent aussi leur sortie dans un fichier « - » du dossier courant
+    # (celui d'où Fraiz est lancé) : le post tourne dans un dossier temporaire, supprimé ensuite
+    here = os.getcwd()
+    scratch = tempfile.mkdtemp(prefix="fraiz-post-")
     try:
+        os.chdir(scratch)
         with contextlib.redirect_stderr(err):
             yield
     except SystemExit:
@@ -113,6 +120,8 @@ def _post_arguments_guard(job):
         raise UserError("post-processor {post} rejected the arguments \"{args}\": {detail}", post=job.PostProcessor,
                         args=job.PostProcessorArgs, detail=detail or "-")
     finally:
+        os.chdir(here)
+        shutil.rmtree(scratch, ignore_errors=True)
         text = err.getvalue()
         if text:
             import sys
@@ -137,6 +146,10 @@ def postprocess(job, post_name=None, post_args=None):
             raise UserError("post-processor not found: {post}", post=job.PostProcessor)
         with _identity_placement_passthrough():
             sections = processor.export()
+        if len(sections) == 1 and sections[0][1] is None and os.path.isfile("-"):
+            # dynapath, rml, heidenhain : rien de renvoyé, le programme est seulement dans le fichier « - »
+            with open("-", encoding="utf-8", errors="replace") as fp:
+                sections = [(sections[0][0], fp.read())]
     out = []
     for name, gcode in sections:
         if not isinstance(gcode, str):

@@ -2,6 +2,9 @@
 
 ## Non publié
 
+- **[T5]** Postprocesseurs `dynapath`, `rml`, `heidenhain`, `comparams` : plus de fichier parasite « - » laissé
+  dans le dossier d'où Fraiz est lancé ; `dynapath` (qui ne renvoyait que « None ») donne de nouveau son programme.
+
 - **[T5]** Export bloqué par des cycles de perçage (G81...) avec un contrôleur GRBL : le message indique la
   solution (post `grbl`, ou `--translate_drill` dans les arguments de `refactored_grbl`).
 - **[T5]** Banc G-code stratégie × postprocesseur (`tests/machine_trials/t5_matrix.py` + `t5_check.py`) : relecture
