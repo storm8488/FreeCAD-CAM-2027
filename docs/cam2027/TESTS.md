@@ -119,7 +119,30 @@ s'affichent pas, le journal est écrit dans `tests/screenshots/gui_demo.txt` (do
 `OK`) et FreeCAD se ferme. Dernier passage automatique (2026-10-20, 1.1.4, profil temporaire) :
 10 étapes, `OK`.
 
+## Matrice de non-régression contre une référence (`tests/run_matrix_t1.py`) — [T1]
+
+```bat
+git worktree add %TEMP%\ref016 3aa90b08
+<FreeCAD 1.1.4>\bin\python.exe src\Mod\CAM2027\tests\run_matrix_t1.py --freecad <FreeCAD 1.1.4>\bin\freecad.exe
+    --cur src\Mod\CAM2027 --ref %TEMP%\ref016\src\Mod\CAM2027 --out <dossier>
+    --parts "plate;dome;islands;slot;wall;tiny;C:\chemin\piece.stl"
+<FreeCAD 1.1.4>\bin\python.exe src\Mod\CAM2027\tests\compare_matrix_t1.py <dossier>
+```
+
+Le Python de FreeCAD, pas celui du Microsoft Store (qui ne voit pas `%LOCALAPPDATA%\CAM2027`). 22 stratégies
+(dont `contour2027` et `stockrough@bullnose` / `@ballend`, type d'outil imposé ; une torique 6 mm R1,5 est
+ajoutée à la bibliothèque de démarrage pour `@bullnose`) × pièces synthétiques (plaque, dôme, poche à îlots,
+rainure de 4 mm, paroi de 2 mm, cylindre Ø 2 plus petit que l'outil) et réelles. Chaque case : son propre
+`freecad.exe` pour chaque version, **les deux en même temps** ; arrêt par PID au-delà du temps ou de 6 Go ;
+reprise une fois d'un démarrage raté. `report.md` : issue, outil, commandes, G-code identique ou non (md5,
+fichiers `.gcode` à côté), calcul + contrôle, volume enlevé, entaille, rapides dans la matière, écarts
+(volume > 5 %, temps > 30 %, collision nouvelle).
+
 ## Matrice stratégies × pièces (`tests/run_strategy_matrix.py`)
+
+**Hors service** : « Brut et montage » et « Ajouter une opération » sont des pages du panneau, plus des dialogues ;
+le crochet `exec_dialog` du script n'est jamais appelé et chaque case s'arrête sur `no-job` (vérifié par T1 sur
+`f322093b`). Utiliser `run_matrix_t1.py`.
 
 ```bat
 python src\Mod\CAM2027\tests\run_strategy_matrix.py --files "plate;dome;C:\chemin\piece.stl" --timeout 400

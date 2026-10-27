@@ -356,6 +356,10 @@ def target_faces(base, models):
             shape = getattr(m, "Shape", None)
             if shape is not None and not shape.isNull():
                 faces.extend(silhouette(shape))
+        if len(faces) > 1:
+            # [T1] silhouette de toute la pièce : corps empilés réunis (chauffage Vz330 : le contour de la plaque
+            # du dessus, seul, descendait à travers le socle jusqu'au fond, 30,8 mm d'entaille)
+            faces = [simplify_face(f) for f in faces[0].fuse(faces[1:]).removeSplitter().Faces]
         return faces, 0
     for obj, subs in items:
         shape = getattr(obj, "Shape", None)
