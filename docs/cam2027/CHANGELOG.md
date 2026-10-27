@@ -9,6 +9,8 @@
     suppression du projet et non celle de FreeCAD) ; « Recalculer les parcours » sur sa propre ligne (libellé
     coupé en français) ; à 1366 × 768, les boutons Modifier / Supprimer / Recalculer d'Usiner ne passent plus
     sous le bord du navigateur (la pile des espaces prenait la hauteur de Dessiner) ;
+  - éditeur à 150 % : montrer une section ne décale plus le contenu vers la gauche (début des libellés coupé) ;
+    les lignes longues des réglages se replient (libellé au-dessus du champ) ;
   - import DXF : plus de boîte « Importation des fichiers DXF » de FreeCAD au premier import (modale, et
     « Annuler » n'importait rien) ; les traits bout à bout sont réunis en un contour (un rectangle exporté en
     4 lignes n'était pas un contour : le contour échouait sans message) ;

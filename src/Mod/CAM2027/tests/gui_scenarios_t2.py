@@ -404,6 +404,9 @@ def editor_sections(scenario, proj, op):
         names_by_widget = {id(w): n for n, (_k, w) in ed.widgets.items()}
         ed.tabs.setCurrentIndex(i)
         G.pump(0.2)
+        shift = ed.scroll_area.horizontalScrollBar().value()
+        if shift:  # barre horizontale coupée : un décalage rogne le début des libellés
+            G.problem(scenario, "T2 editor section %r shown shifted %d px to the left (labels cut)" % (titles[i], shift))
         body = ed.tabs.widget(i)
         if not body.isVisible():
             G.problem(scenario, "T2 editor section %r does not open" % titles[i])

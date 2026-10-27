@@ -138,6 +138,8 @@ class _Sections(object):
         if area is not None:
             QtWidgets.QApplication.processEvents()
             area.ensureWidgetVisible(section.header)
+            # pas de défilement horizontal (barre coupée) : à 150 %, le décalage rognait le début des libellés (T2)
+            area.horizontalScrollBar().setValue(0)
 
     def section(self, index):
         return self.sections[index]
@@ -553,6 +555,7 @@ class OperationEditor(Page):
         w = QtWidgets.QWidget()
         form = QtWidgets.QFormLayout(w)
         form.setFieldGrowthPolicy(QtWidgets.QFormLayout.ExpandingFieldsGrow)
+        form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)  # libellé au-dessus du champ quand c'est étroit
         current = read_params(self.op, names)
         for n in names:
             label, _group, help_text = paramspec.spec(n)
