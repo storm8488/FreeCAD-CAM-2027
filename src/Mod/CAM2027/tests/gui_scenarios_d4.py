@@ -138,6 +138,31 @@ def _ancestors(w, root):
     return out
 
 
+def _focus_chain(h, page, first):
+    """Chaîne de focus de ``page`` à partir de ``first``, jusqu'à sa sortie de la page. Parcourue par pointeurs C++
+    (``QWidget::nextInFocusChain`` de Qt6Widgets) : l'appel Python rattachait à la page l'enveloppe PySide du
+    widget suivant hors de la page (fenêtre principale, dock), invalidée par PySide à la destruction de la page —
+    la fenêtre principale de la coquille devenait inutilisable plus tard dans la session de scénarios (D5, après
+    traitement des suppressions différées). Seuls les widgets de la page reviennent en Python."""
+    import ctypes
+    import shiboken6
+    import PySide6
+
+    path = os.path.join(os.path.dirname(PySide6.__file__), "Qt6Widgets.dll")
+    dll = ctypes.WinDLL(path if os.path.exists(path) else "Qt6Widgets.dll")
+    nxt = getattr(dll, "?nextInFocusChain@QWidget@@QEBAPEAV1@XZ")
+    nxt.restype, nxt.argtypes = ctypes.c_void_p, [ctypes.c_void_p]
+    inside = {shiboken6.getCppPointer(w)[0]: w for w in page.findChildren(h["QtWidgets"].QWidget)}
+    start = shiboken6.getCppPointer(first)[0]
+    out, p = [first], start
+    for _i in range(2000):
+        p = nxt(p)
+        if not p or p == start or p not in inside:
+            break
+        out.append(inside[p])
+    return out
+
+
 def _check_tabs(h, scenario, page, name):
     """La tabulation part du premier champ, passe par tous les champs du dialogue, puis Appliquer, Annuler."""
     QtCore = h["QtCore"]
@@ -145,15 +170,8 @@ def _check_tabs(h, scenario, page, name):
     if first is None:
         h["problem"](scenario, "%s: no field to start typing in" % name)
         return
-    chain, w = [], first
-    for _i in range(2000):
-        if w.isVisibleTo(page) and w.isEnabled() and int(w.focusPolicy()) & int(QtCore.Qt.TabFocus):
-            chain.append(w)
-        w = w.nextInFocusChain()
-        # la chaîne sort de la page : arrêt (parcourir toute la fenêtre crée des enveloppes Python pour la fenêtre
-        # principale et ses docks, invalidées ensuite par PySide à la destruction de la page)
-        if w is first or w is None or not page.isAncestorOf(w):
-            break
+    chain = [w for w in _focus_chain(h, page, first)
+             if w.isVisibleTo(page) and w.isEnabled() and int(w.focusPolicy()) & int(QtCore.Qt.TabFocus)]
     if page.primary_button not in chain or page.cancel_button not in chain:
         h["problem"](scenario, "%s: Apply / Cancel not reached with Tab" % name)
         return
