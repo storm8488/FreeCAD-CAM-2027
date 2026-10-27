@@ -65,6 +65,9 @@ class DialogPage(Page):
 
     def __init__(self, dlg, work, doc=None, primary=None):
         super(DialogPage, self).__init__(dlg.windowTitle())
+        # feuille de style posée sur la page vide : le dialogue (déjà stylé) n'est restylé qu'une fois, à son
+        # arrivée dans la page, au lieu d'une seconde passe sur tout le formulaire à la fin
+        theme.apply(self)
         self.dialog = dlg
         self.work = work
         self.doc = doc
@@ -102,7 +105,6 @@ class DialogPage(Page):
             self.primary_button.setEnabled(self.ok_button.isEnabled())
         dlg.installEventFilter(self)
         dlg.finished.connect(self._dialog_finished)
-        theme.apply(self)
         self._snapshot = field_state(dlg)
 
     def eventFilter(self, obj, event):
