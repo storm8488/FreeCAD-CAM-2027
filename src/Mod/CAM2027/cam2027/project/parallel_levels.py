@@ -176,7 +176,9 @@ def _worker(task, out):
     with open(task, encoding="utf-8") as fp:
         t = json.load(fp)
     sys.path.insert(0, t["root"])
+    kept = dict(globals())  # FreeCAD 26 : cet import retire json, time, math... des globales du script
     import FreeCAD  # noqa: F401
+    globals().update((k, v) for k, v in kept.items() if k not in globals())
     import Part
     import TechDraw
     import Path.Op.Adaptive as mod

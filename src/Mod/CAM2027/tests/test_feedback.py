@@ -5,6 +5,8 @@ import os
 import unittest
 from urllib.parse import parse_qs, urlparse
 
+import FreeCAD
+
 from cam2027 import feedback
 from cam2027.version import __version__, RELEASE_STAGE, REPOSITORY_URL
 
@@ -21,7 +23,7 @@ class TestFeedback(unittest.TestCase):
             self.assertEqual(query["template"], [feedback.TEMPLATES[kind]])
             env = query["environment"][0]
             self.assertIn("CAM2027 %s %s" % (__version__, RELEASE_STAGE), env)
-            self.assertIn("FreeCAD 1.", env)
+            self.assertIn("FreeCAD %s.%s.%s" % tuple(FreeCAD.Version()[:3]), env)  # 1.1.4, ou 27.1.0 (hebdo)
 
     def test_alpha_stage(self):
         from cam2027.gui import standalone

@@ -12,7 +12,7 @@ arc fixe d'un quart de tour. Ce module traduit dans les deux sens, comme Fusion 
 Rayon par défaut de FreeCAD : 0,75 × diamètre de l'outil (Fusion ne documente pas de valeur).
 """
 
-from .. import compat
+from .. import compat, compat26
 from ..i18n import UserError
 
 MODULE = "Path.Dressup.Gui.LeadInOut"
@@ -40,8 +40,7 @@ def create(doc, job, current, name):
 
     mod = importlib.import_module(MODULE)
     obj = doc.addObject("Path::FeaturePython", name)
-    dbo = mod.ObjectDressup(obj)
-    obj.Base = current
+    dbo = compat26.make_dressup(mod, obj, current)  # ObjectDressup(obj) + Base, ou (obj, base) en 26
     job.Proxy.addOperation(obj, current)
     if is_v11(obj):
         # pas ``setup()`` : son expression ``<Nom>.ToolController...`` échoue quand le nom est une unité (« C », « m »)

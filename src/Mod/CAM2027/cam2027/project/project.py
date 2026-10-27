@@ -30,6 +30,7 @@ from . import sheet as sheetmod
 from . import indexing
 from . import wrap as wrapmod
 from . import rest as restmod
+from .. import compat26
 from . import keepout  # zones interdites : complète le calcul de chaque opération (rapides relevés)
 #: mouvements de coupe balayés d'un coup par le contrôle matière (paquets vectorisés)
 PENDING_SEGMENTS = 4096
@@ -924,7 +925,7 @@ class Project(object):
             bottom = float(base.FinalDepth.Value)
             for b, subs in base.Base:
                 for sub in subs:
-                    c = base.Proxy.holePosition(base, b, sub)
+                    c = compat26.hole_position(base, b, sub)  # (obj, base, sub), ou (base, sub) en 26
                     win = zmap._window(c.x - r, c.x + r, c.y - r, c.y + r)
                     if win is None:
                         continue

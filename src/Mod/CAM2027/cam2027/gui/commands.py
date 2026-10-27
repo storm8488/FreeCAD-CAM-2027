@@ -520,7 +520,7 @@ def helix_refusal(base, diameter):
 
     sizes = []
     for obj, _subs in base or []:
-        for _o, sub in Drillable.getDrillableTargets(obj, ToolDiameter=0, vector=FreeCAD.Vector(0, 0, 1)):
+        for _o, sub in Drillable.getDrillableTargets(obj, 0, vector=FreeCAD.Vector(0, 0, 1)):  # diamètre en position (26)
             face = obj.Shape.getElement(sub)
             if isinstance(face.Surface, Part.Cylinder):
                 sizes.append(2.0 * face.Surface.Radius)

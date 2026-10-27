@@ -131,7 +131,9 @@ def _worker(task, out):
     import types
 
     import numpy as np
+    kept = dict(globals())  # FreeCAD 26 : cet import retire json, time, math... des globales du script
     import FreeCAD
+    globals().update((k, v) for k, v in kept.items() if k not in globals())
     import Path.Op.Waterline as mod
 
     scan = np.load(t["scan"])

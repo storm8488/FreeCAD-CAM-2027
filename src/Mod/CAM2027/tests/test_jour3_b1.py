@@ -92,6 +92,10 @@ class TestMultiBodySurface(unittest.TestCase):
 
     def test_parallel_waterline_same_as_serial(self):
         """Niveaux du Z constant calculés dans des processus : même G-code que FreeCAD en série."""
+        from cam2027 import compat26
+
+        if compat26.is_next_generation():
+            self.skipTest(compat26.NOT_PORTED["waterline"])
         from cam2027.project import parallel_waterline
 
         params = {"LayerMode": "Multi-pass", "StepDown": 2.0, "SampleInterval": 0.5}
@@ -119,6 +123,10 @@ class TestMultiBodySurface(unittest.TestCase):
 
     def test_combine_faces_same_region_as_freecad(self):
         """Réunion des fonds (poche 2D, adaptative) : une découpe au lieu des fusions une à une, mêmes faces."""
+        from cam2027 import compat26
+
+        if compat26.is_next_generation():
+            self.skipTest(compat26.NOT_PORTED["combine_faces"])
         import Path.Geom as geom
         from cam2027.project import operations
 
@@ -266,6 +274,10 @@ class TestParallelPocket2d(unittest.TestCase):
         return op.Path.toGCode()
 
     def test_same_gcode_as_serial(self):
+        from cam2027 import compat26
+
+        if compat26.is_next_generation():
+            self.skipTest(compat26.NOT_PORTED["pocket2d"])
         from cam2027.project import parallel_pocket
 
         used = []

@@ -188,6 +188,10 @@ def install(mod):
     area = getattr(mod, "area", None)
     if area is None or getattr(area, "cam2027_parallel", False):
         return
+    from .. import compat26
+
+    if compat26.adaptive2d_next_api(area):  # FreeCAD 26 : Execute(…, clearedArea, …), hélice réduite par FreeCAD
+        return
     mod.area = _AreaProxy(area)
 
 
