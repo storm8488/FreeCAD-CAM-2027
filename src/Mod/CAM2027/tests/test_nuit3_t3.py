@@ -637,6 +637,24 @@ class TestOtherLimits(_Robust):
         self.assertAlmostEqual(op.SampleInterval.Value, 0.5)
 
 
+class TestEmptySurface(unittest.TestCase):
+    def test_no_triangle_is_refused_before_opencamlib(self):
+        """[T3-17] BLOQUANT : OpenCamLib sur une surface sans triangle (« KDTree::build_node() called with
+        tris->size()==0 ») = segmentation fault, FreeCAD fermé ; vu pendant la suite complète sur le scallop d'une
+        pièce de 1 mm³. Refus clair avant OpenCamLib (scallop, reprise des angles, modèles de la surface 3D),
+        rotatif sans facette sous la fraise : hauteurs inconnues."""
+        import numpy as np
+        from cam2027.project import pencil, scallop
+
+        with self.assertRaises(UserError):
+            scallop.Surface([Part.Shape()], 6.0, 3.0, deflection=0.01)
+        with self.assertRaises(UserError):
+            pencil.drop_ball([Part.Shape()], [[(0.0, 0.0), (1.0, 0.0)]], 6.0, 0.0)
+        s = scallop.Surface([Part.makeBox(10, 10, 5)], 6.0, 3.0, deflection=0.01)
+        z = s.drop(np.array([5.0]), np.array([5.0]))
+        self.assertAlmostEqual(float(z[0]), 5.0, places=3)
+
+
 class TestStalledWorker(unittest.TestCase):
     def test_stalled_process_is_stopped_and_reported(self):
         """[T3-3] BLOQUANT : un processus de niveaux de l'ébauche 3D est resté figé 10 min (1 s de processeur)

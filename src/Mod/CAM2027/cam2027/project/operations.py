@@ -781,6 +781,7 @@ def _all_models_stl(group, types, obj, ocl):
     """Triangles de tous les corps du job dans un seul modèle OpenCamLib (même triangulation que FreeCAD,
     ``SurfaceSupport._makeSTL``)."""
     stl = ocl.STLSurf()
+    n = 0
     for model, model_type in zip(group, types):
         if model_type == "M":
             facets = model.Mesh.Facets.Points
@@ -790,6 +791,9 @@ def _all_models_stl(group, types, obj, ocl):
         for v1, v2, v3 in facets:
             stl.addTriangle(ocl.Triangle(ocl.Point(v1[0], v1[1], v1[2]), ocl.Point(v2[0], v2[1], v2[2]),
                                          ocl.Point(v3[0], v3[1], v3[2])))
+            n += 1
+    if n == 0:  # OpenCamLib sur une surface vide : plantage de FreeCAD (T3)
+        raise UserError("3D finishing: the model gives no triangle to follow (empty or degenerate shape)")
     return stl
 
 

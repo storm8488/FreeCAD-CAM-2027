@@ -195,6 +195,7 @@ def drop_ball(shapes, lines, diameter, zmin, deflection=0.01, length=50.0):
     """Hauteurs exactes (OpenCamLib, pointe de la boule) le long des passes : ``[[(x, y, z)]]``."""
     ocl = _ocl()
     stl = ocl.STLSurf()
+    n = 0
     for shape in shapes:
         try:
             fresh = shape.copy(True, False)
@@ -205,6 +206,9 @@ def drop_ball(shapes, lines, diameter, zmin, deflection=0.01, length=50.0):
             va, vb, vc = verts[a], verts[b], verts[c]
             stl.addTriangle(ocl.Triangle(ocl.Point(va.x, va.y, va.z), ocl.Point(vb.x, vb.y, vb.z),
                                          ocl.Point(vc.x, vc.y, vc.z)))
+            n += 1
+    if n == 0:  # OpenCamLib sur une surface vide : plantage de FreeCAD (T3)
+        raise UserError("3D finishing: the model gives no triangle to follow (empty or degenerate shape)")
     cutter = ocl.BallCutter(diameter, length)
     # un seul PathDropCutter : ``setSTL`` reconstruit l'arbre de recherche des triangles (68 des 76 s sur le
     # chauffage Vz330 quand il était appelé pour chacune des 178 passes) ; points identiques

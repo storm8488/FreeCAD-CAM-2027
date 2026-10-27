@@ -390,6 +390,8 @@ class RotaryModel(object):
         zr = self.y * s + self.z * c
         ty, tz = yr[self.f], zr[self.f]
         keep = (ty.min(axis=1) <= reach) & (ty.max(axis=1) >= -reach) & (tz.max(axis=1) > 0.0)
+        if not keep.any():  # aucune facette sous la fraise : OpenCamLib planterait sur une surface vide (T3)
+            return np.full(len(xs), np.nan)
         stl = ocl.STLSurf()
         X = self.v[:, 0]
         for a, b, d in self.f[keep].tolist():

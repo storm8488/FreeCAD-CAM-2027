@@ -95,6 +95,10 @@
   de points, marge de contour comprise (Z constant à 0,001 mm : 6,4 Go ; surface 3D à 0,0001 mm : plus de 300 s ;
   marge de 10 000 mm : plantage natif), surépaisseur plus grande que le brut (ébauche 3D figée plus de 390 s),
   chanfrein plus large que le rayon de l'outil (10 000 mm : coupe à Z −17 301), angle d'hélice d'entrée borné à 0,5–89° (0° : division par zéro dans la poche Fraiz).
+- **[T3]** **Finition 3D sur une surface sans triangle : plantage de FreeCAD.** OpenCamLib (« KDTree::build_node()
+  called with tris->size()==0 ») faisait une erreur de segmentation, vue pendant la suite complète sur le scallop
+  d'une pièce de 1 mm³. Refus clair avant OpenCamLib (scallop, reprise des angles, modèles de la surface 3D) ;
+  usinage rotatif sans facette sous la fraise : hauteur inconnue au lieu du plantage.
 - **[T3]** **Processus de calcul parallèle figé : plus d'attente sans fin.** Un processus de niveaux de l'ébauche 3D
   est resté immobile 10 min pendant un test (1 s de processeur ; relancé seul, il finit en 1 s) et le calcul
   l'attendait sans limite. `project/workers.py` : un processus encore là 30 s + 4 × le temps du premier fini est

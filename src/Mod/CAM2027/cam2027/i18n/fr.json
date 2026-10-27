@@ -1956,5 +1956,6 @@
   "{what}: the stock to leave ({v} mm) is larger than the stock ({s} mm)": "{what} : la surépaisseur ({v} mm) dépasse la taille du brut ({s} mm)",
   "{what}: the chamfer width ({w} mm) is larger than the tool radius ({r} mm)": "{what} : la largeur du chanfrein ({w} mm) dépasse le rayon de l'outil ({r} mm)",
   "{file} no longer exists (moved or deleted).": "{file} n'existe plus (déplacé ou supprimé).",
-  "Cannot open {file}: {error}": "Impossible d'ouvrir {file} : {error}"
+  "Cannot open {file}: {error}": "Impossible d'ouvrir {file} : {error}",
+  "3D finishing: the model gives no triangle to follow (empty or degenerate shape)": "finition 3D : le modèle ne donne aucun triangle à suivre (forme vide ou dégénérée)"
 }
