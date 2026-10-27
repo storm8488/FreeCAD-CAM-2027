@@ -14,6 +14,8 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
+import FreeCAD
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 MOD = os.path.dirname(HERE)
 SCRIPTS = os.path.normpath(os.path.join(MOD, os.pardir, os.pardir, os.pardir, "scripts"))
@@ -69,6 +71,39 @@ class TestBranding(unittest.TestCase):
         self.assertTrue(env.startswith("Fraiz "), env)
         self.assertIn("environment=Fraiz", feedback.issue_url("bug"))
         self.assertIn("template=1-cam2027-bug.yml", feedback.issue_url("bug"))
+
+
+class TestBlasThreads(unittest.TestCase):
+    """``import numpy`` engageait 3 Go par processus Fraiz (tampons OpenBLAS par cœur) : limite dans le logiciel
+    autonome seulement, valeur de l'utilisateur respectée."""
+
+    def _limit(self, exe_name, environ):
+        from cam2027.gui import standalone
+
+        real = FreeCAD.ConfigGet("ExeName")
+        FreeCAD.ConfigSet("ExeName", exe_name)
+        try:
+            return standalone.limit_blas_threads(environ)
+        finally:
+            FreeCAD.ConfigSet("ExeName", real)
+
+    def test_standalone_limits_blas_threads(self):
+        env = {}
+        self.assertEqual(self._limit("CAM2027", env), "4")
+        self.assertEqual(env, {"OPENBLAS_NUM_THREADS": "4"})
+
+    def test_user_value_kept(self):
+        env = {"OPENBLAS_NUM_THREADS": "12"}
+        self.assertEqual(self._limit("CAM2027", env), "12")
+
+    def test_plain_freecad_untouched(self):
+        env = {}
+        self.assertIsNone(self._limit("FreeCAD", env))
+        self.assertEqual(env, {})
+
+    def test_init_calls_it(self):
+        with open(os.path.join(MOD, "Init.py"), encoding="utf-8") as fp:
+            self.assertIn("limit_blas_threads()", fp.read())
 
 
 @unittest.skipUnless(HAS_SCRIPTS, "scripts d'installation absents (distribution) ou pas sous Windows")

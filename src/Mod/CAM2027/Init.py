@@ -4,6 +4,14 @@
 import FreeCAD
 
 try:
+    # avant le premier import de numpy (aucun Init.py ne le charge) : fils OpenBLAS limités dans Fraiz autonome
+    from cam2027.gui import standalone as _standalone
+
+    _standalone.limit_blas_threads()
+except Exception as exc:  # pragma: no cover
+    FreeCAD.Console.PrintWarning("CAM2027: BLAS threads not limited: %s\n" % exc)
+
+try:
     import cam2027.compat as _compat
 
     _compat.check_minimum_version()
