@@ -388,10 +388,15 @@ Statuts utilisés : **implémenté** / **testé automatiquement** / **vérifié 
   étroite que la fraise est sautée et signalée) ; motif « décalé » seulement (pas de zigzag ni de spirale) ; hélice
   seulement là où elle tient (sinon plongée droite, signalée) ; pas de contrôle d'engagement ; toute la matière
   de la zone est supposée présente (pas de reprise du brut restant) ; parois verticales seulement.
-- **Ébauche 2,5D sur le modèle de brut** (`stockrough`, `project/stockrough.py`) : fraise plate seulement (le profil
-  de la carte est un disque) ; la pièce est vue aux centres des cellules (résolution 0,5 mm par défaut) : plancher
+- **Ébauche 2,5D sur le modèle de brut** (`stockrough`, `project/stockrough.py`) : fraises plate, torique et boule
+  (profil réel dans le plancher ; boule : festons entre passes sur les fonds plats, hauteur selon le recouvrement ;
+  torique : brut du planificateur mis à jour par disques plats empilés, matière enlevée sous-estimée d'au plus
+  0,1 mm, d'où quelques passes en l'air) ;
+  la reprise des marches compte la marche au-dessus de la surface atteignable par la fraise sur la grille (pas des
+  festons entre les lignes du balayage) et multiplie les niveaux (un tous les « marche maximale - 0,1 mm ») : plus
+  de commandes et de calcul ; la pièce est vue aux centres des cellules (résolution 0,5 mm par défaut) : plancher
   dilaté de 0,75 cellule en plus du rayon, donc jusqu'à 0,4 mm de matière en plus le long des parois, et des marches
-  d'un pas axial sur les pentes (prévoir une finition 3D) ; pas de contrôle d'engagement (balayage plein) ; hélice
+  d'un pas axial sur les pentes sans la reprise des marches (prévoir une finition 3D) ; pas de contrôle d'engagement (balayage plein) ; hélice
   seulement là où elle tient (sinon plongée droite, comptée dans le rapport de l'opération) ; la sélection de faces
   est ignorée (toute la pièce protège, tout le brut accessible est dégagé) ; reprise de matière : brut rectangulaire
   seulement, opérations précédentes à A0 (indexées et enroulées ignorées), même résolution que l'opération.
