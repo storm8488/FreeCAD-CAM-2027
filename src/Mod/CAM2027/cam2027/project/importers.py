@@ -87,6 +87,11 @@ def import_file(doc, path, label=None):
             kind = "vector"
         else:
             raise UserError("unsupported format: {ext}", ext=ext)
+    except UserError:
+        raise
+    except Exception as exc:  # lecteur FreeCAD : XML invalide (SVG), STEP tronqué... (T3 : « syntax error: line 1 »)
+        raise UserError("{file}: unreadable or damaged file ({error})", file=os.path.basename(path),
+                        error=str(exc).strip() or type(exc).__name__)
     finally:
         if previous is not None and previous.Name != doc.Name:
             try:

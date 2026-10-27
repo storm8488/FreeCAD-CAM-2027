@@ -208,7 +208,7 @@ def _cost(job):
 
 def _run_parallel(jobs, progress):
     """Calcule ``jobs`` dans des processus ; retourne la liste des résultats (None pour un calcul en échec)."""
-    from .operations import keep_gui_alive
+    from . import workers
 
     exe = _python()
     if exe is None:
@@ -230,15 +230,15 @@ def _run_parallel(jobs, progress):
         out = os.path.join(tmp, "out%d.json" % w)
         with open(task, "w", encoding="utf-8") as fp:
             json.dump({"jobs": [jobs[k] for k in idx]}, fp)
-        procs.append((subprocess.Popen([exe, "-I", os.path.abspath(__file__), task, out], creationflags=flags,
+        procs.append((workers.start([exe, "-I", os.path.abspath(__file__), task, out], creationflags=flags,
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), idx, out))
     results = [None] * len(jobs)
     try:
-        while any(p.poll() is None for p, _i, _o in procs):
-            keep_gui_alive()
-            if progress is not None and progress([]):  # « Arrêter le calcul »
-                raise _Stopped()
-            time.sleep(0.05)
+        done = workers.wait([p for p, _i, _o in procs], (lambda: progress([])) if progress is not None else None,
+                            label="adaptive")
+        if done is None:  # « Arrêter le calcul »
+            raise _Stopped()
+        # done False : processus figé arrêté, ses régions sont refaites en série (résultat None)
         for p, idx, out in procs:
             if p.returncode != 0 or not os.path.isfile(out):
                 continue

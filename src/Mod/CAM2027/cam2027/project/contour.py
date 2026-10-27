@@ -29,7 +29,7 @@ import math
 import FreeCAD
 import Part
 
-from ..i18n import UserError
+from ..i18n import Msg, UserError
 
 KIND = "contour2027"
 #: tolérance des biarcs qui remplacent les courbes libres (mm)
@@ -798,15 +798,10 @@ def contour_moves(loops_by_face, levels, z_start, clearance, safe, radius, opts,
 
 
 def levels_for(start, final, step_down):
-    if step_down <= 1e-6:
-        return [final]
-    out = []
-    z = start
-    while z - step_down > final + 1e-6:
-        z -= step_down
-        out.append(z)
-    out.append(final)
-    return out
+    # une passe nulle ou négative donnait une seule passe à pleine profondeur (casse de fraise, T3) : refusée
+    from .stockrough import depth_levels
+
+    return depth_levels(start, final, step_down, Msg("2D contour"))
 
 
 def plan(faces, radius, start, final, step_down, side="Outside", climb=True, leave=0.0, finishing=True,

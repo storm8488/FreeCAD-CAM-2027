@@ -85,10 +85,14 @@ def scallop_of(step, corner_radius, diameter):
 def make_stl(shapes, deflection):
     ocl = ocl_module()
     stl = ocl.STLSurf()
+    n = 0
     for shape in shapes:
         verts, facets = shape.tessellate(deflection)
         for a, b, c in facets:
             stl.addTriangle(ocl.Triangle(ocl.Point(*verts[a]), ocl.Point(*verts[b]), ocl.Point(*verts[c])))
+            n += 1
+    if n == 0:  # OpenCamLib sur une surface vide : « KDTree::build_node() called with tris->size()==0 », plantage (T3)
+        raise UserError("3D finishing: the model gives no triangle to follow (empty or degenerate shape)")
     return stl
 
 

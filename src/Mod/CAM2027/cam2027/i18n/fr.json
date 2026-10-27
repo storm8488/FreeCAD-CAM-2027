@@ -1947,5 +1947,20 @@
   "post-processor {post}: unknown argument {detail}": "postprocesseur {post} : argument inconnu {detail} (voir le champ Arguments)",
   "post-processor {post}: required argument missing: {detail}": "postprocesseur {post} : argument obligatoire manquant : {detail} (champ Arguments)",
   "plunge feed F{f:.0f} exceeds machine Z maximum {m:.0f}": "avance de plongée F{f:.0f} supérieure au maximum Z de la machine {m:.0f}",
-  "commands not supported by {c}: {codes} (drilling cycles: choose the grbl post-processor, or add --translate_drill to the post arguments)": "commandes non prises en charge par {c} : {codes} (cycles de perçage : choisir le postprocesseur grbl, ou ajouter --translate_drill aux arguments du post)"
+  "commands not supported by {c}: {codes} (drilling cycles: choose the grbl post-processor, or add --translate_drill to the post arguments)": "commandes non prises en charge par {c} : {codes} (cycles de perçage : choisir le postprocesseur grbl, ou ajouter --translate_drill aux arguments du post)",
+  "stock roughing": "ébauche sur brut",
+  "2D pocket": "poche 2D",
+  "2D contour": "contour 2D",
+  "{what}: the step down must be above 0 (now {s} mm)": "{what} : la passe axiale doit être supérieure à 0 (actuellement {s} mm)",
+  "{what}: {n} depth passes from Z {a} to Z {b} with a {s} mm step down: check the final depth and the step down": "{what} : {n} passes de profondeur de Z {a} à Z {b} avec une passe de {s} mm : vérifiez la profondeur finale et la passe axiale",
+  "{file}: unreadable or damaged file ({error})": "{file} : fichier illisible ou abîmé ({error})",
+  "{what}: the step over must be above 0 %": "{what} : le recouvrement doit être supérieur à 0 %",
+  "{what}: the sample interval must be above 0 (now {s} mm)": "{what} : l'intervalle d'échantillonnage doit être supérieur à 0 (actuellement {s} mm)",
+  "{what}: {n} surface samples with a {s} mm sample interval, increase the sample interval": "{what} : {n} points de surface avec un intervalle de {s} mm, augmentez l'intervalle d'échantillonnage",
+  "{what}: the resolution must be above 0 (now {s} mm)": "{what} : la résolution doit être supérieure à 0 (actuellement {s} mm)",
+  "{what}: the stock to leave ({v} mm) is larger than the stock ({s} mm)": "{what} : la surépaisseur ({v} mm) dépasse la taille du brut ({s} mm)",
+  "{what}: the chamfer width ({w} mm) is larger than the tool radius ({r} mm)": "{what} : la largeur du chanfrein ({w} mm) dépasse le rayon de l'outil ({r} mm)",
+  "{file} no longer exists (moved or deleted).": "{file} n'existe plus (déplacé ou supprimé).",
+  "Cannot open {file}: {error}": "Impossible d'ouvrir {file} : {error}",
+  "3D finishing: the model gives no triangle to follow (empty or degenerate shape)": "finition 3D : le modèle ne donne aucun triangle à suivre (forme vide ou dégénérée)"
 }

@@ -26,7 +26,7 @@ import math
 
 import FreeCAD
 
-from ..i18n import UserError
+from ..i18n import Msg, UserError
 from . import sim
 
 KIND = "stockrough"
@@ -138,9 +138,35 @@ def _contours(mask, zmap, i0, j0):
     return loops
 
 
+#: niveaux de profondeur au-delà desquels le calcul est refusé (passe trop petite pour la profondeur) : à 0,1 mm
+#: par passe, 200 mm ; une profondeur finale de -100 000 mm figeait le calcul et la mémoire (T3)
+MAX_LEVELS = 2000
+#: angle d'hélice d'entrée borné : à 0° le pas est nul (division par zéro), à 0,001° des millions de points
+HELIX_ANGLE_RANGE = (0.5, 89.0)
+
+
+def depth_levels(start, bottom, step_down, what):
+    """Niveaux de coupe de ``start`` (exclu) à ``bottom`` (inclus) tous les ``step_down`` ; ``what`` : nom de
+    l'opération pour le message. Une passe nulle ou négative bouclait sans fin (8 Go en 30 s, T3)."""
+    if step_down <= 1e-6:
+        raise UserError("{what}: the step down must be above 0 (now {s} mm)", what=what, s="%g" % step_down)
+    n = (start - bottom) / step_down
+    if n > MAX_LEVELS:
+        raise UserError("{what}: {n} depth passes from Z {a} to Z {b} with a {s} mm step down: check the final depth and the step down",
+                        what=what, n="%d" % math.ceil(n), a="%g" % start, b="%g" % bottom, s="%g" % step_down)
+    levels = []
+    z = start
+    while z - step_down > bottom + 1e-6:
+        z -= step_down
+        levels.append(z)
+    levels.append(bottom)
+    return levels
+
+
 def _helix(a, h, z_from, z_to, angle_deg):
     """Hélice horaire de rayon ``h`` autour de ``a``, de ``z_from`` à ``z_to``, puis un tour plat au fond.
     Retourne ``(points fins pour le balayage du brut, arcs G2 par demi-tour (x, y, z, i, j))``."""
+    angle_deg = max(HELIX_ANGLE_RANGE[0], min(HELIX_ANGLE_RANGE[1], float(angle_deg)))
     pitch = 2.0 * math.pi * h * math.tan(math.radians(angle_deg))
     turns = max((z_from - z_to) / pitch, 1e-6)
     halves = max(1, int(math.ceil(turns * 2.0)))
@@ -287,12 +313,7 @@ def plan(stock_shape, part_shapes, radius, start, final, step_down, step_over, l
     floor = np.maximum(tip_floor(target, profile, zmap.res, 0.75), final)
     h = min(radius, (helix_limit / 2.0) if helix_limit > 0 else 0.75 * radius)
     radii = [h, h / 2.0] if h / 2.0 >= zmap.res else [h]
-    levels = []
-    z = start
-    while z - step_down > final + 1e-6:
-        z -= step_down
-        levels.append(z)
-    levels.append(final)
+    levels = depth_levels(start, final, step_down, Msg("stock roughing"))
     # zones plates (fonds de poche, dessus) : leur hauteur devient un niveau, sinon un fond entre deux pas
     # axiaux ne serait jamais atteint (Fusion « flat area detection ») ; les pentes n'ont pas de hauteur commune
     # (zone plate = au moins un disque de fraise de cellules de la pièce à la même hauteur, avant dilatation)

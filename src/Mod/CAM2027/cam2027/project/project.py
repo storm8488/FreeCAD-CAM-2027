@@ -67,6 +67,10 @@ def attach_job_view(job):
     return True
 
 
+#: stratégies dont les correctifs ont été posés dans cette session (``Project.install_patches``)
+_PATCHED_KINDS = set()
+
+
 class Project(object):
     def __init__(self, doc, info):
         self.doc = doc
@@ -102,7 +106,24 @@ class Project(object):
             raise UserError("{doc}: this document is not a Fraiz project", doc=doc.Label)
         if int(info.DataVersion) > DATA_VERSION:
             raise UserError("project written by a newer version (data_version {version})", version=info.DataVersion)
-        return cls(doc, info)
+        proj = cls(doc, info)
+        proj.install_patches()
+        return proj
+
+    def install_patches(self):
+        """Correctifs Fraiz des stratégies FreeCAD du projet (``operations.strategy_module``, chacun posé une fois).
+        Ils ne l'étaient qu'à la création d'une opération : un projet rouvert dans une session neuve était recalculé
+        par le code FreeCAD d'origine (V-carving 4 366 -> 1 098 commandes, morsure des coins revenue, T3)."""
+        try:
+            kinds = {rec.get("kind") for rec in self.registry.values()} & set(opsmod.STRATEGIES)
+        except Exception:  # registre illisible : rien à poser, le projet reste ouvrable
+            return
+        for kind in sorted(kinds - _PATCHED_KINDS):
+            _PATCHED_KINDS.add(kind)  # une fois par session (``active_project`` passe ici à chaque rafraîchissement)
+            try:
+                opsmod.strategy_module(kind)
+            except Exception as exc:
+                FreeCAD.Console.PrintWarning("CAM2027: %s patches not installed: %s\n" % (kind, exc))
 
     # -- propriétés -----------------------------------------------------------
 
@@ -337,6 +358,8 @@ class Project(object):
         preset = tool.preset(preset_id)
         values = preset.resolve(tool)
         params = opsmod.resolve_params(kind, tool, params)
+        # avant de créer quoi que ce soit : rien à défaire
+        opsmod.check_params(kind, params, bounds=self.stock_bounds(), tool_diameter=tool.geometry.diameter)
         base = sheetmod.expand_drawing_base(self.doc, kind, base)
         if index_deg is not None:
             index_deg = float(index_deg)
@@ -1107,6 +1130,14 @@ class Project(object):
                 for key in ("MajorDiameter", "MinorDiameter", "Pitch", "TPI"):
                     params.pop(key, None)
             params = opsmod.resolve_params("threadmill", tool, params)
+        if rec:
+            # rien n'est appliqué si une valeur est refusée
+            try:
+                tool = self.library.tool(rec["tool_id"])
+            except (KeyError, TypeError):  # outil absent de l'instantané (projet ancien) : pas d'estimation
+                tool = None
+            opsmod.check_params(rec.get("kind"), params, op, self.stock_bounds() if self.has_job else None,
+                                tool.geometry.diameter if tool is not None else None)
         ignored = opsmod.set_params(op, params)
         if rec is not None:
             merged = dict(rec.get("params", {}))
@@ -1332,6 +1363,7 @@ class Project(object):
         opsmod.patch_adaptive_slicing()  # projet rouvert : l'adaptative n'est pas encore passée par strategy_module
         opsmod.patch_surface_keepalive()
         opsmod.patch_pocket()
+        self.install_patches()  # V-carving, poche dans un dessin, Z constant... (T3)
         restmod.sync(self)  # reprise de matière : opérations précédentes à jour (ordre, activation)
         for o in self.doc.Objects:
             if "Invalid" in o.State and "Touched" not in o.State:

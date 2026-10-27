@@ -13,7 +13,7 @@ adaptative est l'opération ``adaptive`` (algorithme de Kalman/Adaptive de
 FreeCAD, engagement contrôlé en 2D).
 """
 
-from ..i18n import UserError
+from ..i18n import Msg, UserError
 import csv
 import importlib
 import math
@@ -534,6 +534,93 @@ def resolve_params(kind, tool, params):
     return params
 
 
+#: stratégies 3D dont les niveaux de passe ne servent qu'en mode « Multi-pass »
+_LAYERED = ("surface3d", "waterline")
+#: recouvrement 0 % refusé par FreeCAD avec une erreur brute (adaptative : « Caught an unknown exception! »,
+#: hélice : « Invalid value for parameter 'step_over' »)
+_STEP_OVER_REQUIRED = ("adaptive", "rough3d", "helix")
+#: échantillonnage OpenCamLib : intervalle 0 = 6 Go en 30 s (surface 3D) ou plantage (Z constant) ; 0,001 mm sur
+#: 86 x 66 mm = 6,4 Go (Z constant) ; 0,0001 mm = plus de 300 s et 4,4 Go (surface 3D) ; marge de contour de
+#: 10 000 mm = plantage natif (Z constant). Au-delà de ce nombre de points estimé (grille du Z constant, points des
+#: passes de la surface 3D), refus
+_SAMPLED = ("surface3d", "waterline")
+MAX_SAMPLES = 25000000
+
+
+def check_params(kind, params, op=None, bounds=None, tool_diameter=None):
+    """Refuse avant de les appliquer les valeurs qui figent le calcul ou que FreeCAD rejette par une erreur Python
+    brute (« float division by zero » pour une passe axiale nulle, T3) : passe axiale nulle ou négative, nombre de
+    passes de profondeur démesuré (profondeur finale à -100 000 mm : 4 Go et plus de 150 s pour la poche). Les
+    valeurs absentes de ``params`` sont lues sur ``op`` (modification), sinon non contrôlées (création) ; ``bounds`` :
+    brut (``stock_bounds``) et ``tool_diameter`` pour estimer l'échantillonnage des finitions 3D."""
+    from .stockrough import depth_levels
+
+    meta = STRATEGIES.get(kind)
+    if meta is None:
+        return
+
+    def value(name):
+        v = (params or {}).get(name)
+        if v is None and op is not None and name in op.PropertiesList:
+            v = getattr(op, name)
+        if v is None:
+            return None
+        try:
+            return float(getattr(v, "Value", v))
+        except (TypeError, ValueError):
+            return None
+
+    from . import families
+
+    name = families.STRATEGY_INFO.get(kind, {}).get("short") or meta["label"]  # nom de la page « Ajouter »
+    if kind in _STEP_OVER_REQUIRED and "StepOver" in (params or {}):
+        over = value("StepOver")
+        if over is not None and over <= 0:
+            raise UserError("{what}: the step over must be above 0 %", what=Msg(name))
+    if bounds:
+        size = max(bounds["length"], bounds["width"], bounds["height"])
+        for key in ("StockToLeave", "OffsetExtra", "ExtraOffset"):
+            leave = value(key) if key in (params or {}) and key in meta["params"] else None
+            if leave is not None and abs(leave) > size:  # 1 000 000 mm : ébauche 3D figée plus de 390 s (T3)
+                raise UserError("{what}: the stock to leave ({v} mm) is larger than the stock ({s} mm)",
+                                what=Msg(name), v="%g" % leave, s="%g" % size)
+    if kind == "chamfer" and tool_diameter and "Width" in (params or {}):
+        width = value("Width")
+        if width is not None and width > tool_diameter / 2.0 + 1e-6:  # 10 000 mm : coupe à Z -17 301 (T3)
+            raise UserError("{what}: the chamfer width ({w} mm) is larger than the tool radius ({r} mm)",
+                            what=Msg(name), w="%g" % width, r="%g" % (tool_diameter / 2.0))
+    if kind == "stockrough" and "Resolution" in (params or {}):
+        res = value("Resolution")
+        if res is not None and res <= 0:  # 0 : la plus fine grille admise, plus de 150 s sur une petite pièce
+            raise UserError("{what}: the resolution must be above 0 (now {s} mm)", what=Msg(name), s="%g" % res)
+    if kind in _SAMPLED and ("SampleInterval" in (params or {}) or "BoundaryAdjustment" in (params or {})):
+        si = value("SampleInterval")
+        if si is not None and si <= 0:
+            raise UserError("{what}: the sample interval must be above 0 (now {s} mm)", what=Msg(name), s="%g" % si)
+        if si is not None and bounds:
+            grow = 2.0 * max(0.0, value("BoundaryAdjustment") or 0.0)  # zone usinée grossie de chaque côté
+            length, width = bounds["length"] + grow, bounds["width"] + grow
+            if kind == "waterline":
+                n = (length / si + 1) * (width / si + 1)  # grille de balayage OpenCamLib
+            else:  # passes parallèles espacées du recouvrement, un point tous les ``si`` le long de chacune
+                over = (value("StepOver") or 100.0) / 100.0 * (tool_diameter or 1.0)
+                n = (max(length, width) / si + 1) * (min(length, width) / max(over, 1e-3) + 1)
+            if n > MAX_SAMPLES:
+                raise UserError("{what}: {n} surface samples with a {s} mm sample interval, increase the sample interval",
+                                what=Msg(name), n="%d" % n, s="%g" % si)
+    step = value("StepDown") if "StepDown" in meta["params"] else None
+    if step is None:
+        return
+    start, final = value("StartDepth"), value("FinalDepth")
+    single = kind in _LAYERED and (params or {}).get(
+        "LayerMode", getattr(op, "LayerMode", None) if op is not None else None) != "Multi-pass"
+    if single or start is None or final is None or start <= final:
+        # passe unique (FreeCAD divise quand même par la passe : refusée à 0), profondeurs inconnues ou inversées
+        # (signalées par la stratégie)
+        start, final = 1.0, 0.0
+    depth_levels(start, final, step, Msg(name))
+
+
 def _own_strategy_resources(strategy, kind):
     """Ressources de vue d'une stratégie propre à CAM2027 : les siennes (``gui_resources()``, finition à crête
     constante) sinon une page FreeCAD vide, comme elle (l'éditeur CAM2027 porte les réglages). Sans cela,
@@ -694,6 +781,7 @@ def _all_models_stl(group, types, obj, ocl):
     """Triangles de tous les corps du job dans un seul modèle OpenCamLib (même triangulation que FreeCAD,
     ``SurfaceSupport._makeSTL``)."""
     stl = ocl.STLSurf()
+    n = 0
     for model, model_type in zip(group, types):
         if model_type == "M":
             facets = model.Mesh.Facets.Points
@@ -703,6 +791,9 @@ def _all_models_stl(group, types, obj, ocl):
         for v1, v2, v3 in facets:
             stl.addTriangle(ocl.Triangle(ocl.Point(v1[0], v1[1], v1[2]), ocl.Point(v2[0], v2[1], v2[2]),
                                          ocl.Point(v3[0], v3[1], v3[2])))
+            n += 1
+    if n == 0:  # OpenCamLib sur une surface vide : plantage de FreeCAD (T3)
+        raise UserError("3D finishing: the model gives no triangle to follow (empty or degenerate shape)")
     return stl
 
 

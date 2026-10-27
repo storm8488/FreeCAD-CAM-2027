@@ -110,7 +110,7 @@ def _python():
 def compute(model_shape, stock_shape, zs, stop=None):
     """Régions de chaque niveau de ``zs`` calculées en parallèle : liste de ``(above_model, final_cut,
     stockface, above)`` dans l'ordre de ``zs``, ou None (calcul parallèle indisponible ou en échec : en série)."""
-    from .operations import keep_gui_alive
+    from . import workers
 
     if os.environ.get(ENV_SWITCH) == "0" or len(zs) < MIN_LEVELS:
         return None
@@ -135,15 +135,12 @@ def compute(model_shape, stock_shape, zs, stop=None):
         out = os.path.join(tmp, "out%d.json" % w)
         with open(task, "w", encoding="utf-8") as fp:
             json.dump({"model": model_path, "stock": stock_path, "zs": [zs[i] for i in idx], "root": mod_root}, fp)
-        procs.append((subprocess.Popen([exe, os.path.abspath(__file__), task, out], creationflags=flags,
+        procs.append((workers.start([exe, os.path.abspath(__file__), task, out], creationflags=flags,
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), idx, out))
     results = [None] * len(zs)
     try:
-        while any(p.poll() is None for p, _i, _o in procs):
-            keep_gui_alive()
-            if stop is not None and stop():
-                return None
-            time.sleep(0.05)
+        if not workers.wait([p for p, _i, _o in procs], stop, label="3D roughing levels"):
+            return None  # arrêté, ou processus figé : niveaux en série
         for p, idx, out in procs:
             if p.returncode != 0 or not os.path.isfile(out):
                 return None
