@@ -2,6 +2,13 @@
 
 ## Non publié
 
+- **[D5]** Supprimer une opération ne laisse plus le corps de sa forme d'outil dans le projet
+  (`tools/bridge.remove_toolbit`) : le ToolBit FreeCAD copie à sa création un corps (`BitBody` : corps,
+  origine, axes, plans, `PropertyBag`) que `doc.removeObject` laissait orphelin — 12 objets restants pour
+  3 opérations ajoutées puis supprimées, gardés avec leurs fournisseurs de vue jusqu'à la fermeture et enregistrés
+  dans le fichier ; aussi pour l'outil par défaut que `Job.Create` ajoute et pour le changement d'outil d'une
+  opération. Test `test_jour5_d5`.
+
 - **Refonte UX/UI : une organisation métier unique** (`gui/shell.py`, `navigator.py`, `inspector.py`, `addop.py`,
   `preparepages.py`, `exportpage.py`, `opeditor.py`, `project/families.py`). Barre des espaces en haut
   (identité, projet et état d'enregistrement, Nouveau / Ouvrir / Enregistrer / Annuler / Rétablir / Cadrer,

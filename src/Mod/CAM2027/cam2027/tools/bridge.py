@@ -180,6 +180,19 @@ def create_toolbit(doc, tool, label=None):
     return obj, warnings
 
 
+def remove_toolbit(doc, bit):
+    """Retire le ToolBit ``bit`` et le corps de sa forme d'outil (``BitBody`` : corps, esquisses, fonctions,
+    origine, copiés dans le projet à sa création). ``doc.removeObject`` du seul ToolBit laissait ce corps orphelin
+    (FreeCAD ne le retire que dans ``onDelete``, appelé par la suppression de l'interface) : une douzaine d'objets
+    et leurs fournisseurs de vue de plus par opération supprimée, jusqu'à la fermeture, et enregistrés."""
+    body = getattr(bit, "BitBody", None)
+    if body is not None and doc.getObject(body.Name) is not None:
+        bit.BitBody = None
+        body.removeObjectsFromDocument()
+        doc.removeObject(body.Name)
+    doc.removeObject(bit.Name)
+
+
 def _freecad_material(material):
     m = (material or "").lower()
     if "hss" in m:

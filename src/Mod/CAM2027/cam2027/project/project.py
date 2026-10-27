@@ -269,7 +269,7 @@ class Project(object):
             job.Tools.Group = [t for t in job.Tools.Group if t.Name != tc.Name]
             self.doc.removeObject(tc.Name)
             if tool is not None:
-                self.doc.removeObject(tool.Name)
+                bridge.remove_toolbit(self.doc, tool)
         self.doc.recompute()
         stockmod.set_stock(job, stock or {"kind": "box_margins", "xy": 0.0, "z_top": 0.0, "z_bottom": 0.0})
         stockmod.set_fixtures(job, list(fixtures))
@@ -1145,7 +1145,7 @@ class Project(object):
                 self.job.Tools.Group = [t for t in self.job.Tools.Group if t.Name != old_tc.Name]
                 self.doc.removeObject(old_tc.Name)
             if old_bit is not None:
-                self.doc.removeObject(old_bit.Name)
+                bridge.remove_toolbit(self.doc, old_bit)
             rec["tool_controller"], rec["toolbit"] = tc.Name, toolbit.Name
         else:
             tc = self.doc.getObject(rec["tool_controller"])
@@ -1273,7 +1273,7 @@ class Project(object):
                 self.doc.removeObject(tc.Name)
             bit_name = rec.get("toolbit") or ""
             if bit_name and self.doc.getObject(bit_name) is not None:
-                self.doc.removeObject(bit_name)
+                bridge.remove_toolbit(self.doc, self.doc.getObject(bit_name))
         self._save_registry(reg)
         indexing.sync(self)
         self._renumber()
