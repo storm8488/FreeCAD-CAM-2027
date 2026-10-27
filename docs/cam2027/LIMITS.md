@@ -7,6 +7,12 @@ Statuts utilisés : **implémenté** / **testé automatiquement** / **vérifié 
 
 - L'atelier tourne sur les distributions officielles FreeCAD **1.0.2** et **1.1.4**
   (tests console et vérification graphique passés sur les deux). 26.3rc2 non testée.
+- Génération suivante (build hebdomadaire 2026.10.21, « 27.1.0 ») : **préparée, pas une cible**
+  (`cam2027/compat26.py`). Restent sur ce build : attaches au nombre demandé + 1 sur un contour simple (FreeCAD
+  compte les arêtes porteuses, pas les attaches) ; ébauche 3D (adaptative de FreeCAD, avec ou sans le patch
+  CAM2027) qui entame de 0,12 mm un relief laissé à 0,5 mm ; parcours de poche différent de l'essai livré 02 ;
+  optimisations non portées (code amont réécrit) : poche 2D / 3D et adaptative en parallèle, réunion des fonds,
+  Z constant en parallèle : FreeCAD calcule seul, plus lentement.
 - Pas de compilation du fork (ni MSVC, ni CMake, ni LibPack). Aucun exécutable « CAM2027 »
   compilé : le lanceur démarre le FreeCAD installé avec l'atelier.
 - Les postprocesseurs, le simulateur et toutes les stratégies sont ceux de FreeCAD CAM.

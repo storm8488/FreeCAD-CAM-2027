@@ -23,6 +23,7 @@ from ..tools import bridge
 from ..project.operations import STRATEGIES, param_kind, read_params, thread_names
 from ..project import paramspec, undo
 from ..project import leads as _leads
+from .. import compat26
 from . import state, panels, theme
 from .inspector import Page
 
@@ -683,7 +684,7 @@ class OperationEditor(Page):
                 obj = existing[key]
                 dressupmod.set_dressup_params(obj, params)
                 if key == "tags" and count is not None and (count != len(obj.Positions) or params):
-                    obj.Proxy.generateTags(obj, int(count))
+                    compat26.generate_tags(obj.Proxy, obj, int(count))
             elif key in existing:
                 self.proj.remove_dressup(self.op, key)
 

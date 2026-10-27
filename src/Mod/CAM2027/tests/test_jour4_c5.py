@@ -17,6 +17,7 @@ import unittest
 import FreeCAD
 import Part
 
+from cam2027 import compat26
 from tests.machine_trials import reference as refmod
 from tests.machine_trials import validate as valmod
 
@@ -228,7 +229,8 @@ class TestRough3dEnclosed(unittest.TestCase):
     """Ébauche 3D « pièce entière » (mode modèle de FreeCAD 1.1) d'un relief dans une cuvette fermée au ras du
     dessus du brut (dôme dans une planche, cas Aspire courant) : aucun mouvement de coupe, sans message."""
 
-    @unittest.expectedFailure
+    # défaut de FreeCAD 1.1.4, corrigé dans la génération 26 (build 2026.10.21 : la passe sort)
+    @(unittest.expectedFailure if not compat26.is_next_generation() else (lambda fn: fn))
     def test_dome_in_closed_recess(self):
         from tests.machine_trials import build
 

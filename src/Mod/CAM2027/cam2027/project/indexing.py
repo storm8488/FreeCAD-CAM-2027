@@ -129,7 +129,7 @@ def index_base(project, kind, base, angle, tool_diameter):
                 from Path.Base import Drillable
 
                 subs = [name for _o, name in Drillable.getDrillableTargets(
-                    rotated, ToolDiameter=tool_diameter, vector=FreeCAD.Vector(0, 0, 1))]
+                    rotated, tool_diameter, vector=FreeCAD.Vector(0, 0, 1))]  # ToolDiameter / toolDiameter (26)
             elif kind == "rough3d":
                 subs = opsmod.raised_faces(rotated)
             else:

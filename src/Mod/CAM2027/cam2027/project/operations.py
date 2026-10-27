@@ -466,7 +466,9 @@ def fit_thread_to_holes(op, tool, params):
     entre les diamètres mineurs de la table, à ``TAP_DRILL_TOLERANCE`` près) : le filet demandé s'il en a,
     sinon celui qui en a le plus, parmi les filets que l'outil peut fraiser (pas dans sa plage, diamètre
     majeur au-delà de son diamètre). Retourne ``(params, nombre de trous gardés, diamètres écartés)``."""
-    holes = [(b, sub, float(op.Proxy.holeDiameter(op, b, sub))) for b, subs in op.Base for sub in subs]
+    from .. import compat26
+
+    holes = [(b, sub, float(compat26.hole_diameter(op, b, sub))) for b, subs in op.Base for sub in subs]
     if not holes:
         return params, 0, []
     thread_type = params.get("ThreadType", DEFAULT_THREAD_TYPE)
@@ -1112,7 +1114,11 @@ def _patch_roughing_regions(mod):
     if original is None or getattr(original, "cam2027_patched", False):
         return
     try:
-        if hashlib.sha1(inspect.getsource(original).encode()).hexdigest() != ROUGHING_HELPER_SHA1:
+        from .. import compat26
+
+        # 1.1.4, ou génération 26 (même calcul, variable morte en moins)
+        if hashlib.sha1(inspect.getsource(original).encode()).hexdigest() not in (ROUGHING_HELPER_SHA1,
+                                                                                 compat26.ROUGHING_HELPER_SHA1_26):
             return
     except Exception:
         return
@@ -1317,14 +1323,25 @@ def patch_vcarve(mod):
     _patch_vcarve_depth(mod)
     cls = getattr(mod, "ObjectVcarve", None)
     original = getattr(cls, "buildMedialWires", None)
-    if original is None or getattr(original, "cam2027_patched", False) or _sha1(original) != VCARVE_MEDIAL_SHA1:
+    from .. import compat26
+
+    if original is None or getattr(original, "cam2027_patched", False):
         return
+    sha = _sha1(original)
+    if sha not in (VCARVE_MEDIAL_SHA1, compat26.VCARVE_MEDIAL_SHA1_26):
+        return
+    next_gen = sha == compat26.VCARVE_MEDIAL_SHA1_26  # caches de débogage renommés en génération 26
     import FreeCAD
     import Path
 
     def buildMedialWires(self, obj, faces):
         wires_by_face = dict()
-        self.voronoiDebugCache = dict()
+        edges_by_face = dict()
+        if next_gen:
+            self.voronoiDebugMedialCache = dict()
+            self.voronoiDebugEdgeCache = dict()
+        else:
+            self.voronoiDebugCache = dict()
 
         def is_exterior(vertex, face):
             vector = FreeCAD.Vector(vertex.toPoint(face.BoundBox.ZMin))
@@ -1351,6 +1368,8 @@ def patch_vcarve(mod):
             vd = Path.Voronoi.Diagram()
             loops = insert_many_wires(vd, f.Wires)
             vd.construct()
+            if next_gen:
+                edges_by_face[f] = vd.Edges
             for e in vd.Edges:
                 if e.isPrimary():
                     e.Color = mod.BORDERLINE if e.isBorderline() else mod.PRIMARY
@@ -1369,7 +1388,11 @@ def patch_vcarve(mod):
             wires = mod._sortVoronoiWires(wires)
             voronoiWires.extend(wires)
             wires_by_face[f] = voronoiWires
-            self.voronoiDebugCache = wires_by_face
+            if not next_gen:
+                self.voronoiDebugCache = wires_by_face
+        if next_gen:
+            self.voronoiDebugMedialCache = wires_by_face
+            self.voronoiDebugEdgeCache = edges_by_face
         return wires_by_face
 
     buildMedialWires.cam2027_patched = True
@@ -1538,10 +1561,10 @@ def create_operation(job, kind, name, tool_controller, base=None, params=None):
 
     saved_find = CircularHoleBase.ObjectOp.findAllHoles
 
-    def _find_all_holes(proxy, obj):
+    def _find_all_holes(proxy, obj, *args):  # FreeCAD 26 : (obj, selection)
         if proxy.model is None:
             proxy.model = job.Model.Group
-        return saved_find(proxy, obj)
+        return saved_find(proxy, obj, *args)
 
     CircularHoleBase.ObjectOp.findAllHoles = _find_all_holes
     try:
@@ -1590,6 +1613,10 @@ def create_operation(job, kind, name, tool_controller, base=None, params=None):
         op.Base = explicit
     elif base and kind not in HOLE_STRATEGIES:
         op.Base = [(model_clone(job, obj), []) for obj, _subs in base]
+    elif kind in HOLE_STRATEGIES:
+        from .. import compat26
+
+        compat26.find_all_holes(op, job)  # FreeCAD 26 : trous cherchés ici (1.1.4 : déjà par Create)
     # stratégies sur trous sans sous-élément : garder les trous détectés par FreeCAD (findAllHoles)
     ignored = set_params(op, params)
     if model_aware_objects is not None:
@@ -1604,11 +1631,18 @@ def create_operation(job, kind, name, tool_controller, base=None, params=None):
 
 def set_params(op, params):
     """Applique des propriétés à une opération ; retourne la liste des noms inconnus (ignorés)."""
+    from .. import compat26
+
     ignored = []
     for key, value in (params or {}).items():
         if key not in op.PropertiesList:
-            ignored.append(key)
-            continue
+            alias = compat26.param_alias(op, key)  # propriété renommée (FreeCAD 26) ; jamais sous 1.1.4
+            if alias is None:
+                ignored.append(key)
+                continue
+            key, write, _read = alias
+            if write is not None:
+                value = write(op, value)
         type_id = op.getTypeIdOfProperty(key)
         if type_id in _QUANTITY_TYPES:
             # couper l'expression héritée de la feuille de réglage avant d'imposer une valeur
@@ -1617,7 +1651,12 @@ def set_params(op, params):
             import FreeCAD
 
             value = FreeCAD.Vector(*[float(v) for v in value])
+        extra = {}
+        if type_id == "App::PropertyEnumeration" and isinstance(value, str):
+            value, extra = compat26.enum_value(op, key, value)  # valeur renommée (FreeCAD 26) ; jamais sous 1.1.4
         setattr(op, key, value)
+        for name, v in extra.items():
+            setattr(op, name, v)
     return ignored
 
 
@@ -1655,12 +1694,22 @@ def param_kind(op, name):
 
 def read_params(op, names):
     """Valeurs courantes (nombres en mm / degrés, chaînes, booléens) des propriétés existantes."""
+    from .. import compat26
+
     values = {}
     for name in names:
+        read = None
+        prop = name
         if name not in op.PropertiesList:
+            alias = compat26.param_alias(op, name)  # propriété renommée (FreeCAD 26) ; jamais sous 1.1.4
+            if alias is None:
+                continue
+            prop, _write, read = alias
+        kind, _choices = param_kind(op, prop)
+        value = getattr(op, prop)
+        if read is not None:
+            values[name] = read(op, value)
             continue
-        kind, _choices = param_kind(op, name)
-        value = getattr(op, name)
         if kind in ("length", "angle"):
             value = float(value.getValueAs("mm" if kind == "length" else "deg")) if hasattr(value, "getValueAs") else float(value)
         elif kind == "float" and hasattr(value, "Value"):

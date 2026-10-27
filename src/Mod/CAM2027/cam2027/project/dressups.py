@@ -16,6 +16,7 @@ import importlib
 
 import FreeCAD
 
+from .. import compat26
 from ..i18n import UserError
 
 #: clé -> module, libellé, paramètres (nom -> genre pour l'éditeur), limites
@@ -156,7 +157,7 @@ def add_dressup(job, op, kind, params=None, count=None):
             if obj is None:
                 raise UserError("FreeCAD refuses tags on {op} (closed profile required)", op=op.Label)
             if count:
-                obj.Proxy.generateTags(obj, int(count))
+                compat26.generate_tags(obj.Proxy, obj, int(count))
         elif kind == "dogbone":
             base = base_operation(current)
             strategy = type(getattr(base, "Proxy", None)).__module__
@@ -181,8 +182,7 @@ def add_dressup(job, op, kind, params=None, count=None):
             obj = patterns.create(doc, job, current, name)
         else:
             obj = doc.addObject("Path::FeaturePython", name)
-            dbo = mod.ObjectDressup(obj)
-            obj.Base = current
+            dbo = compat26.make_dressup(mod, obj, current)  # ObjectDressup(obj) + Base, ou (obj, base) en 26
             job.Proxy.addOperation(obj, current)
             dbo.setup(obj)
     finally:
@@ -221,7 +221,7 @@ def add_dressup(job, op, kind, params=None, count=None):
         remove_dressup(job, obj)
         raise
     if kind == "tags" and params and any(k in params for k in ("Width", "Height", "Angle", "Radius")):
-        obj.Proxy.generateTags(obj, int(count or max(len(obj.Positions), 1)))
+        compat26.generate_tags(obj.Proxy, obj, int(count or max(len(obj.Positions), 1)))
     return obj, ignored
 
 

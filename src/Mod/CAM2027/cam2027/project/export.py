@@ -103,7 +103,9 @@ def flat_comments(gcode):
     """Commentaire sans parenthèse intérieure : un libellé « Contour (copy) » donnait « (Begin operation: Contour
     (copy)) », que GRBL et CNCjs ferment à la première « ) » ; la « ) » restante est lue comme du G-code (error:1,
     programme arrêté). Les parenthèses intérieures deviennent des crochets."""
-    if gcode.count("(") == gcode.count("\n(") + gcode.startswith("("):
+    starts = gcode.count("\n(") + gcode.startswith("(")
+    # FreeCAD 26 : « (Registration holes dowels)) », la « ( » intérieure retirée mais pas la « ) »
+    if gcode.count("(") == starts and gcode.count(")") == starts:
         return gcode  # cas courant : une parenthèse par ligne de commentaire, en début de ligne
     out = []
     for line in gcode.splitlines(True):

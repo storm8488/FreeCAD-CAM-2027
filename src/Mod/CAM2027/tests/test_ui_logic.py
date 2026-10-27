@@ -342,6 +342,10 @@ class TestUiLogic(unittest.TestCase):
         # adaptatives : 3 régions en processus = en série
         import area
 
+        from cam2027 import compat26
+
+        if compat26.adaptive2d_next_api(area):
+            self.skipTest(compat26.NOT_PORTED["adaptive"])  # niveaux vérifiés ci-dessus
         def job(square):
             return {"params": {"stepOverFactor": 0.4, "toolDiameter": 6.0, "helixRampDiameter": 5.0,
                                "keepToolDownDistRatio": 3.0, "stockToLeave": 0.5, "tolerance": 0.1,
@@ -377,6 +381,10 @@ class TestUiLogic(unittest.TestCase):
     def test_parallel_pocket_matches_serial(self):
         """Poche 3D sur des fonds d'alvéoles (collectivement) : découpe, intersections et niveaux calculés dans
         des processus = calcul de FreeCAD en série (même volume à enlever, même parcours, même contrôle)."""
+        from cam2027 import compat26
+
+        if compat26.is_next_generation():
+            self.skipTest(compat26.NOT_PORTED["pocket3d"])
         from cam2027.project import parallel_pocket
 
         if parallel_pocket._python() is None:

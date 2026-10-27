@@ -275,7 +275,8 @@ class TestPatterns(unittest.TestCase):
         self.assertAlmostEqual(rep["removed_volume"], 6 * single, delta=0.01 * 6 * single)
         self.assertLess(rep["removed_volume"], 6 * 20 * 14 * 4)
         text = "\n".join(g for _n, g in exportmod.postprocess(proj.job))
-        self.assertEqual(sum(1 for line in text.splitlines() if "M6" in line.split()), 1, text[:600])
+        # « ( M6 T1 ) » en 1.1.4, « (M6 T1) » en FreeCAD 26 : un seul changement d'outil
+        self.assertEqual(sum(1 for line in text.splitlines() if "M6" in line.strip("()").split()), 1, text[:600])
         # retrait : retour à la poche seule
         proj.remove_dressup(op, "pattern")
         self.assertEqual([o.Name for o in proj.operations()], [op.Name])
