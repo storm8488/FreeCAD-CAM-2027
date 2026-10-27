@@ -122,7 +122,7 @@ def _after_change():
 
 #: stratégie -> icône « Atelier »
 STRATEGY_ICONS = {
-    "profile": "contour", "pocket": "pocket", "pocket2d": "pocket", "offsetpocket": "pocket", "adaptive": "pocket", "drilling": "drill",
+    "profile": "contour", "contour2027": "contour", "pocket": "pocket", "pocket2d": "pocket", "offsetpocket": "pocket", "adaptive": "pocket", "drilling": "drill",
     "millface": "surface", "engrave": "engrave", "vcarve": "engrave", "chamfer": "engrave", "helix": "drill",
     "slot": "contour", "threadmill": "drill", "surface3d": "surface", "waterline": "surface", "rough3d": "pocket",
     "scallop": "surface",

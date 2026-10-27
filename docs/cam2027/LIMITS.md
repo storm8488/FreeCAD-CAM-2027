@@ -388,6 +388,13 @@ Statuts utilisés : **implémenté** / **testé automatiquement** / **vérifié 
   étroite que la fraise est sautée et signalée) ; motif « décalé » seulement (pas de zigzag ni de spirale) ; hélice
   seulement là où elle tient (sinon plongée droite, signalée) ; pas de contrôle d'engagement ; toute la matière
   de la zone est supposée présente (pas de reprise du brut restant) ; parois verticales seulement.
+- **[D1] Contour CAM2027** (`contour2027`, `project/contour.py`) : contours fermés seulement (arêtes ouvertes
+  ignorées et signalées) ; parois verticales (pas de contre-dépouille ni d'outil de forme) ; la liaison entre deux
+  niveaux suit la saignée quand la ligne droite couperait un coin (trajet plus long) ; les arcs d'entrée / sortie
+  coupent une passe axiale de matière côté libre à chaque niveau ; attaches placées automatiquement seulement (pas
+  de position choisie à la main), pentes à 45° ; la passe de finition descend verticalement dans la saignée déjà
+  ouverte ; silhouette d'un maillage STL faite de petits segments (chaque facette reste un segment, arcs aux
+  sommets).
 - **Ébauche 2,5D sur le modèle de brut** (`stockrough`, `project/stockrough.py`) : fraise plate seulement (le profil
   de la carte est un disque) ; la pièce est vue aux centres des cellules (résolution 0,5 mm par défaut) : plancher
   dilaté de 0,75 cellule en plus du rayon, donc jusqu'à 0,4 mm de matière en plus le long des parois, et des marches

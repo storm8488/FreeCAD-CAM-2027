@@ -779,7 +779,7 @@ class Project(object):
             if rec.get("kind") == "drilling" and holesmod.has_cycles(commands):  # cycles : mouvements équivalents
                 commands = holesmod.expand_cycles(commands)
             segments, pos = sim.path_segments(commands, pos, with_index=True)
-            if any(dressupmod.dressup_kind(d) == "dogbone" for d in dressupmod.dressup_chain(obj)):
+            if getattr(base, "Dogbones", False) is True or any(dressupmod.dressup_kind(d) == "dogbone" for d in dressupmod.dressup_chain(obj)):
                 bones += [(a, b, profile.radius) for a, b in sim.bone_moves(segments, profile.radius)]
             top_max = float(zmap.top.max())  # la matière ne fait que baisser pendant l'opération
             clamp_top = max([bb.ZMax for _n, bb in boxes] or [-float("inf")])
