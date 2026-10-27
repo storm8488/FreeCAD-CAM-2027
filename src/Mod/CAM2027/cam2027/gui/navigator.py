@@ -286,6 +286,8 @@ class Navigator(QtWidgets.QWidget):
         self.add_button.clicked.connect(lambda: _run("CAM2027_AddOperation"))
         lay.addWidget(self.add_button)
         self.tree = _OperationTree(self.move_to)
+        self.tree.on_activate = self.edit_selected
+        self.tree.on_delete = self.delete_selected
         self.tree.setHeaderLabels([tr("Operation"), tr("State"), tr("Tool"), tr("Time"), ""])
         header = self.tree.header()
         header.setStretchLastSection(False)
@@ -333,7 +335,9 @@ class Navigator(QtWidgets.QWidget):
         self.recompute_button = QtWidgets.QPushButton(tr("Recompute toolpaths"))
         self.recompute_button.setIcon(theme.icon("recalculate"))
         self.recompute_button.clicked.connect(lambda: _run("CAM2027_Compute"))
-        row2.addWidget(self.recompute_button, 1)
+        # sur sa ligne : à côté de ▲ ▼ et « Plus… », le libellé français était coupé (106 px pour 183, T2)
+        lay.addWidget(self.recompute_button)
+        row2.addStretch(1)
         more = QtWidgets.QToolButton()
         more.setText(tr("More..."))
         more.setPopupMode(QtWidgets.QToolButton.InstantPopup)
