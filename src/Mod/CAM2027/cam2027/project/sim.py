@@ -1091,6 +1091,9 @@ def display_mesh(zmap, max_facets, tolerance=0.01, reduction=0.9, in_process=Non
 REFINE_REACH = 10.0
 #: portées croissantes de la recherche (mm) : la plupart des colonnes trouvent la surface tout près
 REFINE_PASSES = (0.5, 2.0)
+#: [T1] point de départ du test dedans / dehors sous le point coupé (mm), bien sous la tolérance d'entaille : le
+#: contour FreeCAD s'arrête à Z 0,000001 au lieu du fond à 0
+REFINE_BELOW = 1e-3
 #: triangles dont la boîte (élargie de la portée) couvre plus de tant de cases de la grille des colonnes : traités
 #: un par un (grandes faces planes en longues lamelles : l'énumération des cases coûterait plus)
 _BIG_TRIANGLE_CELLS = 256
@@ -1238,8 +1241,12 @@ def refine_gouges(zmap, shapes, gouge_heights, tolerance=0.02, deflection=MODEL_
     reach = np.minimum(v, REFINE_REACH) + 0.05
     cell = max(2.0, 4.0 * zmap.res)
     # dedans / dehors : traversées de la verticale au-dessus du point (légèrement décalée pour ne pas tomber sur
-    # une arête) ; les deux plus basses sont gardées
+    # une arête) ; les deux plus basses sont gardées. [T1] Comptées depuis ``REFINE_BELOW`` sous le point : une
+    # colonne coupée jusqu'au dessous de la pièce a son point coupé sur la face du dessous (ou 1e-6 au-dessus), que
+    # la parité comptait ou non selon le bruit de 1e-14 de l'import (le contrôle de l'interface effaçait l'entaille,
+    # FreeCADCmd la gardait) ; comptée, la fraise traverse la pièce (cas du surplomb).
     qx, qy = x + 1.3e-5, y + 0.7e-5
+    zq = z - REFINE_BELOW
     hits_p, hits_z = [], []
     for t, p in _triangle_point_pairs(lo, hi, qx, qy, 0.0, cell):
         a, b, c = A[t], B[t], C[t]
@@ -1250,7 +1257,7 @@ def refine_gouges(zmap, shapes, gouge_heights, tolerance=0.02, deflection=MODEL_
         l2 = ((c[:, 1] - a[:, 1]) * (qx[p] - c[:, 0]) + (a[:, 0] - c[:, 0]) * (qy[p] - c[:, 1])) / dets
         l3 = 1.0 - l1 - l2
         zc = l1 * a[:, 2] + l2 * b[:, 2] + l3 * c[:, 2]
-        ok = okd & (l1 >= 0) & (l2 >= 0) & (l3 >= 0) & (zc > z[p])
+        ok = okd & (l1 >= 0) & (l2 >= 0) & (l3 >= 0) & (zc > zq[p])
         hits_p.append(p[ok])
         hits_z.append(zc[ok])
     hp = np.concatenate(hits_p) if hits_p else np.zeros(0, dtype=np.int64)

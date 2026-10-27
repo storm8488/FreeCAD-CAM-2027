@@ -183,6 +183,12 @@
   contourné seul, et le contour du corps du dessus descendait à travers celui du dessous jusqu'au fond (chauffage
   Vz330 : fraise à 10,9 mm dans le socle, 30,8 mm d'entaille). Les silhouettes de tous les corps sont réunies
   (`contour.target_faces`) ; pièces d'un seul corps : parcours inchangé. Test `test_nuit3_t1`.
+- **[T1]** **Contrôle matière : une coupe qui traverse la pièce jusqu'au fond n'est plus effacée** (préexistant en
+  0.1.6). Le point coupé tombe sur la face du dessous de la pièce, ou 0,000001 mm au-dessus (le contour FreeCAD
+  s'arrête à Z 0,000001) ; le test dedans / dehors de `sim.refine_gouges` le comptait dans la pièce ou non selon le
+  bruit de 1e-14 de l'import, et ramenait alors l'entaille à 0. Chauffage Vz330, contour FreeCAD : 0,93 mm dans
+  l'interface, 30,8 mm sous FreeCADCmd ; maintenant **30,8 mm / 3 544 cellules dans les deux**. Le test part
+  désormais de 0,001 mm sous le point coupé (`sim.REFINE_BELOW`). Test `test_nuit3_t1.TestThroughCutGouge`.
 - **[T1]** Matrice de non-régression contre une version de référence (`tests/run_matrix_t1.py`,
   `t1_matrix_case.py`, `compare_matrix_t1.py`) : chaque case dans son propre `freecad.exe`, par le chemin de la
   page « Ajouter une opération » (`addop.create_operation`) ; l'ancienne `run_strategy_matrix.py` s'arrête sur
