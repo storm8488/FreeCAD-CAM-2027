@@ -1023,6 +1023,8 @@ class _OperationTree(QtWidgets.QTreeWidget):
     def __init__(self, on_move):
         super(_OperationTree, self).__init__()
         self.on_move = on_move
+        self.on_activate = None  # Entrée : ouvrir l'opération choisie
+        self.on_delete = None  # Suppr : la supprimer
         self.setDragEnabled(True)
         self.setAcceptDrops(True)
         self.setDropIndicatorShown(True)
@@ -1067,6 +1069,16 @@ class _OperationTree(QtWidgets.QTreeWidget):
         name = source.data(0, QtCore.Qt.UserRole)
         QtCore.QTimer.singleShot(0, lambda: self.on_move(name, rank))
 
+    def event(self, event):
+        # Suppr est aussi le raccourci de FreeCAD (Std_Delete : objet retiré sans passer par le projet) : la liste le
+        # garde pour elle quand elle a le focus
+        if event.type() == QtCore.QEvent.ShortcutOverride and event.key() in (
+                QtCore.Qt.Key_Delete, QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter) and self.currentItem() is not None \
+                and not event.modifiers() & ~QtCore.Qt.KeypadModifier:
+            event.accept()
+            return True
+        return super(_OperationTree, self).event(event)
+
     def keyPressEvent(self, event):
         if event.modifiers() & QtCore.Qt.AltModifier and event.key() in (QtCore.Qt.Key_Up, QtCore.Qt.Key_Down):
             item = self.currentItem()
@@ -1075,6 +1087,14 @@ class _OperationTree(QtWidgets.QTreeWidget):
                 rank = self._op_rank(row) + (-1 if event.key() == QtCore.Qt.Key_Up else 1)
                 self.on_move(item.data(0, QtCore.Qt.UserRole), max(0, rank))
             event.accept()
+            return
+        # clavier seul (T2) : Entrée ouvre l'opération choisie, Suppr la supprime (avec la même question)
+        plain = not event.modifiers() & ~QtCore.Qt.KeypadModifier
+        slot = {QtCore.Qt.Key_Return: self.on_activate, QtCore.Qt.Key_Enter: self.on_activate,
+                QtCore.Qt.Key_Delete: self.on_delete}.get(event.key()) if plain else None
+        if slot is not None and self.currentItem() is not None:
+            event.accept()
+            slot()
             return
         super(_OperationTree, self).keyPressEvent(event)
 

@@ -116,7 +116,8 @@ class StackWatch(object):
         import traceback
 
         st = traceback.extract_stack(frame)[-6:]
-        return " <- ".join("%s:%d %s" % (os.path.basename(f.filename), f.lineno, f.name) for f in reversed(st))
+        # lineno peut être None (Python 3.11) : « %d » levait alors une TypeError au milieu de la commande sondée
+        return " <- ".join("%s:%d %s" % (os.path.basename(f.filename), f.lineno or 0, f.name) for f in reversed(st))
 
     def __enter__(self):
         import sys

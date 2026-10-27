@@ -235,6 +235,10 @@ class Navigator(QtWidgets.QWidget):
         self.vectors.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         self.vectors.itemSelectionChanged.connect(self._select_vectors)
         self.vectors.itemDoubleClicked.connect(lambda _i: _run("CAM2027_EditVector"))
+        # la liste prend la place qui reste, sans imposer sa hauteur « naturelle » (~190 px) : à 1366 × 768, les
+        # boutons « Organiser » passaient sous le bord (T2)
+        self.vectors.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Ignored)
+        self.vectors.setMinimumHeight(72)
         lay.addWidget(self.vectors, 1)
         self.draw_groups = {}
         for title, items in (
@@ -286,6 +290,8 @@ class Navigator(QtWidgets.QWidget):
         self.add_button.clicked.connect(lambda: _run("CAM2027_AddOperation"))
         lay.addWidget(self.add_button)
         self.tree = _OperationTree(self.move_to)
+        self.tree.on_activate = self.edit_selected
+        self.tree.on_delete = self.delete_selected
         self.tree.setHeaderLabels([tr("Operation"), tr("State"), tr("Tool"), tr("Time"), ""])
         header = self.tree.header()
         header.setStretchLastSection(False)
@@ -333,7 +339,9 @@ class Navigator(QtWidgets.QWidget):
         self.recompute_button = QtWidgets.QPushButton(tr("Recompute toolpaths"))
         self.recompute_button.setIcon(theme.icon("recalculate"))
         self.recompute_button.clicked.connect(lambda: _run("CAM2027_Compute"))
-        row2.addWidget(self.recompute_button, 1)
+        # sur sa ligne : à côté de ▲ ▼ et « Plus… », le libellé français était coupé (106 px pour 183, T2)
+        lay.addWidget(self.recompute_button)
+        row2.addStretch(1)
         more = QtWidgets.QToolButton()
         more.setText(tr("More..."))
         more.setPopupMode(QtWidgets.QToolButton.InstantPopup)
@@ -397,7 +405,13 @@ class Navigator(QtWidgets.QWidget):
 
     def set_space(self, key):
         self.space = key if key in self.SPACES else "prepare"
+        # la pile prend la hauteur minimale de sa page la plus haute (Dessiner) : à 1366 × 768, les boutons
+        # Modifier / Supprimer / Recalculer d'Usiner passaient sous le bord (T2) ; les pages cachées ne comptent plus
+        for k, page in self.pages.items():
+            policy = QtWidgets.QSizePolicy.Preferred if k == self.space else QtWidgets.QSizePolicy.Ignored
+            page.setSizePolicy(policy, policy)
         self.stack.setCurrentWidget(self.pages[self.space])
+        self.stack.updateGeometry()
         self.summary.setVisible(self.space != "prepare" and state.active_project() is not None)
         if self.space == "draw" and self._vectors_dirty:
             self._refresh_vectors(state.active_project())

@@ -175,6 +175,11 @@ def run_command(scenario, name):
     msgs = driver.take()
     for kind, text in msgs:
         log("  %s %s: %s" % (name, kind, text.replace("\n", " | ")[:300]))
+        if __import__("cam2027.i18n", fromlist=["language"]).language() != "fr":
+            french = [w for w in FRENCH_MARKERS if w in " %s " % text.lower()]  # T2 : interface en anglais
+            if french:
+                problem(scenario, "%s shows French text %s: %s" % (name, french, text[:160]))
+            continue
         english = [w for w in ENGLISH_MARKERS if w in " %s " % text.lower()]
         if english:
             problem(scenario, "%s shows English text %s: %s" % (name, english, text[:160]))
@@ -184,6 +189,8 @@ def run_command(scenario, name):
 #: mots anglais qui ne doivent pas apparaître dans un message montré à un utilisateur français
 ENGLISH_MARKERS = (" the ", " must ", " cannot ", " not found", " found ", " should ", " which ", " needs ",
                    " invalid shape", " mesh,", " only ", " failed:")
+#: mots français qui ne doivent pas apparaître dans un message montré à un utilisateur anglais
+FRENCH_MARKERS = (" le ", " la ", " les ", " des ", " une ", " est ", " pas ", " pour ", "é", "è", "à ", "ç")
 
 
 def panel():
@@ -964,7 +971,8 @@ def main():
             + __import__("tests.gui_scenarios_d5", fromlist=["*"]).scenarios(globals(), files, tmp) \
             + __import__("tests.gui_scenarios_t5", fromlist=["*"]).scenarios(globals(), files, tmp) \
             + __import__("tests.gui_scenarios_t3", fromlist=["*"]).scenarios(globals(), files, tmp) \
-            + __import__("tests.gui_scenarios_t4", fromlist=["*"]).scenarios(globals(), files, tmp):
+            + __import__("tests.gui_scenarios_t4", fromlist=["*"]).scenarios(globals(), files, tmp) \
+            + __import__("tests.gui_scenarios_t2", fromlist=["*"]).scenarios(globals(), files, tmp):
         if os.environ.get("CAM2027_SCENARIO_ONLY") and not name.startswith(os.environ["CAM2027_SCENARIO_ONLY"]):
             continue
         only = os.environ.get("CAM2027_SCENARIOS")  # liste « a;b » : seulement ces scénarios
