@@ -80,9 +80,10 @@ dans la liste (« À recalculer »), dans Vérifier et exporter (« périmé »)
   page (sélection d'outil, fichiers, questions).
 - La bibliothèque d'outils complète reste un dock (bouton de la barre ou champ Outil > Éditer…), fermée par
   défaut ; le choix d'un outil passe par « Sélectionner… » (`gui/toolpicker.py`).
-- Non vérifié : mise à l'échelle native de Windows (paramètre d'affichage), navigation clavier complète hors
-  éditeur, rendu sur un écran 4K réel ; voir TESTS.md pour ce qui a été observé (1280 × 800, 1920 × 1080,
-  150 % et 200 % par `QT_SCALE_FACTOR`, thèmes sombre et clair).
+- Non vérifié : mise à l'échelle native de Windows (paramètre d'affichage), clavier dans le navigateur et la
+  barre des espaces au-delà de Ctrl+1…4, rendu sur un écran 4K réel ; voir TESTS.md pour ce qui a été observé
+  (1280 × 800, 1920 × 1080, 150 % et 200 % par `QT_SCALE_FACTOR`, thèmes sombre et clair ; pages du panneau de
+  tâche à 360 px, 125 / 150 / 200 %, tabulation, Échap et Entrée par les scénarios `d4-*`).
 
 ## 5. Relevé avant / après (FreeCAD 1.1.4, mode autonome, profil isolé)
 
