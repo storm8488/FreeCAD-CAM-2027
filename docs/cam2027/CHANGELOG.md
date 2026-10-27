@@ -49,6 +49,22 @@
   application. **Clavier** sur toutes les pages : Entrée applique (le bouton qui a le focus garde Entrée),
   Échap annule (question si des champs ont changé), premier champ prêt à la saisie, raccourcis écrits sous les
   boutons. Reste modale : la comparaison des opérations (tableau large).
+- **[D5]** Page de tâches FreeCAD d'une opération : exception intermittente à l'ouverture (scénario
+  `b3-reopen`, ~1 passage sur 11 machine chargée : `form.tc_layout` ou `controller.tcNumber` vus comme
+  `QDialogButtonBox`, une liste déroulante comme `QFrame`, parfois violation d'accès). Les enveloppeurs PySide
+  de la page fermée restaient valides après la destruction de leurs widgets et la page suivante, à la même adresse
+  mémoire, recevait l'ancien. À la fermeture de la page (`gui/qtrelease.py`, appelé par le `cleanup` déjà
+  enveloppé), les enveloppeurs qu'elle tient sont invalidés et le dialogue orphelin de l'éditeur du contrôleur
+  d'outil (un par ouverture de page, jamais détruit) est détruit. Scénario `d5-task-page-release` : 8 pages
+  ouvertes et annulées, 7 dialogues orphelins et 48 enveloppeurs valides restants avant, 0 et 0 après.
+
+- **[D5]** Supprimer une opération ne laisse plus le corps de sa forme d'outil dans le projet
+  (`tools/bridge.remove_toolbit`) : le ToolBit FreeCAD copie à sa création un corps (`BitBody` : corps,
+  origine, axes, plans, `PropertyBag`) que `doc.removeObject` laissait orphelin — 12 objets restants pour
+  3 opérations ajoutées puis supprimées, gardés avec leurs fournisseurs de vue jusqu'à la fermeture et enregistrés
+  dans le fichier ; aussi pour l'outil par défaut que `Job.Create` ajoute et pour le changement d'outil d'une
+  opération. Test `test_jour5_d5`.
+
 - **Refonte UX/UI : une organisation métier unique** (`gui/shell.py`, `navigator.py`, `inspector.py`, `addop.py`,
   `preparepages.py`, `exportpage.py`, `opeditor.py`, `project/families.py`). Barre des espaces en haut
   (identité, projet et état d'enregistrement, Nouveau / Ouvrir / Enregistrer / Annuler / Rétablir / Cadrer,

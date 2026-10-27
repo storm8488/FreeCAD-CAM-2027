@@ -1266,7 +1266,12 @@ def patch_task_panel_cancel():
                 self.obj.purgeTouched()
             except Exception:
                 pass  # opération supprimée (création annulée)
-        return cleanup(self, resetEdit)
+        try:
+            return cleanup(self, resetEdit)
+        finally:
+            from .qtrelease import release_task_panel
+
+            release_task_panel(self)  # enveloppeurs PySide de la page fermée (b3-reopen intermittent)
 
     panel.__init__, panel.reject, panel.cleanup = __init__, reject_, cleanup_
     panel.cam2027 = True

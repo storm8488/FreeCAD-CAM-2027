@@ -462,7 +462,10 @@ class _ConsoleErrors(object):
         if not any("Error" in l or "Traceback" in l for l in lines):
             return []
         start = next(i for i, l in enumerate(lines) if "Error" in l or "Traceback" in l)
-        return ["report view:\n    " + "\n    ".join(l.rstrip()[:200] for l in lines[start:start + 14])]
+        shown = lines[start:start + 14]
+        # la fin de la trace (type et message de l'exception) : coupée avant (b3-reopen intermittent, jour 4)
+        shown += ["..."] + lines[start + 14:][-6:] if len(lines) > start + 14 else []
+        return ["report view:\n    " + "\n    ".join(l.rstrip()[:200] for l in shown)]
 
 
 def check_panel_edit(scenario, proj, kinds):
