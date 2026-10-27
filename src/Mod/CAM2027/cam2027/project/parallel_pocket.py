@@ -57,7 +57,7 @@ def _enabled(count, minimum):
 def _run(tasks, files):
     """Lance un processus par tâche (dict JSON) ; ``files`` : formes partagées ``{nom: forme}`` écrites en BREP
     (le chemin remplace le nom dans les tâches). Retourne la liste des résultats, ou None en cas d'échec."""
-    from .operations import keep_gui_alive
+    from . import workers
 
     tmp = tempfile.mkdtemp(prefix="cam2027-pocket-")
     paths = {}
@@ -75,11 +75,10 @@ def _run(tasks, files):
             task = dict(task, files=paths, root=root)
             with open(path, "w", encoding="utf-8") as fp:
                 json.dump(task, fp)
-            procs.append((subprocess.Popen([_python(), os.path.abspath(__file__), path, out], creationflags=flags,
+            procs.append((workers.start([_python(), os.path.abspath(__file__), path, out], creationflags=flags,
                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), out))
-        while any(p.poll() is None for p, _o in procs):
-            keep_gui_alive()
-            time.sleep(0.02)
+        if not workers.wait([p for p, _o in procs], poll=0.02, label="pocket"):
+            return None  # processus figé : en série
         results = []
         for p, out in procs:
             if p.returncode != 0 or not os.path.isfile(out):

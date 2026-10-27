@@ -38,7 +38,7 @@ def compute(op, obj, scan_lines, depths, len_sl, pts_per_line):
     import numpy as np
     import Path
 
-    from .operations import keep_gui_alive
+    from . import workers
 
     if os.environ.get(ENV_SWITCH) == "0" or len(depths) < MIN_LAYERS:
         return None
@@ -64,11 +64,10 @@ def compute(op, obj, scan_lines, depths, len_sl, pts_per_line):
             with open(task, "w", encoding="utf-8") as fp:
                 json.dump({"scan": scan_path, "root": root, "state": state, "clearance": obj.ClearanceHeight.Value,
                            "layers": [[i, depths[i]] for i in idx], "len_sl": len_sl, "pts": pts_per_line}, fp)
-            procs.append((subprocess.Popen([exe, os.path.abspath(__file__), task, out], creationflags=flags,
+            procs.append((workers.start([exe, os.path.abspath(__file__), task, out], creationflags=flags,
                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), out))
-        while any(p.poll() is None for p, _o in procs):
-            keep_gui_alive()
-            time.sleep(0.05)
+        if not workers.wait([p for p, _o in procs], label="waterline"):
+            return None  # processus figé : niveaux en série
         for p, out in procs:
             if p.returncode != 0 or not os.path.isfile(out):
                 return None

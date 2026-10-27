@@ -1069,9 +1069,10 @@ def display_mesh(zmap, max_facets, tolerance=0.01, reduction=0.9, in_process=Non
         for k in ("xs", "ys", "top"):
             np.save(os.path.join(tmp, k + ".npy"), getattr(zmap, k))
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        proc = subprocess.Popen([exe, "-c", _DISPLAY_WORKER, root, tmp, str(int(max_facets)), repr(tolerance),
-                                 repr(reduction)], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        from . import workers
+
+        proc = workers.start([exe, "-c", _DISPLAY_WORKER, root, tmp, str(int(max_facets)), repr(tolerance),
+                              repr(reduction)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         while proc.poll() is None:
             keep_gui_alive()
             time.sleep(0.02)

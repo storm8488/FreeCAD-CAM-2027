@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+"""Processus de calcul parallèle (niveaux de l'ébauche 3D, poche, adaptative, Z constant, maillage du brut).
+
+Deux défauts vus par T3 (nuit 3) :
+
+- un processus peut rester figé sans jamais finir : un processus de niveaux immobile 10 min (1 s de processeur,
+  31 fils en attente) pendant que les autres avaient fini ; relancé seul sur la même tâche il finit en 1 s.
+  L'appelant attendait sans limite : calcul gelé en console, « Arrêter » seul recours dans l'interface. ``wait``
+  arrête un processus encore là longtemps après le premier fini de son lot ; l'appelant refait le calcul en série
+  (le chemin de référence), avec le même résultat ;
+- FreeCAD arrêté pendant un calcul (plantage, fermeture, processus tué) laissait ses processus de calcul
+  tourner seuls : 7 orphelins figés à 3 Go chacun, 19 Go de mémoire virtuelle pris jusqu'à ce qu'on les tue.
+  ``start`` les rattache à un objet « job » Windows fermé avec FreeCAD (``KILL_ON_JOB_CLOSE``).
+"""
+
+import os
+import subprocess
+import time
+
+#: un processus est tenu pour figé au-delà de ``STALL_MIN_S`` + ``STALL_FACTOR`` x le temps du premier fini (le
+#: travail est réparti en parts égales entre les processus)
+STALL_FACTOR = 4.0
+STALL_MIN_S = 30.0
+
+_JOB = []  # poignée de l'objet job Windows, créé au premier processus
+
+
+def _job():
+    if _JOB:
+        return _JOB[0]
+    _JOB.append(None)
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        k32.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+
+        class Basic(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [("BasicLimitInformation", Basic), ("IoInfo", ctypes.c_uint64 * 6),
+                        ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        handle = k32.CreateJobObjectW(None, None)
+        info = Extended()
+        info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if handle and k32.SetInformationJobObject(handle, 9, ctypes.byref(info), ctypes.sizeof(info)):  # Extended...
+            _JOB[0] = (k32, handle)
+    except Exception:  # pas de job : les processus ne sont pas rattachés, comme avant
+        _JOB[0] = None
+    return _JOB[0]
+
+
+def start(args, **kw):
+    """``subprocess.Popen(args, **kw)`` sans fenêtre, rattaché au job de FreeCAD (arrêté avec lui)."""
+    kw.setdefault("creationflags", getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    proc = subprocess.Popen(args, **kw)
+    job = _job()
+    if job is not None:
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            k32, handle = job
+            k32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+            k32.AssignProcessToJobObject(handle, int(proc._handle))
+        except Exception:
+            pass
+    return proc
+
+
+def wait(procs, stop=None, poll=0.05, label="parallel computation"):
+    """Attend la fin des processus ``procs`` (``subprocess.Popen``) en gardant l'interface vivante.
+
+    Retourne True quand tous ont fini ; False si un processus figé a été arrêté (calcul à refaire en série) ;
+    None si ``stop()`` devient vrai (« Arrêter le calcul »)."""
+    import FreeCAD
+
+    from .operations import keep_gui_alive
+
+    t0 = time.time()
+    first = None
+    while True:
+        alive = [p for p in procs if p.poll() is None]
+        if not alive:
+            return True
+        if stop is not None and stop():
+            return None
+        elapsed = time.time() - t0
+        if first is None and len(alive) < len(procs):
+            first = elapsed
+        if first is not None and elapsed > STALL_MIN_S + STALL_FACTOR * first:
+            for p in alive:
+                p.kill()
+            for p in alive:
+                try:
+                    p.wait(5)
+                except Exception:
+                    pass
+            FreeCAD.Console.PrintWarning("CAM2027 %s: %d process(es) stalled after %.0f s (others done in %.1f s), "
+                                         "computed again in series\n" % (label, len(alive), elapsed, first))
+            return False
+        keep_gui_alive()
+        time.sleep(poll)
