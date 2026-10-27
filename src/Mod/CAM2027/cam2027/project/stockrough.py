@@ -15,8 +15,11 @@ niveau à l'autre, liaisons au niveau quand le trajet direct reste permis), puis
 diamètre limités), plongée droite seulement si l'hélice ne tient pas, descente directe quand il n'y a pas de
 matière au-dessus.
 
-Fraise plate seulement (le profil de la carte est un disque). Base ignorée : toute la pièce est protégée,
-tout le brut accessible est dégagé.
+Fraises plate, torique et boule : le plancher est l'enveloppe du profil réel (``tip_floor`` : pour une
+fraise plate, le disque de ``sim.disc_max`` à l'identique). **Reprise des marches** (option) : après les niveaux
+principaux, niveaux intermédiaires de haut en bas, limités aux cellules où la marche laissée au-dessus de la
+surface que la fraise peut atteindre (``reach_surface``) dépasse la consigne. Base ignorée : toute la pièce est
+protégée, tout le brut accessible est dégagé.
 """
 
 import math
@@ -156,11 +159,78 @@ def _helix(a, h, z_from, z_to, angle_deg):
     return pts, arcs
 
 
+def _offsets(radius_cells):
+    """Décalages ``(di, dj, distance en cellules)`` du disque de ``radius_cells`` cellules."""
+    rc = int(math.floor(radius_cells))
+    return [(di, dj, math.hypot(di, dj)) for di in range(-rc, rc + 1) for dj in range(-rc, rc + 1)
+            if di * di + dj * dj <= radius_cells * radius_cells]
+
+
+def _shifted(pad, rc, di, dj, nx, ny):
+    return pad[rc + di:rc + di + nx, rc + dj:rc + dj + ny]
+
+
+def tip_floor(target, profile, res, margin_cells):
+    """Plancher de la pointe : la fraise entière (profil ``profile``) au-dessus de ``target``. Une cellule de la
+    pièce à la distance ``d`` de l'axe est vue ``margin_cells`` cellules plus près (son vrai bord peut l'être) ;
+    le dessous de la fraise y est à ``lift(d)`` au-dessus de la pointe, donc pointe >= target - lift(d).
+    Fraise plate : ``sim.disc_max`` (même résultat qu'avant les profils)."""
+    np = _np()
+    rcells = profile.radius / res + margin_cells
+    if profile.kind == "flat":
+        return sim.disc_max(target, rcells)
+    rc = int(math.floor(rcells))
+    nx, ny = target.shape
+    pad = np.full((nx + 2 * rc, ny + 2 * rc), -np.inf)
+    pad[rc:rc + nx, rc:rc + ny] = target
+    out = target.copy()
+    for di, dj, d in _offsets(rcells):
+        if di or dj:
+            lift = float(profile.lift(np.array(min(max(d - margin_cells, 0.0) * res, profile.radius))))
+            np.maximum(out, _shifted(pad, rc, di, dj, nx, ny) - lift, out=out)
+    return out
+
+
+def reach_surface(floor, profile, res):
+    """Surface la plus basse que la fraise laisse en passant partout à son plancher : minimum, sur les positions
+    de la pointe à moins d'un rayon, de ``floor + lift(d)`` (pour la reprise des marches : ce qui dépasse est
+    une marche laissée par les niveaux, pas de la matière que la fraise ne peut pas atteindre)."""
+    np = _np()
+    rcells = profile.radius / res
+    rc = int(math.floor(rcells))
+    nx, ny = floor.shape
+    pad = np.full((nx + 2 * rc, ny + 2 * rc), np.inf)
+    pad[rc:rc + nx, rc:rc + ny] = floor
+    out = floor.copy()
+    for di, dj, d in _offsets(rcells):
+        if di or dj:
+            lift = float(profile.lift(np.array(min(d * res, profile.radius))))
+            np.minimum(out, _shifted(pad, rc, di, dj, nx, ny) + lift, out=out)
+    return out
+
+
+def step_levels(levels, start, max_step):
+    """Niveaux intermédiaires de la reprise des marches : chaque intervalle entre niveaux (et depuis le départ)
+    plus haut que la consigne est coupé en parts égales d'au plus ``max_step - IGNORE`` (la matière de moins de
+    ``IGNORE`` au-dessus du niveau n'est pas prise), de haut en bas."""
+    spacing = max(max_step - IGNORE, 0.05)
+    out = []
+    upper = start
+    for z in sorted(levels, reverse=True):
+        gap = upper - z
+        n = int(math.ceil(gap / spacing - 1e-9))
+        out.extend(upper - gap * i / n for i in range(1, n))
+        upper = z
+    return sorted(out, reverse=True)
+
+
 def plan(stock_shape, part_shapes, radius, start, final, step_down, step_over, leave, resolution=0.5,
-         helix_angle=3.0, helix_limit=0.0, walls=True, previous=None):
+         helix_angle=3.0, helix_limit=0.0, walls=True, previous=None, profile=None, max_step=0.0):
     """Mouvements de l'ébauche : ``(genre, x, y, z)`` avec genre ``link`` (remontée + rapide), ``plunge``
     (descente en avance verticale), ``cut`` (avance de coupe), ou ``("arc", x, y, z, i, j)`` (demi-tour
-    d'hélice G2, avance verticale).
+    d'hélice G2, avance verticale). ``profile`` : ``sim.ToolProfile`` de la fraise (plate de rayon ``radius``
+    par défaut) ; ``max_step`` > 0 : reprise des marches, marche laissée d'au plus ``max_step`` au-dessus de la
+    surface atteignable.
     Retourne ``(mouvements, statistiques)``."""
     np = _np()
     from scipy import ndimage
@@ -180,8 +250,9 @@ def plan(stock_shape, part_shapes, radius, start, final, step_down, step_over, l
     # plancher de la pointe : la fraise entière au-dessus de la pièce ; + 0,75 cellule : la pièce est vue aux centres
     # des cellules, son vrai bord peut être une demi-diagonale plus près (le coin d'un corps était effleuré)
     rc = radius / zmap.res + 0.75
-    floor = np.maximum(sim.disc_max(target, rc), final)
-    profile = sim.ToolProfile("flat", 2.0 * radius)
+    if profile is None:
+        profile = sim.ToolProfile("flat", 2.0 * radius)
+    floor = np.maximum(tip_floor(target, profile, zmap.res, 0.75), final)
     h = min(radius, (helix_limit / 2.0) if helix_limit > 0 else 0.75 * radius)
     radii = [h, h / 2.0] if h / 2.0 >= zmap.res else [h]
     levels = []
@@ -201,9 +272,14 @@ def plan(stock_shape, part_shapes, radius, start, final, step_down, step_over, l
             levels.append(float(v))
             flats.add(float(v))
     levels.sort(reverse=True)
+    main = len(levels)
+    reach = None
+    if max_step > 0:  # reprise des marches : après tous les niveaux principaux, de haut en bas
+        levels += [z for z in step_levels(levels, start, max_step) if z > final + 1e-6]
+        reach = reach_surface(floor, profile, zmap.res)
     row_step = max(1, int(round(step_over * 2.0 * radius / zmap.res)))
     moves = []
-    stats = {"levels": 0, "regions": 0, "helix": 0, "plunges": 0, "air": 0}
+    stats = {"levels": 0, "regions": 0, "helix": 0, "plunges": 0, "air": 0, "step_levels": 0}
     pad = int(math.ceil(rc + h / zmap.res)) + 1
     for k, z in enumerate(levels):
         allowed = floor <= z + 1e-6
@@ -220,11 +296,13 @@ def plan(stock_shape, part_shapes, radius, start, final, step_down, step_over, l
         win = (slice(i0, i1), slice(j0, j1))
         top_w = zmap.top[win]
         material = top_w > z + IGNORE
+        if k >= main:  # niveau de reprise des marches : seulement les marches plus hautes que la consigne
+            material &= top_w - reach[win] > max_step
         touch = sim.disc_max(np.where(material, 1.0, -np.inf), rc) > 0.5  # le disque de la fraise touche de la matière
         cut = cand[win] & touch
         if not cut.any():
             continue
-        stats["levels"] += 1
+        stats["levels" if k < main else "step_levels"] += 1
         blocked = np.where(allowed[win], -np.inf, 1.0)
         helix_ok = [sim.disc_max(blocked, hr / zmap.res) < 0.5 for hr in radii]  # rien d'interdit à ``hr`` du centre
         top_near = sim.disc_max(top_w, (radius + h) / zmap.res)  # matière la plus haute autour de l'entrée
@@ -353,6 +431,7 @@ class ObjectStockRough(PathOp.ObjectOp):
         obj.addProperty("App::PropertyBool", "RestMachining", "StockRough", "Start from the stock left by the previous operations")
         obj.addProperty("App::PropertyLinkList", "Previous", "StockRough", "Previous operations simulated for rest machining")
         obj.addProperty("App::PropertyString", "Report", "StockRough", "Last computation")
+        self._add_step_rest(obj)
         obj.StepOver = 40
         obj.StockToLeave = 0.5
         obj.Resolution = 0.5
@@ -360,6 +439,45 @@ class ObjectStockRough(PathOp.ObjectOp):
         obj.HelixDiameterLimit = 0.0
         obj.WallPass = True
         obj.RestMachining = False
+
+    @staticmethod
+    def _add_step_rest(obj):
+        if "StepRest" not in obj.PropertiesList:
+            obj.addProperty("App::PropertyBool", "StepRest", "StockRough", "Intermediate levels where the steps left on slopes are higher than the maximum step")
+            obj.addProperty("App::PropertyDistance", "MaxStepHeight", "StockRough", "Maximum step left above what the tool can reach")
+            obj.StepRest = False
+            obj.MaxStepHeight = 0.5
+
+    def opOnDocumentRestored(self, obj):
+        self._add_step_rest(obj)  # projets enregistrés avant la reprise des marches
+
+    def _profile(self, obj):
+        """Profil de la fraise : celui de l'outil de la bibliothèque (le même que le contrôle matière), sinon
+        d'après le ToolBit (FreeCAD 1.1 : ``CornerRadius`` du torique, 1.0 : ``FlatRadius``), plate par défaut."""
+        try:
+            from .project import Project
+
+            project = Project.from_document(obj.Document)
+            rec = project.registry.get(obj.Name) or {}
+            if rec.get("assembly_id"):
+                _asm, tool, _holder = project.library.resolve_assembly(rec["assembly_id"])
+                profile, note = sim.ToolProfile.from_library_tool(tool)
+                if note is None and abs(profile.radius - self.radius) < 1e-6:
+                    return profile
+        except Exception:  # opération hors projet CAM2027 (document FreeCAD seul) : le ToolBit
+            pass
+        tool = self.tool
+        shape = " ".join(str(getattr(tool, p, "")) for p in ("ShapeID", "ShapeType", "ShapeName", "BitShape")).lower()
+        if "ball" in shape:
+            return sim.ToolProfile("ball", 2.0 * self.radius)
+        if "bull" in shape:
+            corner = getattr(tool, "CornerRadius", None)
+            if corner is None and getattr(tool, "FlatRadius", None) is not None:
+                corner = self.radius - float(getattr(tool.FlatRadius, "Value", tool.FlatRadius))
+            corner = float(getattr(corner, "Value", corner or 0.0))
+            if corner > 0:
+                return sim.ToolProfile("bull", 2.0 * self.radius, corner_radius=corner)
+        return sim.ToolProfile("flat", 2.0 * self.radius)
 
     def opUpdateDepths(self, obj):
         # FreeCAD déduit les profondeurs de la géométrie de base (faces) : ici, le brut entier
@@ -379,17 +497,23 @@ class ObjectStockRough(PathOp.ObjectOp):
             raise UserError("stock roughing: the job has no stock")
         shapes = [m.Shape for m in self.model if getattr(m, "Shape", None) is not None]
         previous = self._previous_paths(obj) if getattr(obj, "RestMachining", False) else []
+        profile = self._profile(obj)
         moves, stats = plan(self.stock.Shape, shapes, self.radius, float(obj.StartDepth.Value),
                             float(obj.FinalDepth.Value), float(obj.StepDown.Value),
                             max(1, min(100, int(obj.StepOver))) / 100.0, float(obj.StockToLeave.Value),
                             float(obj.Resolution.Value), float(obj.HelixAngle.Value),
-                            float(obj.HelixDiameterLimit.Value), bool(obj.WallPass), previous)
+                            float(obj.HelixDiameterLimit.Value), bool(obj.WallPass), previous, profile,
+                            float(obj.MaxStepHeight.Value) if getattr(obj, "StepRest", False) else 0.0)
         cmds = moves_to_commands(moves, obj.ClearanceHeight.Value, obj.SafeHeight.Value, self.horizFeed, self.vertFeed)
         if cmds:
             self.commandlist.append(Path.Command("G0", {"Z": obj.ClearanceHeight.Value}))
         self.commandlist.extend(cmds)
         obj.Report = "%d level(s), %d region(s), %d helical entries, %d straight plunges, %d entries in air" % (
             stats["levels"], stats["regions"], stats["helix"], stats["plunges"], stats["air"])
+        if profile.kind != "flat":
+            obj.Report += ", %s profile (corner radius %g mm)" % (profile.kind, profile.corner_radius if profile.kind == "bull" else profile.radius)
+        if stats["step_levels"]:
+            obj.Report += ", %d step level(s)" % stats["step_levels"]
         if previous:
             obj.Report += ", after %d previous operation(s)" % len(previous)
 
