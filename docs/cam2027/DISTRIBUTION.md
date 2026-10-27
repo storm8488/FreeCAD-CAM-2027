@@ -46,7 +46,7 @@ Source : `src/Mod/CAM2027/Resources/branding/`.
 Au démarrage du logiciel, `cam2027/gui/standalone.py` retire du sélecteur tous les ateliers sauf
 CAM2027 (les modules gardés comme bibliothèques en déclarent un), supprime le sélecteur d'atelier
 (barre « Workbench » et Affichage > Sélecteur d'atelier, mémorisé masqué) et maintient le titre
-« … - CAM2027 <version> » (FreeCAD y remet sa propre version à chaque document). `branding/cam2027.ico`
+« … - CAM2027 <version> » (FreeCAD y remet sa propre version à chaque document). `branding/fraiz.ico`
 (16 à 256 px) est généré depuis le SVG par `scripts/make-icon.py` avec le Qt de la distribution.
 
 ## Logo (étape 4.6)
@@ -58,7 +58,7 @@ logiciel, **CAM2027**, et « FAO · USINAGE CNC », dans la même disposition (S
 logiciel ne se présente pas sous le nom de FreeCAD. `scripts/make-branding.py` (lancé avec
 `CAM2027.exe` ou `FreeCAD.exe`, pour les polices) produit les PNG de `branding/` : symbole 512 px,
 logo pour fond clair et pour fond sombre (page d'accueil selon le thème), petit logo de la fenêtre,
-écran de démarrage, icône 256 px ; `scripts/make-icon.py` en fait `cam2027.ico` (16 à 256 px) à la
+écran de démarrage, icône 256 px ; `scripts/make-icon.py` en fait `fraiz.ico` (16 à 256 px) à la
 construction. Le symbole reprend la forme du logo de FreeCAD (F et engrenage) : son usage public
 reste à vérifier au regard des règles de marque du projet FreeCAD.
 

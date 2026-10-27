@@ -79,9 +79,10 @@ Copy-Item "$Dest\bin\FreeCADCmd.exe" "$Dest\bin\FraizCmd.exe" -Force
 
 Write-Host "Icône Windows (.ico 16 à 256 px)..."
 $env:CAM2027_ICON_SRC = "$Dest\branding\cam2027-icon.png"
-$env:CAM2027_ICON_OUT = "$Dest\branding\cam2027.ico"
+# nom nouveau : Windows garde en cache l'icône d'un chemin déjà vu (l'ancien logo restait sur les raccourcis)
+$env:CAM2027_ICON_OUT = "$Dest\branding\fraiz.ico"
 & "$Dest\bin\FraizCmd.exe" "$Root\scripts\make-icon.py" 2>&1 | Out-Null
-if (-not (Test-Path "$Dest\branding\cam2027.ico")) { Write-Warning "icône .ico non générée" }
+if (-not (Test-Path "$Dest\branding\fraiz.ico")) { Write-Warning "icône .ico non générée" }
 
 $size = (Get-ChildItem $Dest -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
 $mods = (Get-ChildItem "$Dest\Mod" -Directory | Select-Object -ExpandProperty Name) -join ", "

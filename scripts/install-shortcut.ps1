@@ -17,7 +17,7 @@ $exe = Join-Path $App "bin\Fraiz.exe"
 if (Test-Path $exe) {
     $target = $exe
     $workdir = Join-Path $App "bin"
-    $icon = Join-Path $App "branding\cam2027.ico"
+    $icon = Join-Path $App "branding\fraiz.ico"
     $description = "Fraiz - FAO / usinage CNC"
 } else {
     $target = Join-Path $root "scripts\cam2027.cmd"
