@@ -16,9 +16,9 @@ import math
 import FreeCAD
 import Part
 
-from ..i18n import UserError
+from ..i18n import Msg, UserError
 from . import flatfinish
-from .stockrough import _helix, moves_to_commands  # noqa: F401  (mêmes mouvements : link / plunge / arc / cut)
+from .stockrough import _helix, depth_levels, moves_to_commands  # noqa: F401  (mêmes mouvements : link / plunge / arc / cut)
 
 KIND = "offsetpocket"
 Z_TOL = 1e-3
@@ -82,12 +82,7 @@ def pocket_moves(region, floor, start, final, step_down, radius, step, leave, he
         allowed = None
     hr, centre = helix_centre(region, radius, leave, helix_limit)
     zr = region.BoundBox.ZMin  # les tests « dans la zone » se font à la hauteur de la face (isInside est 3D)
-    levels = []
-    z = start
-    while z - step_down > bottom + 1e-6:
-        z -= step_down
-        levels.append(z)
-    levels.append(bottom)
+    levels = depth_levels(start, bottom, step_down, Msg("2D pocket"))
     moves = []
     pos = None
     z_prev = start

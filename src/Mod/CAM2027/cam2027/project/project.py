@@ -337,6 +337,7 @@ class Project(object):
         preset = tool.preset(preset_id)
         values = preset.resolve(tool)
         params = opsmod.resolve_params(kind, tool, params)
+        opsmod.check_params(kind, params, bounds=self.stock_bounds())  # avant de créer quoi que ce soit : rien à défaire
         base = sheetmod.expand_drawing_base(self.doc, kind, base)
         if index_deg is not None:
             index_deg = float(index_deg)
@@ -1107,6 +1108,9 @@ class Project(object):
                 for key in ("MajorDiameter", "MinorDiameter", "Pitch", "TPI"):
                     params.pop(key, None)
             params = opsmod.resolve_params("threadmill", tool, params)
+        if rec:
+            # rien n'est appliqué si une valeur est refusée
+            opsmod.check_params(rec.get("kind"), params, op, self.stock_bounds() if self.has_job else None)
         ignored = opsmod.set_params(op, params)
         if rec is not None:
             merged = dict(rec.get("params", {}))

@@ -13,7 +13,7 @@ adaptative est l'opération ``adaptive`` (algorithme de Kalman/Adaptive de
 FreeCAD, engagement contrôlé en 2D).
 """
 
-from ..i18n import UserError
+from ..i18n import Msg, UserError
 import csv
 import importlib
 import math
@@ -532,6 +532,73 @@ def resolve_params(kind, tool, params):
         raise UserError("thread pitch {pitch:.3f} mm outside the range of tool {tool} ({low:.3f}-{high:.3f} mm)",
                         pitch=pitch, tool=tool.name, low=g.pitch_min or 0.0, high=g.pitch)
     return params
+
+
+#: stratégies 3D dont les niveaux de passe ne servent qu'en mode « Multi-pass »
+_LAYERED = ("surface3d", "waterline")
+#: recouvrement 0 % refusé par FreeCAD avec une erreur brute (adaptative : « Caught an unknown exception! »,
+#: hélice : « Invalid value for parameter 'step_over' »)
+_STEP_OVER_REQUIRED = ("adaptive", "rough3d", "helix")
+#: échantillonnage OpenCamLib : intervalle 0 = 6 Go en 30 s (surface 3D) ou plantage (Z constant), 0,001 mm sur
+#: 86 x 66 mm = 6,4 Go (Z constant) ; au-delà de ce nombre de points de la grille du Z constant, refus
+_SAMPLED = ("surface3d", "waterline")
+MAX_WATERLINE_SAMPLES = 25000000
+
+
+def check_params(kind, params, op=None, bounds=None):
+    """Refuse avant de les appliquer les valeurs qui figent le calcul ou que FreeCAD rejette par une erreur Python
+    brute (« float division by zero » pour une passe axiale nulle, T3) : passe axiale nulle ou négative, nombre de
+    passes de profondeur démesuré (profondeur finale à -100 000 mm : 4 Go et plus de 150 s pour la poche). Les
+    valeurs absentes de ``params`` sont lues sur ``op`` (modification), sinon non contrôlées (création) ; ``bounds`` :
+    brut (``stock_bounds``) pour estimer l'échantillonnage du Z constant."""
+    from .stockrough import depth_levels
+
+    meta = STRATEGIES.get(kind)
+    if meta is None:
+        return
+
+    def value(name):
+        v = (params or {}).get(name)
+        if v is None and op is not None and name in op.PropertiesList:
+            v = getattr(op, name)
+        if v is None:
+            return None
+        try:
+            return float(getattr(v, "Value", v))
+        except (TypeError, ValueError):
+            return None
+
+    from . import families
+
+    name = families.STRATEGY_INFO.get(kind, {}).get("short") or meta["label"]  # nom de la page « Ajouter »
+    if kind in _STEP_OVER_REQUIRED and "StepOver" in (params or {}):
+        over = value("StepOver")
+        if over is not None and over <= 0:
+            raise UserError("{what}: the step over must be above 0 %", what=Msg(name))
+    if kind == "stockrough" and "Resolution" in (params or {}):
+        res = value("Resolution")
+        if res is not None and res <= 0:  # 0 : la plus fine grille admise, plus de 150 s sur une petite pièce
+            raise UserError("{what}: the resolution must be above 0 (now {s} mm)", what=Msg(name), s="%g" % res)
+    if kind in _SAMPLED and "SampleInterval" in (params or {}):
+        si = value("SampleInterval")
+        if si is not None and si <= 0:
+            raise UserError("{what}: the sample interval must be above 0 (now {s} mm)", what=Msg(name), s="%g" % si)
+        if si is not None and kind == "waterline" and bounds:
+            n = (bounds["length"] / si + 1) * (bounds["width"] / si + 1)  # grille de balayage OpenCamLib
+            if n > MAX_WATERLINE_SAMPLES:
+                raise UserError("{what}: {n} surface samples with a {s} mm sample interval, increase the sample interval",
+                                what=Msg(name), n="%d" % n, s="%g" % si)
+    step = value("StepDown") if "StepDown" in meta["params"] else None
+    if step is None:
+        return
+    start, final = value("StartDepth"), value("FinalDepth")
+    single = kind in _LAYERED and (params or {}).get(
+        "LayerMode", getattr(op, "LayerMode", None) if op is not None else None) != "Multi-pass"
+    if single or start is None or final is None or start <= final:
+        # passe unique (FreeCAD divise quand même par la passe : refusée à 0), profondeurs inconnues ou inversées
+        # (signalées par la stratégie)
+        start, final = 1.0, 0.0
+    depth_levels(start, final, step, Msg(name))
 
 
 def _own_strategy_resources(strategy, kind):
