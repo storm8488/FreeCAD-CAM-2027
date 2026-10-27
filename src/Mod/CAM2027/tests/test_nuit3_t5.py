@@ -148,3 +148,26 @@ class TestPlungeFeedChecked(unittest.TestCase):
     def test_ramp_is_not_a_plunge(self):
         an = exportmod.analyze_gcode("G21\nG90\nM3 S12000\nG0 X0 Y0 Z5\nG1 X10 Z-1 F1500\nM5\nM2\n")
         self.assertEqual(an["max_feed_z"], 0.0)
+
+
+class TestDefaultParamsNotIgnored(unittest.TestCase):
+    """Problème T5-4 (MINEUR) : les réglages initiaux de « Ajouter une opération » (``default_params``) donnaient
+    une passe axiale ``StepDown`` au perçage et au fraisage de filet, qui n'en ont pas : l'opération neuve
+    s'affichait « Avertissement — paramètres ignorés : StepDown » sans que l'utilisateur ait rien réglé."""
+
+    def test_new_operations_have_no_ignored_parameter(self):
+        from tests.machine_trials import t5_matrix as m
+
+        tmp = tempfile.mkdtemp(prefix="fraiz-t5-")
+        try:
+            m.prepare(os.path.join(tmp, "out"))
+            for kind in ("drilling", "threadmill", "helix", "profile", "chamfer"):
+                proj, op, _t, _p = m.setup(kind)
+                try:
+                    rec = proj.registry[proj.base_operation(op).Name]
+                    self.assertEqual(rec.get("ignored_params"), [], kind)
+                finally:
+                    proj.close()
+        finally:
+            m.cleanup()
+            shutil.rmtree(tmp, ignore_errors=True)

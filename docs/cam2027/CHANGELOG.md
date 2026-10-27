@@ -2,6 +2,9 @@
 
 ## Non publié
 
+- **[T5]** Perçage et fraisage de filet ajoutés par « Ajouter une opération » : plus d'état « Avertissement —
+  paramètres ignorés : StepDown » sur l'opération neuve (passe axiale donnée par les réglages initiaux).
+
 - **[T5]** L'avance maximale Z du profil machine est maintenant contrôlée à l'export : une plongée (G1 en Z seul)
   plus rapide bloque l'export comme une avance XY trop forte. Le champ était saisi mais lu nulle part.
 

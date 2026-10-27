@@ -580,6 +580,8 @@ def default_params(kind, tool, values):
         params = {"StepOver": stepover}  # une seule passe, à la hauteur de chaque plat
     if kind == "pencil":
         params = {}  # passes le long des angles : pas de passe axiale
+    if kind in ("drilling", "threadmill"):
+        params.pop("StepDown", None)  # pas de passe axiale (sinon « paramètres ignorés » sur l'opération neuve)
     if kind == "threadmill":
         names = thread_names(DEFAULT_THREAD_TYPE)
         params["ThreadType"] = DEFAULT_THREAD_TYPE
