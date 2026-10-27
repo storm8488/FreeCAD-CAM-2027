@@ -76,6 +76,29 @@
   script en 26, rétablies ; commentaire « (libellé)) » du nouveau post grbl aplati. Suite sur le build
   hebdomadaire : 29 écarts → 6 (5 tests ignorés en 26 avec la raison : optimisations dont le code amont est
   réécrit). Suite 1.1.4 inchangée (303 tests OK, 2 échecs attendus).
+- **[T3]** **Passe axiale nulle ou négative, profondeur démesurée : refusées au lieu de figer le calcul.** La poche
+  Fraiz (`offsetpocket`) et l'ébauche sur brut (`stockrough`) bouclaient sans fin sur leurs niveaux avec une
+  passe de 0 ou −2 mm (6 à 9 Go en moins de 30 s, plantage assuré) ; le contour Fraiz faisait une seule passe à
+  pleine profondeur ; une profondeur finale de −100 000 mm figeait la poche, la poche dans un dessin, l'adaptative
+  et le surfaçage FreeCAD (plus de 150 s, 4 à 6,5 Go) ; une passe nulle donnait « float division by zero » dans
+  le contour, la poche, la surface 3D… (« aucun parcours valide » dans l'interface). Niveaux communs
+  (`stockrough.depth_levels`, au plus 2 000) et contrôle à l'ajout et dans l'éditeur (`operations.check_params`) :
+  message clair, valeur non appliquée (le chanfrein à passe −2 mm montait aussi à 6 Go). Recouvrement 0 % refusé
+  pour l'adaptative et l'hélice (« Caught an unknown exception! »), intervalle d'échantillonnage 0 refusé pour la
+  surface 3D et le Z constant (6 Go, plantage natif) ainsi qu'une grille du Z constant au-delà de 25 millions de
+  points (0,001 mm : 6,4 Go), angle d'hélice d'entrée borné à 0,5–89° (0° : division par zéro dans la poche Fraiz).
+- **[T3]** **Processus de calcul parallèle figé : plus d'attente sans fin.** Un processus de niveaux de l'ébauche 3D
+  est resté immobile 10 min pendant un test (1 s de processeur ; relancé seul, il finit en 1 s) et le calcul
+  l'attendait sans limite. `project/workers.py` : un processus encore là 30 s + 4 × le temps du premier fini est
+  arrêté et le calcul refait en série (même résultat) ; niveaux de l'ébauche 3D, poche, adaptative, Z constant.
+  FreeCAD arrêté pendant un calcul (plantage, fermeture) laissait aussi ses processus de calcul tourner seuls
+  (7 orphelins figés à 3 Go chacun, 19 Go de mémoire virtuelle) : ils sont rattachés à un objet « job » Windows
+  et s'arrêtent avec FreeCAD. Ébauche sur brut : résolution 0 refusée (plus de 150 s sur une petite pièce).
+- **[T3]** Import d'un SVG qui n'est pas du XML, d'un STEP tronqué… : « fichier illisible ou abîmé » au lieu de
+  « syntax error: line 1, column 0 ». Tests `test_nuit3_t3.py` (géométries dégénérées, fichiers vides ou abîmés,
+  images blanches, pièce plus petite que l'outil, enregistrement / réouverture de chaque stratégie, projets
+  corrompus, lecture seule, 200 actions avec Annuler / Rétablir), pilote de paramètres aléatoires et limites
+  `tests/fuzz_t3.py` + `fuzz_t3_run.py`, scénarios `t3-undo-burst` et `t3-editor-limits`.
 
 - **Refonte UX/UI : une organisation métier unique** (`gui/shell.py`, `navigator.py`, `inspector.py`, `addop.py`,
   `preparepages.py`, `exportpage.py`, `opeditor.py`, `project/families.py`). Barre des espaces en haut

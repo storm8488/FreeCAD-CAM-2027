@@ -192,6 +192,15 @@ Statuts utilisés : **implémenté** / **testé automatiquement** / **vérifié 
   les contours et gravures se font sur les arêtes du vecteur. Contours ouverts : gravure seulement.
   Un projet a soit une pièce 3D, soit un dessin 2D dans un panneau (un seul job).
 
+- Valeurs refusées à l'ajout et dans l'éditeur (nuit 3, T3) : passe axiale nulle ou négative, plus de
+  2 000 passes de profondeur, recouvrement 0 % (adaptative, hélice), intervalle d'échantillonnage 0 (surface 3D,
+  Z constant), grille du Z constant au-delà de 25 millions de points. Les autres valeurs extrêmes passent à
+  FreeCAD : surépaisseur énorme ou poche trop étroite = « aucun parcours valide » (raison brute dans le rapport
+  seulement : « invalid extra count », « list index out of range »…) ; ébauche sur brut à résolution 0 ou
+  0,01 mm = calcul de plusieurs minutes (arrêtable) ; gravure sans profondeur finale saisie = départ moins une
+  passe (comportement FreeCAD) ; la poche dans un dessin sur plusieurs fonds change de point de départ à chaque
+  recalcul (G-code différent, même travail).
+
 ## Export et contrôles
 
 - Contrôles statiques : unités (G21), codes autorisés (liste GRBL 1.1 uniquement ; autres
