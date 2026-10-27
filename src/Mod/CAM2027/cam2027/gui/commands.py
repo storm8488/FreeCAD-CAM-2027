@@ -28,17 +28,17 @@ def _icon(name):
 
 
 def _warn(text):
-    QtWidgets.QMessageBox.warning(FreeCADGui.getMainWindow(), "CAM2027", text)
+    QtWidgets.QMessageBox.warning(FreeCADGui.getMainWindow(), "Fraiz", text)
 
 
 def _info(text):
-    QtWidgets.QMessageBox.information(FreeCADGui.getMainWindow(), "CAM2027", text)
+    QtWidgets.QMessageBox.information(FreeCADGui.getMainWindow(), "Fraiz", text)
 
 
 def _need_project():
     proj = state.active_project()
     if proj is None:
-        _warn(tr("The active document is not a CAM2027 project. Use 'New project' first."))
+        _warn(tr("The active document is not a Fraiz project. Use 'New project' first."))
     return proj
 
 
@@ -66,7 +66,7 @@ class busy(object):
             pass
         parent = QtWidgets.QApplication.activeModalWidget() or FreeCADGui.getMainWindow()
         self.dialog = QtWidgets.QProgressDialog(self.message, tr("Stop the computation"), 0, 0, parent)
-        self.dialog.setWindowTitle("CAM2027")
+        self.dialog.setWindowTitle("Fraiz")
         self.dialog.setMinimumDuration(0)
         self.dialog.setWindowModality(QtCore.Qt.WindowModal)
         self.dialog.canceled.connect(self.stop)
@@ -167,7 +167,7 @@ class NewProject(_Base):
     atelier = "cmd-new-project"
     accel = "Ctrl+Shift+N"
     text = "New project"
-    tooltip = "Create a CAM2027 project document with a frozen copy of the tool library"
+    tooltip = "Create a Fraiz project document with a frozen copy of the tool library"
 
     def Activated(self):
         name, ok = QtWidgets.QInputDialog.getText(FreeCADGui.getMainWindow(), tr("New project"), tr("Project name"),
@@ -802,7 +802,7 @@ def free_task_panel():
         except Exception:
             pass
     answer = QtWidgets.QMessageBox.question(
-        FreeCADGui.getMainWindow(), "CAM2027",
+        FreeCADGui.getMainWindow(), "Fraiz",
         tr("Another task panel is open. Close it (unsaved changes in it are lost) and start the simulation?"),
         QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
     if answer != QtWidgets.QMessageBox.Yes:
@@ -970,7 +970,7 @@ class Theme(_Base):
     icon = "CAM2027.svg"
     atelier = "cmd-theme"
     text = "Theme: system / dark / light"
-    tooltip = "Cycle the CAM2027 panel theme (follows FreeCAD by default)"
+    tooltip = "Cycle the Fraiz panel theme (follows FreeCAD by default)"
 
     def Activated(self):
         order = list(theme.THEMES)
@@ -982,7 +982,7 @@ class Theme(_Base):
 
         prefs.apply_scene_colors(nxt, force=prefs.launched_by_cam2027())  # nouveaux parcours
         refresh_icons()
-        FreeCAD.Console.PrintMessage(tr("CAM2027 theme: {name}", name=tr(nxt)) + "\n")
+        FreeCAD.Console.PrintMessage(tr("Fraiz theme: {name}", name=tr(nxt)) + "\n")
 
 
 class Language(_Base):
@@ -996,7 +996,7 @@ class Language(_Base):
         codes = list(i18n.INTERFACE_LANGUAGES)
         labels = {"en": "English", "fr": "Français"}
         current = codes.index(i18n.language()) if i18n.language() in codes else 0
-        label, ok = QtWidgets.QInputDialog.getItem(FreeCADGui.getMainWindow(), "CAM2027", tr("Interface language:"),
+        label, ok = QtWidgets.QInputDialog.getItem(FreeCADGui.getMainWindow(), "Fraiz", tr("Interface language:"),
                                                    [labels[c] for c in codes], current, False)
         if not ok:
             return
@@ -1004,8 +1004,8 @@ class Language(_Base):
         i18n.save_interface_language(code)
         if code != i18n.language():
             # message dans la langue choisie : elle ne s'applique qu'au redémarrage
-            _info({"en": "Restart CAM2027 to switch the interface to English.",
-                   "fr": "Redémarrez CAM2027 pour passer l'interface en français."}[code])
+            _info({"en": "Restart Fraiz to switch the interface to English.",
+                   "fr": "Redémarrez Fraiz pour passer l'interface en français."}[code])
 
 
 class Machine(_Base):
@@ -1026,14 +1026,14 @@ class Machine(_Base):
 
 class About(_Base):
     icon = "cam2027-about.svg"
-    text = "About CAM2027"
+    text = "About Fraiz"
     atelier = "cmd-about"
     tooltip = "Version, environment and limits"
 
     def Activated(self):
         env = compat.environment_report()
         text = "\n".join([
-            "CAM2027 %s (pinned FreeCAD base: %s)" % (__version__, FREECAD_PINNED_TAG),
+            "Fraiz %s (pinned FreeCAD base: %s)" % (__version__, FREECAD_PINNED_TAG),
             tr("Independent fork based on FreeCAD and its CAM workbench (LGPL-2.1-or-later). Not an official FreeCAD release."),
             tr("Running on FreeCAD {v} ({build})", v=env["freecad_version"], build=env["freecad_build"]),
             tr("Tool API: {api}, OpenCamLib: {ocl}", api=env["tool_api"], ocl=env["opencamlib"]),
@@ -1057,7 +1057,7 @@ def open_feedback(kind):
 class ReportBug(_Base):
     atelier = "cmd-report-bug"
     text = "Report a bug"
-    tooltip = "Open the bug form of the CAM2027 GitHub repository (versions filled in)"
+    tooltip = "Open the bug form of the Fraiz GitHub repository (versions filled in)"
 
     def Activated(self):
         open_feedback("bug")
@@ -1066,7 +1066,7 @@ class ReportBug(_Base):
 class SuggestFeature(_Base):
     atelier = "cmd-suggest-feature"
     text = "Suggest a feature"
-    tooltip = "Open the idea form of the CAM2027 GitHub repository"
+    tooltip = "Open the idea form of the Fraiz GitHub repository"
 
     def Activated(self):
         open_feedback("idea")
@@ -1099,7 +1099,7 @@ class AdvancedMode(_Base):
 class ResetLayout(_Base):
     atelier = "cmd-reset-layout"
     text = "Default layout"
-    tooltip = "Put the CAM2027 panels and toolbars back in their default places"
+    tooltip = "Put the Fraiz panels and toolbars back in their default places"
 
     def Activated(self):
         standalone.reset_layout()

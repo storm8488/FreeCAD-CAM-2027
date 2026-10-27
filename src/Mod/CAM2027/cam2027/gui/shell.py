@@ -384,8 +384,8 @@ class Shell(QtCore.QObject):
         try:
             self.mark.setPixmap(theme.icon("cmd-about", chrome).pixmap(18, 18))
         except FileNotFoundError:
-            self.mark.setText("CAM2027")
-        self.mark.setToolTip("CAM2027")
+            self.mark.setText("Fraiz")
+        self.mark.setToolTip("Fraiz")
         self.refresh_project_label()
 
 

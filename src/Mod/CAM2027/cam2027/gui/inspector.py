@@ -175,7 +175,7 @@ class Inspector(QtWidgets.QWidget):
             return True
         if page.has_unsaved_changes():
             box = QtWidgets.QMessageBox(self.window())
-            box.setWindowTitle("CAM2027")
+            box.setWindowTitle("Fraiz")
             box.setText(tr("{title}: changes not applied yet.", title=page.windowTitle()))
             box.setInformativeText(tr("Apply them, discard them, or stay on this panel?"))
             apply_b = box.addButton(tr("Apply"), QtWidgets.QMessageBox.AcceptRole)

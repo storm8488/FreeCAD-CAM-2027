@@ -302,7 +302,7 @@ LAYOUTS = ("line", "arc", "curve")
 
 #: réglages de chaque genre : (propriété, type FreeCAD, valeur par défaut)
 PROPERTIES = {
-    "text": (("Text", "App::PropertyString", "CAM2027"), ("Font", "App::PropertyString", ""),
+    "text": (("Text", "App::PropertyString", "Fraiz"), ("Font", "App::PropertyString", ""),
              ("Size", "App::PropertyFloat", 10.0), ("Tracking", "App::PropertyFloat", 0.0),
              ("Layout", "App::PropertyString", "line"), ("X", "App::PropertyFloat", 0.0),
              ("Y", "App::PropertyFloat", 0.0), ("ArcRadius", "App::PropertyFloat", 40.0),
@@ -550,7 +550,7 @@ def update_parametric(proj, obj, **params):
     """Change les réglages d'un vecteur paramétrique (vérifiés d'abord), recalcule le dessin et les opérations
     qui l'usinent. Retourne les opérations touchées."""
     if not is_parametric(obj):
-        raise UserError("{name} is not a vector drawn in CAM2027 (imported vectors cannot be edited)", name=obj.Label)
+        raise UserError("{name} is not a vector drawn in Fraiz (imported vectors cannot be edited)", name=obj.Label)
     p = dict(params_of(obj))
     for name, value in params.items():
         p[name] = value.Shape if name == "Rail" and value is not None else value
@@ -568,7 +568,7 @@ def nodes(obj):
     """Nœuds ``[(x, y)]`` d'un vecteur paramétrique à côtés droits (polyligne, rectangle sans arrondi,
     polygone) ; ``UserError`` sinon."""
     if not is_parametric(obj):
-        raise UserError("{name} is not a vector drawn in CAM2027 (imported vectors cannot be edited)", name=obj.Label)
+        raise UserError("{name} is not a vector drawn in Fraiz (imported vectors cannot be edited)", name=obj.Label)
     if obj.VectorKind == "polyline":
         return [(v.x, v.y) for v in obj.Points]
     if obj.VectorKind not in ("rectangle", "polygon") or (obj.VectorKind == "rectangle" and obj.CornerRadius > 0):

@@ -29,7 +29,7 @@ STRATEGY_INFO = {
                  "selection": "Nothing (top of the part), or the faces to face.", "engine": "FreeCAD", "alternatives": ()},
     "offsetpocket": {"short": "Pocket", "usage": "Clear a closed area down to its floor, every floor in one operation, helical entry.",
                      "selection": "Nothing (pocket floors found automatically), floors, or closed drawing contours.",
-                     "engine": "CAM2027", "alternatives": ("pocket",)},
+                     "engine": "Fraiz", "alternatives": ("pocket",)},
     "pocket": {"short": "Pocket (FreeCAD engine)", "usage": "Clear a closed area with offset, zigzag or spiral passes.",
                "selection": "Pocket floors, or nothing (floors found automatically).", "engine": "FreeCAD", "alternatives": ()},
     "pocket2d": {"short": "Pocket inside a drawing", "usage": "Clear the inside of a closed contour of a 2D drawing (SVG, DXF, text).",
@@ -51,7 +51,7 @@ STRATEGY_INFO = {
     "vcarve": {"short": "V-carving", "usage": "Carve closed shapes with a V-bit, depth following the width (medial axis).",
                "selection": "Closed drawing contours (text, logos).", "engine": "FreeCAD", "alternatives": ()},
     "stockrough": {"short": "2.5D roughing", "usage": "Rough the whole part level by level on the shared stock model; later operations take only what is left.",
-                   "selection": "Nothing (whole part).", "engine": "CAM2027", "alternatives": ()},
+                   "selection": "Nothing (whole part).", "engine": "Fraiz", "alternatives": ()},
     "adaptive": {"short": "2D adaptive clearing", "usage": "Clear areas with a controlled engagement (trochoidal paths, full depth of cut).",
                  "selection": "Nothing (pocket floors found automatically), or the floors.", "engine": "FreeCAD", "alternatives": ()},
     "rough3d": {"short": "3D adaptive roughing", "usage": "Rough a 3D shape from the stock down to the model, level by level.",
@@ -63,9 +63,9 @@ STRATEGY_INFO = {
     "scallop": {"short": "Constant scallop finishing", "usage": "Finish with a constant ridge height: constant Z on steep areas, constant step on shallow areas.",
                 "selection": "Nothing (whole part), or the faces.", "engine": "OpenCamLib", "alternatives": ()},
     "flat3d": {"short": "Flat areas finishing", "usage": "Finish every flat area of a 3D part at its own height.",
-               "selection": "Nothing (every flat area), or the flat faces.", "engine": "CAM2027", "alternatives": ()},
+               "selection": "Nothing (every flat area), or the flat faces.", "engine": "Fraiz", "alternatives": ()},
     "pencil": {"short": "Corner rest finishing", "usage": "Take again the corners a larger ball end mill could not reach.",
-               "selection": "Nothing (whole part).", "engine": "CAM2027", "alternatives": ()},
+               "selection": "Nothing (whole part).", "engine": "Fraiz", "alternatives": ()},
 }
 
 

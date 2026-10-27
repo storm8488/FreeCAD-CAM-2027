@@ -520,7 +520,7 @@ class TestHoles(unittest.TestCase):
 
 PROBE = {"present": True, "tip_diameter_mm": 2.0, "plate_thickness_mm": 0.0, "feed_mm_min": 100.0, "travel_mm": 25.0}
 
-CORNER_FL = ["(CAM2027 probe origin: corner front-left)", "M5", "G21", "G90", "G54", "G91",
+CORNER_FL = ["(Fraiz probe origin: corner front-left)", "M5", "G21", "G90", "G54", "G91",
              "G38.2 Z-25 F100", "G10 L20 P1 Z0", "G0 Z2",
              "G0 X-16", "G0 Z-5", "G38.2 X11 F100", "G10 L20 P1 X-1", "G0 X-5", "G0 Z5",
              "G90", "G0 X10", "G91",
@@ -552,7 +552,7 @@ class TestProbe(unittest.TestCase):
 
         m = machine(probe=dict(PROBE))
         self.assertEqual(probe.probe_gcode(m, "corner"), CORNER_FL)
-        self.assertEqual(probe.probe_gcode(m, "z"), ["(CAM2027 probe origin: z)", "M5", "G21", "G90", "G54", "G91",
+        self.assertEqual(probe.probe_gcode(m, "z"), ["(Fraiz probe origin: z)", "M5", "G21", "G90", "G54", "G91",
                                                      "G38.2 Z-25 F100", "G10 L20 P1 Z0", "G0 Z2", "G90"])
         back_right = probe.probe_gcode(m, "corner", corner="back-right", wcs="G55")
         self.assertIn("G0 X16", back_right)

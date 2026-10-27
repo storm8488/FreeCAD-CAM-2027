@@ -29,11 +29,11 @@ COL_NAME, COL_STATE, COL_TOOL, COL_TIME, COL_SHOW = range(5)
 
 
 def _warn(text):
-    QtWidgets.QMessageBox.warning(FreeCADGui.getMainWindow(), "CAM2027", text)
+    QtWidgets.QMessageBox.warning(FreeCADGui.getMainWindow(), "Fraiz", text)
 
 
 def _info(text):
-    QtWidgets.QMessageBox.information(FreeCADGui.getMainWindow(), "CAM2027", text)
+    QtWidgets.QMessageBox.information(FreeCADGui.getMainWindow(), "Fraiz", text)
 
 
 def _run(name):
@@ -141,7 +141,7 @@ class Navigator(QtWidgets.QWidget):
         self.start_row = QtWidgets.QWidget()
         row0 = QtWidgets.QVBoxLayout(self.start_row)
         row0.setContentsMargins(0, 0, 0, 0)
-        self.no_project = QtWidgets.QLabel(tr("No CAM2027 project in the active document."))
+        self.no_project = QtWidgets.QLabel(tr("No Fraiz project in the active document."))
         self.no_project.setWordWrap(True)
         row0.addWidget(self.no_project)
         b_new = QtWidgets.QPushButton(tr("New project"))
@@ -874,7 +874,7 @@ class Navigator(QtWidgets.QWidget):
         proj, op = self._selected()
         if op is None:
             return
-        if QtWidgets.QMessageBox.question(self, "CAM2027", tr("Delete the operation '{name}'?", name=op.Label)) \
+        if QtWidgets.QMessageBox.question(self, "Fraiz", tr("Delete the operation '{name}'?", name=op.Label)) \
                 != QtWidgets.QMessageBox.Yes:
             return
         try:

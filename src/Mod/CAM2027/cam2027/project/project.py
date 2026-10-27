@@ -98,7 +98,7 @@ class Project(object):
     def from_document(cls, doc):
         info = docobjects.find_info(doc)
         if info is None:
-            raise UserError("{doc}: this document is not a CAM2027 project", doc=doc.Label)
+            raise UserError("{doc}: this document is not a Fraiz project", doc=doc.Label)
         if int(info.DataVersion) > DATA_VERSION:
             raise UserError("project written by a newer version (data_version {version})", version=info.DataVersion)
         return cls(doc, info)

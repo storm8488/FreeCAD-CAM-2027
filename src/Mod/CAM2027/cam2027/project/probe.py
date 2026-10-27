@@ -72,7 +72,7 @@ def probe_gcode(machine, mode, corner="front-left", hole_diameter=None, inset=10
             return "G92 %s%s" % (axis, _f(value))
         return "G10 L20 P%d %s%s" % (index, axis, _f(value))
 
-    out = ["(CAM2027 probe origin: %s%s)" % (mode, " " + corner if mode in ("corner", "inner_corner") else ""),
+    out = ["(Fraiz probe origin: %s%s)" % (mode, " " + corner if mode in ("corner", "inner_corner") else ""),
            "M5", "G21", "G90", wcs]
     if mode == "z":
         out += ["G91", "G38.2 Z-%s F%s" % (_f(travel), _f(feed)), setaxis("Z", plate), "G0 Z%s" % _f(retract),

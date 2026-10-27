@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: "📋 Limites connues de CAM2027 / Known limits"
+  - name: "📋 Limites connues de Fraiz / Known limits"
     url: https://github.com/storm8488/FreeCAD-CAM-2027/blob/cam2027/docs/cam2027/LIMITS.md
     about: "Ce qui n'est pas encore fait : à lire avant d'ouvrir un bug."

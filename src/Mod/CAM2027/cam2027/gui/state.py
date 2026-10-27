@@ -35,7 +35,7 @@ def _warn_library(warning):
         from .qt import QtWidgets
         import FreeCADGui
 
-        QtWidgets.QMessageBox.warning(FreeCADGui.getMainWindow(), "CAM2027", tr_msg(warning))
+        QtWidgets.QMessageBox.warning(FreeCADGui.getMainWindow(), "Fraiz", tr_msg(warning))
 
 
 def set_library(lib):

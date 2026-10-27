@@ -5,9 +5,9 @@ Textes prêts à coller. Discord : moins de 2 000 caractères (limite d'un messa
 
 ## Discord — français
 
-**CAM2027 — une FAO libre et gratuite pour vos CNC, en alpha : testeurs recherchés 🛠️**
+**Fraiz — une FAO libre et gratuite pour vos CNC, en alpha : testeurs recherchés 🛠️**
 
-Salut ! Je développe **CAM2027**, un logiciel de FAO open source (LGPL) pour fraiseuses CNC de loisir et d'atelier : bois, plastique, alu, 3 axes et 4e axe. Il repose sur le moteur CAM de FreeCAD 1.1, avec une interface pensée pour l'usinage (français ou anglais), inspirée de Fusion 360 et d'Aspire.
+Salut ! Je développe **Fraiz**, un logiciel de FAO open source (LGPL) pour fraiseuses CNC de loisir et d'atelier : bois, plastique, alu, 3 axes et 4e axe. Il repose sur le moteur CAM de FreeCAD 1.1, avec une interface pensée pour l'usinage (français ou anglais), inspirée de Fusion 360 et d'Aspire.
 
 **Ce qu'il fait déjà**
 • Import STEP / STL / SVG / DXF / image, brut et montage (brides, zones interdites), bibliothèque d'outils
@@ -31,9 +31,9 @@ Merci d'avance ! 🙏
 
 ## Discord — English
 
-**CAM2027 — free, open-source CAM for your CNC, alpha testers wanted 🛠️**
+**Fraiz — free, open-source CAM for your CNC, alpha testers wanted 🛠️**
 
-Hi! I'm building **CAM2027**, an open-source (LGPL) CAM for hobby and workshop CNC routers: wood, plastics, aluminium, 3-axis and 4th axis. It runs on FreeCAD 1.1's CAM engine with a machining-first UI inspired by Fusion 360 and Aspire, in English or French.
+Hi! I'm building **Fraiz**, an open-source (LGPL) CAM for hobby and workshop CNC routers: wood, plastics, aluminium, 3-axis and 4th axis. It runs on FreeCAD 1.1's CAM engine with a machining-first UI inspired by Fusion 360 and Aspire, in English or French.
 
 **What it already does**
 • Import STEP / STL / SVG / DXF / images, stock and setup (clamps, keep-out zones), tool library
@@ -61,7 +61,7 @@ Thanks! 🙏
 
 **Body:**
 
-Hi all! For the past months I've been building **CAM2027**, a free and open-source (LGPL) CAM aimed at hobby and workshop CNC routers (wood, plastics, aluminium, 3-axis and 4th axis). It uses FreeCAD 1.1's CAM engine (toolpaths, post-processors, OpenCamLib) with a machining-first UI inspired by Fusion 360 and Aspire.
+Hi all! For the past months I've been building **Fraiz**, a free and open-source (LGPL) CAM aimed at hobby and workshop CNC routers (wood, plastics, aluminium, 3-axis and 4th axis). It uses FreeCAD 1.1's CAM engine (toolpaths, post-processors, OpenCamLib) with a machining-first UI inspired by Fusion 360 and Aspire.
 
 What works today:
 
@@ -81,11 +81,11 @@ It's free and will stay free. If it helps you: https://buymeacoffee.com/damouse8
 
 ## Forums français (usinage, CNC amateur)
 
-**Titre :** CAM2027 : une FAO libre et gratuite pour fraiseuses CNC (bois, alu, 4e axe), recherche testeurs (alpha)
+**Titre :** Fraiz : une FAO libre et gratuite pour fraiseuses CNC (bois, alu, 4e axe), recherche testeurs (alpha)
 
 Bonjour à tous,
 
-Je développe **CAM2027**, un logiciel de FAO libre et gratuit (licence LGPL) pour les fraiseuses CNC de loisir et d'atelier : bois, plastiques, aluminium, 3 axes et 4e axe. Il s'appuie sur le moteur CAM de FreeCAD 1.1 (calcul des parcours, post-processeurs, OpenCamLib), avec une interface pensée pour l'usinage, en français ou en anglais, dans l'esprit de Fusion 360 et d'Aspire.
+Je développe **Fraiz**, un logiciel de FAO libre et gratuit (licence LGPL) pour les fraiseuses CNC de loisir et d'atelier : bois, plastiques, aluminium, 3 axes et 4e axe. Il s'appuie sur le moteur CAM de FreeCAD 1.1 (calcul des parcours, post-processeurs, OpenCamLib), avec une interface pensée pour l'usinage, en français ou en anglais, dans l'esprit de Fusion 360 et d'Aspire.
 
 **Ce qu'il fait aujourd'hui**
 - Projet guidé : import STEP / STL / SVG / DXF / image, brut et montage (brides, zones interdites), profil machine, bibliothèque d'outils avec vitesses par matière.
@@ -106,14 +106,14 @@ Merci d'avance pour vos essais !
 
 ## Forum FreeCAD — sous-forum CAM (English)
 
-**Title:** CAM2027: a machining-first UI on top of the CAM workbench (alpha, LGPL) — feedback welcome
+**Title:** Fraiz: a machining-first UI on top of the CAM workbench (alpha, LGPL) — feedback welcome
 
 Hi everyone,
 
-I've been working on **CAM2027**, an independent LGPL fork built on FreeCAD 1.1.4 and its CAM workbench. It doesn't change FreeCAD's C++ or Python sources: it's a workbench (also usable as a stripped-down standalone build) that wraps the CAM operations in a guided, machining-first UI for hobby routers (project > part > stock and setup > operations > check and export), plus some extra operations (V-carve inlays, reliefs from images, sheet nesting, two-sided jobs, rotary) and a Z-map material check.
+I've been working on **Fraiz**, an independent LGPL fork built on FreeCAD 1.1.4 and its CAM workbench. It doesn't change FreeCAD's C++ or Python sources: it's a workbench (also usable as a stripped-down standalone build) that wraps the CAM operations in a guided, machining-first UI for hobby routers (project > part > stock and setup > operations > check and export), plus some extra operations (V-carve inlays, reliefs from images, sheet nesting, two-sided jobs, rotary) and a Z-map material check.
 
 Along the way I found a few things in the CAM workbench that might be worth upstreaming, for example in `Path/Op/Vcarve.py`: `isPartOfDomain` rebuilds its classifier on every Voronoi vertex (25 min on a traced drawing; an even-odd test on the diagram's own segments gives byte-identical G-code in 16 s), and depth is interpolated linearly along Voronoi edges touching a corner, where the true distance dips mid-edge (up to 0.8 mm overcut on a traced image). I'd be happy to open issues or PRs if that's useful.
 
 It's an alpha, with an English and French UI. Feedback from people who know the CAM workbench would be very valuable: https://github.com/storm8488/FreeCAD-CAM-2027
 
-Thanks to everyone who built the CAM workbench — CAM2027 would not exist without it.
+Thanks to everyone who built the CAM workbench — Fraiz would not exist without it.

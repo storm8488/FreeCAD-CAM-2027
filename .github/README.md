@@ -1,16 +1,18 @@
-# CAM2027 — FAO libre pour CNC (version alpha)
+# Fraiz — FAO libre pour CNC (version alpha)
+
+*Anciennement **CAM2027** (jusqu'à la 0.1.6) · formerly CAM2027.*
 
 > ⚠️ **Version alpha, en test.** Le logiciel calcule de vrais parcours et du vrai G-code, mais il n'a pas encore
 > usiné grand-chose. Vérifiez chaque parcours (simulation, contrôle matière, marche à vide au-dessus de la pièce)
 > avant de couper. Vos retours décident de la suite : **[signaler un bug](https://github.com/storm8488/FreeCAD-CAM-2027/issues/new?template=1-cam2027-bug.yml)**
 > · **[proposer une idée](https://github.com/storm8488/FreeCAD-CAM-2027/issues/new?template=2-cam2027-idea.yml)**.
 
-CAM2027 est un logiciel de FAO (CAM) **libre et gratuit** pour fraiseuses CNC de loisir et d'atelier : bois,
+Fraiz est un logiciel de FAO (CAM) **libre et gratuit** pour fraiseuses CNC de loisir et d'atelier : bois,
 plastiques, aluminium, 3 axes et 4e axe. Il est construit sur le moteur CAM de **FreeCAD 1.1** (parcours,
 post-processeurs, OpenCamLib) avec une interface pensée pour l'usinage, en français ou en anglais, inspirée de Fusion 360 et
 d'Aspire. Ce n'est pas une version officielle de FreeCAD : c'est un fork indépendant (LGPL-2.1-or-later).
 
-*English: CAM2027 is a free, open-source CAM for hobby and workshop CNC routers, built on FreeCAD 1.1's CAM engine
+*English: Fraiz is a free, open-source CAM for hobby and workshop CNC routers, built on FreeCAD 1.1's CAM engine
 with a machining-first UI in English or French (it follows Windows; View > Language). It is in **alpha**: bug reports and feature
 ideas in English are welcome.*
 
@@ -32,15 +34,15 @@ Ce qui n'est pas encore fait : [LIMITS.md](../docs/cam2027/LIMITS.md). Historiqu
 
 ## Essayer (Windows 10 / 11, 64 bits)
 
-1. Téléchargez **`CAM2027-…-windows-x64.zip`** dans la
+1. Téléchargez **`Fraiz-…-windows-x64.zip`** (`CAM2027-…` jusqu'à la 0.1.6) dans la
    **[dernière version](https://github.com/storm8488/FreeCAD-CAM-2027/releases/latest)** (fichiers joints).
 2. Décompressez-le où vous voulez (évitez `Program Files`).
-3. Double-cliquez sur **`CAM2027.cmd`**. FreeCAD 1.1.4 est inclus, rien d'autre à installer. Si Windows
+3. Double-cliquez sur **`Fraiz.cmd`** (`CAM2027.cmd` jusqu'à la 0.1.6). FreeCAD 1.1.4 est inclus, rien d'autre à installer. Si Windows
    affiche « Windows a protégé votre ordinateur » : *Informations complémentaires > Exécuter quand même* (le
    logiciel n'est pas signé).
 
 Autre possibilité, dans un FreeCAD 1.1 déjà installé : copiez le dossier `src/Mod/CAM2027` de ce dépôt
-(**Code > Download ZIP**) dans `%APPDATA%\FreeCAD\v1-1\Mod\`, puis choisissez l'atelier **CAM2027**.
+(**Code > Download ZIP**) dans `%APPDATA%\FreeCAD\v1-1\Mod\`, puis choisissez l'atelier **Fraiz**.
 
 Testé sur Windows 11 avec FreeCAD 1.1.4. Linux et macOS : non testés, retours bienvenus.
 Logiciel autonome (sans les ateliers de modélisation) : [DISTRIBUTION.md](../docs/cam2027/DISTRIBUTION.md).
@@ -56,7 +58,7 @@ Logiciel autonome (sans les ateliers de modélisation) : [DISTRIBUTION.md](../do
 
 ## Soutenir le projet
 
-CAM2027 est gratuit et le restera. Si le logiciel vous sert, vous pouvez offrir un café au développeur :
+Fraiz est gratuit et le restera. Si le logiciel vous sert, vous pouvez offrir un café au développeur :
 **[buymeacoffee.com/damouse8482](https://buymeacoffee.com/damouse8482)** ☕ — les retours de test aident tout autant.
 
 ## Licence

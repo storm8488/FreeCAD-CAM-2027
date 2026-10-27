@@ -7,8 +7,9 @@
 param([switch]$KeepProfile, [switch]$RemoveApp, [string]$App = "$env:USERPROFILE\CAM2027")
 
 foreach ($dir in @([Environment]::GetFolderPath("Desktop"), (Join-Path ([Environment]::GetFolderPath("StartMenu")) "Programs"))) {
-    $lnk = Join-Path $dir "CAM2027.lnk"
-    if (Test-Path $lnk) { Remove-Item $lnk; Write-Host "Supprimé : $lnk" }
+    foreach ($lnk in @((Join-Path $dir "Fraiz.lnk"), (Join-Path $dir "CAM2027.lnk"))) {
+        if (Test-Path $lnk) { Remove-Item $lnk; Write-Host "Supprimé : $lnk" }
+    }
 }
 if (-not $KeepProfile) {
     $backup = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "CAM2027-library-backup"
@@ -24,7 +25,7 @@ if (-not $KeepProfile) {
         Write-Host "Profil supprimé : $profile"
     }
 }
-if ($RemoveApp -and (Test-Path (Join-Path $App "bin\CAM2027.exe"))) {
+if ($RemoveApp -and ((Test-Path (Join-Path $App "bin\Fraiz.exe")) -or (Test-Path (Join-Path $App "bin\CAM2027.exe")))) {
     Remove-Item -Recurse -Force $App
     Write-Host "Logiciel supprimé : $App"
 }

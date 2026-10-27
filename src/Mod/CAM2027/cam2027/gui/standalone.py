@@ -9,13 +9,16 @@ n'a lieu quand l'atelier est chargé dans un FreeCAD ordinaire.
 
 import FreeCAD
 
-APP_NAME = "CAM2027"
+APP_NAME = "Fraiz"
+#: ``ExeName`` / ``ExeVendor`` de ``branding.xml`` : identifiant interne gardé à l'ancien nom (dossier de
+#: réglages ``%APPDATA%\CAM2027`` conservé, rien de perdu chez les testeurs)
+APP_ID = "CAM2027"
 KEEP = ("CAM2027Workbench", "NoneWorkbench")
 
 
 def is_standalone():
     try:
-        return FreeCAD.ConfigGet("ExeName") == APP_NAME
+        return FreeCAD.ConfigGet("ExeName") == APP_ID
     except Exception:
         return False
 
@@ -58,8 +61,11 @@ def _freecad_version():
 
 def fix_title(title):
     """« Projet - CAM2027 1.1.4 » -> « Projet - CAM2027 0.1.3 alpha » (version de FreeCAD remplacée)."""
-    wrong = "%s %s" % (APP_NAME, _freecad_version())
-    return title.replace(wrong, window_title()) if wrong in title else title
+    for name in (APP_NAME, APP_ID):
+        wrong = "%s %s" % (name, _freecad_version())
+        if wrong in title:
+            return title.replace(wrong, window_title())
+    return title
 
 
 _title_filter = None
@@ -85,7 +91,7 @@ def apply_title():
         _title_filter = TitleFilter(mw)
         mw.installEventFilter(_title_filter)
     current = mw.windowTitle().replace("[*]", "").strip()
-    if current in ("", APP_NAME) or current.startswith(APP_NAME + " "):
+    if current in ("", APP_NAME, APP_ID) or current.startswith((APP_NAME + " ", APP_ID + " ")):
         mw.setWindowTitle("[*] " + window_title())
     else:
         mw.setWindowTitle(fix_title(mw.windowTitle()))
@@ -263,7 +269,7 @@ def enable_crash_log():
     path = os.path.join(FreeCAD.getUserAppDataDir(), "crash-python.log")
     try:
         _crash_log = open(path, "a", encoding="utf-8")
-        _crash_log.write("\n=== CAM2027 started %s ===\n" % datetime.datetime.now().isoformat(timespec="seconds"))
+        _crash_log.write("\n=== Fraiz started %s ===\n" % datetime.datetime.now().isoformat(timespec="seconds"))
         _crash_log.flush()
         faulthandler.enable(_crash_log, all_threads=True)
     except OSError:

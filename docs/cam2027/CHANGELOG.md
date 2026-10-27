@@ -2,6 +2,13 @@
 
 ## Non publié
 
+- **Nouveau nom : Fraiz** (anciennement CAM2027). Nouveau symbole (le Z est un parcours d'outil, le point
+  orange la fraise) rendu depuis `Resources/icons/CAM2027.svg` par `scripts/make-branding.py` : logos clair /
+  sombre, écran de démarrage, icône. Nom affiché dans le titre, les menus, les dialogues, l'accueil, la fiche de
+  préparation, le G-code de palpage et les formulaires de retour ; exécutables `Fraiz.exe` / `FraizCmd.exe` et
+  raccourci « Fraiz ». Identifiants internes inchangés (module `CAM2027`, commandes `CAM2027_*`, dossier de
+  réglages `%APPDATA%\CAM2027`, bibliothèques `.cam2027tools`) : projets, réglages et bibliothèques des testeurs
+  restent lus tels quels. Le dépôt GitHub garde son nom tant qu'il n'est pas renommé.
 - **Refonte UX/UI : une organisation métier unique** (`gui/shell.py`, `navigator.py`, `inspector.py`, `addop.py`,
   `preparepages.py`, `exportpage.py`, `opeditor.py`, `project/families.py`). Barre des espaces en haut
   (identité, projet et état d'enregistrement, Nouveau / Ouvrir / Enregistrer / Annuler / Rétablir / Cadrer,

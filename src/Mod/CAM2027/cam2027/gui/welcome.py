@@ -93,7 +93,7 @@ class WelcomePage(QtWidgets.QWidget):
         if os.path.isfile(path):
             self.logo.setPixmap(QtGui.QPixmap(path).scaledToWidth(400, QtCore.Qt.SmoothTransformation))
         else:
-            self.logo.setText("CAM2027")
+            self.logo.setText("Fraiz")
             theme.set_role(self.logo, "section")
 
     def refresh(self):

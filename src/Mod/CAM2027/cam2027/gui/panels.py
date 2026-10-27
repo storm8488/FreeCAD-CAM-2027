@@ -67,11 +67,11 @@ _PRESET_FIELDS = (
 
 
 def _warn(text):
-    QtWidgets.QMessageBox.warning(FreeCADGui.getMainWindow(), "CAM2027", text)
+    QtWidgets.QMessageBox.warning(FreeCADGui.getMainWindow(), "Fraiz", text)
 
 
 def _info(text):
-    QtWidgets.QMessageBox.information(FreeCADGui.getMainWindow(), "CAM2027", text)
+    QtWidgets.QMessageBox.information(FreeCADGui.getMainWindow(), "Fraiz", text)
 
 
 # ---------------------------------------------------------------------------
@@ -876,7 +876,7 @@ class ToolLibraryPanel(QtWidgets.QWidget):
 
     def export_library(self):
         path, _f = QtWidgets.QFileDialog.getSaveFileName(self, tr("Export the library"), "library.cam2027tools",
-                                                         "CAM2027 (*.cam2027tools)")
+                                                         "Fraiz (*.cam2027tools)")
         if path:
             self.lib.save(path)
             self.lib.path = state.library().path
@@ -884,7 +884,7 @@ class ToolLibraryPanel(QtWidgets.QWidget):
     def import_library(self):
         from ..tools.library import ToolLibrary
 
-        path, _f = QtWidgets.QFileDialog.getOpenFileName(self, tr("Open a library"), "", "CAM2027 (*.cam2027tools)")
+        path, _f = QtWidgets.QFileDialog.getOpenFileName(self, tr("Open a library"), "", "Fraiz (*.cam2027tools)")
         if not path:
             return
         try:
@@ -954,7 +954,7 @@ def restyle_all():
 
 
 def show_tool_library():
-    return _dock("ToolLibrary", tr("CAM2027 tool library"), ToolLibraryPanel, QtCore.Qt.BottomDockWidgetArea)
+    return _dock("ToolLibrary", tr("Fraiz tool library"), ToolLibraryPanel, QtCore.Qt.BottomDockWidgetArea)
 
 
 class _UndoObserver(object):

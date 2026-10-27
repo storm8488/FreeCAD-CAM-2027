@@ -13,7 +13,7 @@ class Page(PathOpGui.TaskPanelPage):
     def getForm(self):
         w = QtWidgets.QWidget()
         lay = QtWidgets.QVBoxLayout(w)
-        label = QtWidgets.QLabel(tr("This operation is set in the CAM2027 operation editor (double-click it in the Project panel)."))
+        label = QtWidgets.QLabel(tr("This operation is set in the Fraiz operation editor (double-click it in the Project panel)."))
         label.setWordWrap(True)
         lay.addWidget(label)
         return w

@@ -153,9 +153,9 @@ def load(path):
     with open(path, encoding="utf-8") as fp:
         data = json.load(fp)
     if data.get("format") != FORMAT:
-        raise UserError("{file} is not a CAM2027 toolpath template", file=os.path.basename(path))
+        raise UserError("{file} is not a Fraiz toolpath template", file=os.path.basename(path))
     if int(data.get("version", 0)) > VERSION:
-        raise UserError("{file} was made by a newer CAM2027 (template version {v})",
+        raise UserError("{file} was made by a newer Fraiz (template version {v})",
                         file=os.path.basename(path), v=data.get("version"))
     return data
 

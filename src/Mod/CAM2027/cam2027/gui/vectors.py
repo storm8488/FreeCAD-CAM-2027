@@ -498,7 +498,7 @@ def _selected_parametric():
     sel = [s.Object for s in FreeCADGui.Selection.getSelectionEx() if s.Object.Document.Name == proj.doc.Name]
     objs = [o for o in sel if vecmod.is_parametric(o)]
     if not objs:
-        base._warn(tr("Select a text or a shape drawn in CAM2027 (imported vectors cannot be edited)."))
+        base._warn(tr("Select a text or a shape drawn in Fraiz (imported vectors cannot be edited)."))
         return proj, None
     return proj, objs[0]
 

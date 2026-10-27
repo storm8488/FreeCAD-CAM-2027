@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nouveau nom et logo</title>
+<style>
+  :root { --bg:#F5F6F8; --card:#fff; --ink:#0F172A; --muted:#5B6474; --line:#E4E7EC; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.55 "Segoe UI Variable","Segoe UI",system-ui,sans-serif; }
+  main { max-width:1120px; margin:0 auto; padding:28px 16px 56px; }
+  h1 { font-size:24px; margin:0 0 4px; letter-spacing:-.01em; }
+  p.lead { color:var(--muted); margin:0 0 24px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(330px,1fr)); gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; }
+  .card h2 { font-size:13px; margin:0 0 12px; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; font-weight:600; }
+  .tile { display:flex; gap:14px; align-items:center; border-radius:10px; padding:16px; }
+  .tile.light { background:#fff; border:1px solid #EEF0F3; }
+  .tile.dark { background:#0B1020; margin-top:10px; }
+  .word { font-weight:800; font-size:40px; letter-spacing:-.035em; line-height:1; }
+  .tag { font-size:11px; letter-spacing:.18em; font-weight:600; margin-top:6px; }
+  .icons { display:flex; gap:16px; align-items:end; margin-top:12px; }
+  .card p { color:var(--muted); margin:12px 0 0; font-size:14px; }
+  .card ul { margin:8px 0 0; padding-left:18px; font-size:14px; color:var(--muted); }
+  svg { display:block; flex:none; }
+</style>
+</head>
+<body>
+<main>
+<h1>Un nouveau nom, un logo plus moderne</h1>
+<p class="lead">Trois pistes : nom court, prononçable en français et en anglais, sans « FreeCAD » ni « CAM » + année.
+Chaque logo est vu sur fond clair, sur fond sombre, et en icône 48 / 32 / 16 px (barre des tâches).
+Aucun logiciel de FAO de ces trois noms trouvé en recherche web (à revérifier avant de renommer : domaine, GitHub, marques).</p>
+
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <linearGradient id="gCop" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFB547"/><stop offset="1" stop-color="#F0532E"/></linearGradient>
+    <linearGradient id="gFlu" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3B82F6"/><stop offset="1" stop-color="#7C3AED"/></linearGradient>
+    <linearGradient id="gFra" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#22D3EE"/><stop offset="1" stop-color="#34D399"/></linearGradient>
+
+    <!-- Copeau : un copeau qui s'enroule -->
+    <symbol id="cop" viewBox="0 0 120 120">
+      <path d="M22 96 C12 58 40 18 76 26 C104 33 104 76 74 80 C54 83 50 58 66 54"
+            fill="none" stroke="url(#gCop)" stroke-width="15" stroke-linecap="round"/>
+    </symbol>
+    <!-- Fluto : une fraise vue de face, goujures en hélice -->
+    <symbol id="flu" viewBox="0 0 120 120">
+      <rect x="6" y="6" width="108" height="108" rx="28" fill="url(#gFlu)"/>
+      <clipPath id="bit"><path d="M44 18 H76 V84 L60 102 L44 84 Z"/></clipPath>
+      <path d="M44 18 H76 V84 L60 102 L44 84 Z" fill="#fff"/>
+      <g clip-path="url(#bit)" stroke="#5B5FEF" stroke-width="7">
+        <path d="M30 40 L90 18 M30 58 L90 36 M30 76 L90 54 M30 94 L90 72 M30 112 L90 90"/>
+      </g>
+    </symbol>
+    <!-- Fraiz : le Z est un parcours d'outil, le point est la fraise -->
+    <symbol id="fra" viewBox="0 0 120 120">
+      <rect x="6" y="6" width="108" height="108" rx="28" fill="#0F172A"/>
+      <path d="M32 38 H88 L32 82 H80" fill="none" stroke="url(#gFra)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="88" cy="82" r="9" fill="#FB923C"/>
+    </symbol>
+  </defs>
+</svg>
+
+<div class="grid">
+
+  <div class="card">
+    <h2>1 · Copeau</h2>
+    <div class="tile light"><svg width="64" height="64"><use href="#cop"/></svg>
+      <div><div class="word" style="color:#0F172A">copeau</div><div class="tag" style="color:#5B6474">CAM · CNC MACHINING</div></div></div>
+    <div class="tile dark"><svg width="64" height="64"><use href="#cop"/></svg>
+      <div><div class="word" style="color:#F8FAFC">copeau</div><div class="tag" style="color:#94A3B8">FAO · USINAGE CNC</div></div></div>
+    <div class="icons"><svg width="48" height="48"><use href="#cop"/></svg><svg width="32" height="32"><use href="#cop"/></svg><svg width="16" height="16"><use href="#cop"/></svg></div>
+    <p>Ce que fait une fraise : des copeaux. Un mot français qui sonne bien en anglais (« co-po »), rappelle l'origine du projet, et ne ressemble à aucun concurrent.</p>
+    <ul><li>Pour : histoire claire, chaleureux, très mémorisable.</li><li>Contre : orthographe moins évidente pour un anglophone.</li></ul>
+  </div>
+
+  <div class="card">
+    <h2>2 · Fluto</h2>
+    <div class="tile light"><svg width="64" height="64"><use href="#flu"/></svg>
+      <div><div class="word" style="color:#0F172A">fluto</div><div class="tag" style="color:#5B6474">CAM · CNC MACHINING</div></div></div>
+    <div class="tile dark"><svg width="64" height="64"><use href="#flu"/></svg>
+      <div><div class="word" style="color:#F8FAFC">fluto</div><div class="tag" style="color:#94A3B8">FAO · USINAGE CNC</div></div></div>
+    <div class="icons"><svg width="48" height="48"><use href="#flu"/></svg><svg width="32" height="32"><use href="#flu"/></svg><svg width="16" height="16"><use href="#flu"/></svg></div>
+    <p>De <i>flute</i>, la goujure en hélice de la fraise. Court, international, s'écrit comme il se prononce. Icône d'application dans l'esprit des logiciels récents (dégradé bleu-violet).</p>
+    <ul><li>Pour : le plus « startup moderne », lisible partout.</li><li>Contre : le sens n'est évident que pour les usineurs.</li></ul>
+  </div>
+
+  <div class="card">
+    <h2>3 · Fraiz</h2>
+    <div class="tile light"><svg width="64" height="64"><use href="#fra"/></svg>
+      <div><div class="word" style="color:#0F172A">fraiz</div><div class="tag" style="color:#5B6474">CAM · CNC MACHINING</div></div></div>
+    <div class="tile dark"><svg width="64" height="64"><use href="#fra"/></svg>
+      <div><div class="word" style="color:#F8FAFC">fraiz</div><div class="tag" style="color:#94A3B8">FAO · USINAGE CNC</div></div></div>
+    <div class="icons"><svg width="48" height="48"><use href="#fra"/></svg><svg width="32" height="32"><use href="#fra"/></svg><svg width="16" height="16"><use href="#fra"/></svg></div>
+    <p>« Fraise », écrit à la façon d'une marque. Le Z du logo est un parcours d'outil qui finit sur la fraise (point orange). Le plus net en petite taille.</p>
+    <ul><li>Pour : on comprend « fraisage » en français, logo très lisible à 16 px.</li><li>Contre : en anglais le jeu de mots se perd (reste un nom court et propre).</li></ul>
+  </div>
+
+</div>
+
+<p style="color:var(--muted);margin-top:24px">Après ton choix : dépôt renommé <code>storm8488/&lt;nom&gt;</code> (GitHub redirige les anciens liens, releases et issues),
+logos et écran de démarrage refaits par <code>scripts/make-branding.py</code>, nom dans l'interface, l'exécutable et les textes d'annonce.
+La mention « Built on FreeCAD 1.1.4 » reste (licence LGPL) : elle décrit l'origine, elle ne revendique pas la marque.</p>
+</main>
+</body>
+</html>

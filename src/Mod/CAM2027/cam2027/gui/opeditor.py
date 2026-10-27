@@ -824,7 +824,7 @@ class OperationEditor(Page):
         # Échap / fermeture : ne pas perdre en silence des modifications non appliquées
         if self.has_unsaved_changes():
             answer = QtWidgets.QMessageBox.question(
-                self, "CAM2027", tr("Discard the changes that were not applied?"),
+                self, "Fraiz", tr("Discard the changes that were not applied?"),
                 QtWidgets.QMessageBox.Discard | QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Cancel)
             if answer != QtWidgets.QMessageBox.Discard:
                 return
@@ -834,7 +834,7 @@ class OperationEditor(Page):
         """Bouton « Fermer » : applique d'abord s'il reste des modifications (question explicite)."""
         if self.has_unsaved_changes():
             box = QtWidgets.QMessageBox(self.window())
-            box.setWindowTitle("CAM2027")
+            box.setWindowTitle("Fraiz")
             box.setText(tr("Changes not applied yet."))
             box.setInformativeText(tr("Apply them, discard them, or stay on this panel?"))
             apply_b = box.addButton(tr("Apply"), QtWidgets.QMessageBox.AcceptRole)

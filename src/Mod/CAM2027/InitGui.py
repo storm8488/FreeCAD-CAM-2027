@@ -9,8 +9,8 @@ import FreeCADGui
 
 
 class CAM2027Workbench(FreeCADGui.Workbench):
-    MenuText = "CAM2027"
-    ToolTip = "CAM2027 - wood / plastics / aluminium CAM, XYZ and XYZ+A"
+    MenuText = "Fraiz"
+    ToolTip = "Fraiz - wood / plastics / aluminium CAM, XYZ and XYZ+A"
 
     def __init__(self):
         import os
@@ -39,7 +39,7 @@ class CAM2027Workbench(FreeCADGui.Workbench):
         from cam2027.gui import standalone
 
         if not standalone.is_standalone():
-            self.appendMenu("CAM2027", commands.WORKBENCH_MENU)
+            self.appendMenu("Fraiz", commands.WORKBENCH_MENU)
         FreeCAD.Console.PrintLog("CAM2027 workbench initialised\n")
 
     def Activated(self):

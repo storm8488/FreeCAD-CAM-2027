@@ -1,4 +1,4 @@
-name: "🐞 Bug CAM2027 (alpha)"
+name: "🐞 Bug Fraiz (alpha)"
 description: "Quelque chose ne marche pas, plante ou donne un parcours faux. / Something is broken."
 title: "[Bug] "
 labels: ["bug", "alpha"]
@@ -6,8 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Merci de tester CAM2027 ! Un bug précis avec ses fichiers se corrige vite.
-        *Thanks for testing CAM2027! English is welcome too.*
+        Merci de tester Fraiz ! Un bug précis avec ses fichiers se corrige vite.
+        *Thanks for testing Fraiz! English is welcome too.*
 
         ⚠️ **Version alpha** : vérifiez toujours un parcours (simulation, contrôle matière, marche à vide) avant d'usiner.
   - type: textarea
@@ -55,8 +55,8 @@ body:
     id: environment
     attributes:
       label: "Versions"
-      description: "Rempli par le menu Aide > Signaler un bug. Sinon : version de CAM2027 (Aide > À propos), FreeCAD, Windows."
-      placeholder: "CAM2027 0.1.6 alpha, FreeCAD 1.1.4, Windows 10.0.26100"
+      description: "Rempli par le menu Aide > Signaler un bug. Sinon : version de Fraiz (Aide > À propos), FreeCAD, Windows."
+      placeholder: "Fraiz 0.1.6 alpha, FreeCAD 1.1.4, Windows 10.0.26100"
     validations:
       required: true
   - type: input

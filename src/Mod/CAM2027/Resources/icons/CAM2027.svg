@@ -1,7 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-  <rect x="4" y="4" width="56" height="56" rx="12" fill="#1f3a5f"/>
-  <path d="M20 14h24l-4 12H24z" fill="#e8b24a"/>
-  <rect x="27" y="26" width="10" height="16" fill="#c9d3e0"/>
-  <path d="M32 42l-7 10h14z" fill="#f2f2f2"/>
-  <path d="M10 54c6-6 14-6 20 0s14 6 20 0" fill="none" stroke="#5ec8a0" stroke-width="3" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <!-- Fraiz : le Z est un parcours d'outil, le point orange est la fraise -->
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22D3EE"/>
+      <stop offset="1" stop-color="#34D399"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="108" height="108" rx="28" fill="#0F172A"/>
+  <path d="M32 38 H88 L32 82 H80" fill="none" stroke="url(#g)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="88" cy="82" r="9" fill="#FB923C"/>
 </svg>

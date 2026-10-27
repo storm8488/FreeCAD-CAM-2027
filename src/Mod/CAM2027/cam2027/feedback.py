@@ -22,7 +22,7 @@ def environment():
 
     v = FreeCAD.Version()
     system = "Windows %s" % platform.version() if platform.system() == "Windows" else platform.platform()
-    return "CAM2027 %s %s, FreeCAD %s.%s.%s, %s" % (__version__, RELEASE_STAGE, v[0], v[1], v[2], system)
+    return "Fraiz %s %s, FreeCAD %s.%s.%s, %s" % (__version__, RELEASE_STAGE, v[0], v[1], v[2], system)
 
 
 def issue_url(kind):

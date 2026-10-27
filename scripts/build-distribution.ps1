@@ -1,10 +1,10 @@
 ﻿# SPDX-License-Identifier: LGPL-2.1-or-later
-# Fabrique le logiciel autonome CAM2027 à partir d'une distribution FreeCAD 1.1.x portable :
+# Fabrique le logiciel autonome Fraiz (ex-CAM2027) à partir d'une distribution FreeCAD 1.1.x portable :
 #   - copie de FreeCAD SANS les modules inutiles (dossiers Mod\ et binaires lib\*.pyd supprimés) ;
 #   - ajout du module CAM2027 ;
-#   - bin\branding.xml : nom CAM2027, titre, icône, écran de démarrage, atelier de départ,
+#   - bin\branding.xml : nom Fraiz, titre, icône, écran de démarrage, atelier de départ,
 #     dossier de réglages propre (%APPDATA%\CAM2027), réglages par défaut ;
-#   - exécutables CAM2027.exe (interface) et CAM2027Cmd.exe (console).
+#   - exécutables Fraiz.exe (interface) et FraizCmd.exe (console).
 # Le FreeCAD source n'est jamais modifié.
 #
 # Usage : powershell -ExecutionPolicy Bypass -File scripts\build-distribution.ps1 [-Source <dossier>] [-Dest <dossier>]
@@ -74,16 +74,16 @@ $brandingXml = (Get-Content "$Root\src\Mod\CAM2027\Resources\branding\branding.x
 [System.IO.File]::WriteAllText("$Dest\bin\branding.xml", $brandingXml, (New-Object System.Text.UTF8Encoding($false)))
 Remove-Item "$Dest\branding\branding.xml" -ErrorAction SilentlyContinue
 
-Copy-Item "$Dest\bin\FreeCAD.exe" "$Dest\bin\CAM2027.exe" -Force
-Copy-Item "$Dest\bin\FreeCADCmd.exe" "$Dest\bin\CAM2027Cmd.exe" -Force
+Copy-Item "$Dest\bin\FreeCAD.exe" "$Dest\bin\Fraiz.exe" -Force
+Copy-Item "$Dest\bin\FreeCADCmd.exe" "$Dest\bin\FraizCmd.exe" -Force
 
 Write-Host "Icône Windows (.ico 16 à 256 px)..."
 $env:CAM2027_ICON_SRC = "$Dest\branding\cam2027-icon.png"
 $env:CAM2027_ICON_OUT = "$Dest\branding\cam2027.ico"
-& "$Dest\bin\CAM2027Cmd.exe" "$Root\scripts\make-icon.py" 2>&1 | Out-Null
+& "$Dest\bin\FraizCmd.exe" "$Root\scripts\make-icon.py" 2>&1 | Out-Null
 if (-not (Test-Path "$Dest\branding\cam2027.ico")) { Write-Warning "icône .ico non générée" }
 
 $size = (Get-ChildItem $Dest -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
 $mods = (Get-ChildItem "$Dest\Mod" -Directory | Select-Object -ExpandProperty Name) -join ", "
-Write-Host ("CAM2027 prêt : {0}  ({1:N0} Mo)" -f $Dest, $size)
+Write-Host ("Fraiz prêt : {0}  ({1:N0} Mo)" -f $Dest, $size)
 Write-Host ("Modules présents : {0}" -f $mods)
