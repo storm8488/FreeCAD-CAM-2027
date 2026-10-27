@@ -463,7 +463,11 @@ def verify(analysis, machine, stock_bounds=None):
         if machine.controller == "grbl" and "mist" in (machine.coolant_options or []):
             allowed = allowed | {"M7"}
         bad = [c for c in analysis["codes"] if c not in allowed]
-        if bad:
+        if bad and machine.controller == "grbl" and any(c in ("G73", "G81", "G82", "G83") for c in bad):
+            # refactored_grbl écrit les cycles de perçage tels quels sans --translate_drill (grbl les traduit)
+            issues.append(("error", Msg("commands not supported by {c}: {codes} (drilling cycles: choose the grbl post-processor, or add --translate_drill to the post arguments)",
+                                        c=machine.controller, codes=", ".join(bad))))
+        elif bad:
             issues.append(("error", Msg("commands not supported by {c}: {codes}", c=machine.controller,
                                         codes=", ".join(bad))))
     rot = [a for a in analysis["axes"] if a in ("A", "B", "C")]

@@ -1946,5 +1946,6 @@
   "post-processor {post} rejected the arguments \"{args}\": {detail}": "le postprocesseur {post} refuse les arguments « {args} » : {detail}",
   "post-processor {post}: unknown argument {detail}": "postprocesseur {post} : argument inconnu {detail} (voir le champ Arguments)",
   "post-processor {post}: required argument missing: {detail}": "postprocesseur {post} : argument obligatoire manquant : {detail} (champ Arguments)",
-  "plunge feed F{f:.0f} exceeds machine Z maximum {m:.0f}": "avance de plongée F{f:.0f} supérieure au maximum Z de la machine {m:.0f}"
+  "plunge feed F{f:.0f} exceeds machine Z maximum {m:.0f}": "avance de plongée F{f:.0f} supérieure au maximum Z de la machine {m:.0f}",
+  "commands not supported by {c}: {codes} (drilling cycles: choose the grbl post-processor, or add --translate_drill to the post arguments)": "commandes non prises en charge par {c} : {codes} (cycles de perçage : choisir le postprocesseur grbl, ou ajouter --translate_drill aux arguments du post)"
 }

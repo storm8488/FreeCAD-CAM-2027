@@ -2,6 +2,12 @@
 
 ## Non publié
 
+- **[T5]** Export bloqué par des cycles de perçage (G81...) avec un contrôleur GRBL : le message indique la
+  solution (post `grbl`, ou `--translate_drill` dans les arguments de `refactored_grbl`).
+- **[T5]** Banc G-code stratégie × postprocesseur (`tests/machine_trials/t5_matrix.py` + `t5_check.py`) : relecture
+  indépendante du G-code de chaque post, positions comparées au parcours à ± 0,01 mm, arcs, avances, broche,
+  courses, hauteurs, en-tête ; posts GRBL passés dans le simulateur GRBL de cncjs. Version réduite dans les tests.
+
 - **[T5]** Perçage et fraisage de filet ajoutés par « Ajouter une opération » : plus d'état « Avertissement —
   paramètres ignorés : StepDown » sur l'opération neuve (passe axiale donnée par les réglages initiaux).
 

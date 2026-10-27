@@ -171,3 +171,82 @@ class TestDefaultParamsNotIgnored(unittest.TestCase):
         finally:
             m.cleanup()
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+#: matrice réduite : stratégies 2D / perçage / nouveaux moteurs (rapides) × posts G-code courants
+MATRIX_KINDS = ("profile", "contour2027", "pocket", "offsetpocket", "adaptive", "drilling", "helix", "threadmill",
+                "chamfer", "vcarve", "slot", "stockrough")
+MATRIX_POSTS = ("grbl", "refactored_grbl", "linuxcnc", "mach3_mach4", "centroid")
+
+
+class TestGcodeMatrix(unittest.TestCase):
+    """Chaque stratégie de ``MATRIX_KINDS`` par chaque post de ``MATRIX_POSTS`` : G-code relu indépendamment et
+    positions = parcours Fraiz à ± 0,01 mm, arcs acceptés par GRBL, avances / broche / courses du profil, aucun
+    rapide XY avant que Z soit connu, programme terminé au-dessus du brut. Posts GRBL : simulateur GRBL 1.1 en plus
+    (0 error, 0 ALARM, positions). Exception admise : ``refactored_grbl`` écrit G81 pour le perçage (GRBL : error:20)
+    sans l'argument ``--translate_drill`` — Fraiz bloque alors l'export, ce que le test vérifie."""
+
+    @classmethod
+    def setUpClass(cls):
+        from tests.machine_trials import t5_check, t5_matrix
+
+        cls.tmp = tempfile.mkdtemp(prefix="fraiz-t5-matrix-")
+        out = os.path.join(cls.tmp, "out")
+        t5_matrix.prepare(out)
+        man = {"machine": t5_matrix.MACHINE, "posts": list(MATRIX_POSTS), "not_gcode": [], "kinds": {}}
+        try:
+            for kind in MATRIX_KINDS:
+                man["kinds"][kind] = t5_matrix.run_kind(kind, MATRIX_POSTS, log=lambda _m: None)
+        finally:
+            t5_matrix.cleanup()
+        import json
+
+        with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8") as fp:
+            json.dump(man, fp)
+        if not SIM_OK:  # relecture seule
+            os.environ["CAM2027_GRBL_SIM"] = os.path.join(cls.tmp, "absent.js")
+        try:
+            cls.man, cls.results = t5_check.run(out)
+        finally:
+            if not SIM_OK:
+                del os.environ["CAM2027_GRBL_SIM"]
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_every_file_checked_clean(self):
+        bad = []
+        for kind, posts in self.results.items():
+            self.assertEqual(self.man["kinds"][kind].get("state"), "computed", kind)
+            for post, r in posts.items():
+                if kind == "drilling" and post == "refactored_grbl":
+                    self.assertTrue(any("G81" in e for e in r["fraiz_errors"]), r)  # export bloqué par Fraiz
+                    continue
+                self.assertNotIn("error", r, (kind, post))
+                if r["problems"] or r["fraiz_errors"]:
+                    bad.append((kind, post, r["problems"][:2], r["fraiz_errors"][:1]))
+        # posts non GRBL : M6 / G43 / G81 refusés par le profil GRBL de l'essai (attendu), positions bonnes
+        bad = [b for b in bad if b[2] or b[1] in ("grbl", "refactored_grbl")]
+        self.assertEqual(bad, [])
+
+    @unittest.skipUnless(SIM_OK, "Node or the cncjs GRBL simulator not found")
+    def test_grbl_simulator_positions(self):
+        for kind, posts in self.results.items():
+            r = posts["grbl"]
+            self.assertEqual(r["sim"]["n_errors"], 0, (kind, r["sim"]))
+            self.assertEqual(r["sim"]["alarms"], 0, kind)
+            self.assertGreater(r["sim_positions"], 2, kind)
+            self.assertLessEqual(r["sim_max_diff"], 0.01, kind)
+
+
+class TestDrillCycleHint(unittest.TestCase):
+    """Problème T5-5 (MINEUR) : ``refactored_grbl`` sans ``--translate_drill`` écrit G81 / G98, que GRBL refuse ;
+    Fraiz bloquait l'export (« commandes non prises en charge : G81, G98 ») sans dire comment s'en sortir."""
+
+    def test_hint(self):
+        from cam2027.project.machine import lunyee_4040_nova
+
+        an = exportmod.analyze_gcode("G21\nG90\nG54\nM3 S12000\nG0 Z5\nG98\nG81 X1 Y1 Z-2 R1 F100\nG80\nM5\nM2\n")
+        msgs = [str(m) for lvl, m in exportmod.verify(an, lunyee_4040_nova()) if lvl == "error"]
+        self.assertTrue(any("G81" in m and "--translate_drill" in m for m in msgs), msgs)
