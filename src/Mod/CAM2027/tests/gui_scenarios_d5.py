@@ -40,10 +40,42 @@ def _census():
             "widgets": len(QtWidgets.QApplication.allWidgets())}
 
 
+def _widget_roots():
+    """Widgets vivants regroupés par ancêtre le plus haut nommé (classe, nom d'objet) : où s'accumulent-ils ?"""
+    from PySide import QtWidgets
+
+    out = {}
+    for w in QtWidgets.QApplication.allWidgets():
+        top, named = w, None
+        while top is not None:
+            if named is None and top.objectName():
+                named = top
+            parent = top.parentWidget()
+            if parent is None:
+                break
+            top = parent
+        key = "%s/%s > %s/%s" % (type(top).__name__, top.objectName(), type(named).__name__ if named else "-",
+                                 named.objectName() if named else "-")
+        out[key] = out.get(key, 0) + 1
+    return out
+
+
 def _diff(a, b, limit=10):
     keys = set(a["types"]) | set(b["types"])
     d = sorted(((b["types"].get(k, 0) - a["types"].get(k, 0), k) for k in keys), reverse=True)
     return [(k, n) for n, k in d[:limit] if n > 0]
+
+
+def _deferred_deletes():
+    """Suppressions différées (``deleteLater``) faites comme par la boucle d'événements de l'application : les
+    scénarios tournent avant elle (script de démarrage) et ``processEvents`` ne les traite pas — sans cela chaque
+    page fermée du panneau de tâche (éditeur, ajout d'opération : ~340 widgets) restait jusqu'à la fin.
+    ``CAM2027_D5_NODEFER=1`` : comme le pilote seul."""
+    if os.environ.get("CAM2027_D5_NODEFER"):
+        return
+    from PySide import QtCore
+
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
 
 
 def _cycle(scenario, i, n_ops):
@@ -51,13 +83,17 @@ def _cycle(scenario, i, n_ops):
     p = G.panel()
     for k in range(n_ops):
         b3._add(scenario, STRATEGIES[k % len(STRATEGIES)])
+        _deferred_deletes()
     added = p.tree.topLevelItemCount()
     while p.tree.topLevelItemCount():
         b3._select_row(0)
         p.buttons["del"].click()
         G.pump(0.05)
+        _deferred_deletes()
     if added < n_ops * 0.8:
         G.problem(scenario, "D5 cycle %d: only %d operations added out of %d" % (i, added, n_ops))
+    if os.environ.get("CAM2027_D5_CLEARUNDO"):  # diagnostic : opérations supprimées gardées pour Ctrl+Z libérées
+        G.project().doc.clearUndos()
     return added
 
 
@@ -74,8 +110,14 @@ def scenario_memory_ops(scenario, files):
     census = [_census()]
     G.log("  D5 memory with the project open, before any operation: %.0f MB, %d widgets, %d objects in the project" % (
         mem[0], census[0]["widgets"], len(doc.Objects)))
+    roots = _widget_roots() if os.environ.get("CAM2027_D5_WIDGETS") else None
     for i in range(1, cycles + 1):
         added = _cycle(scenario, i, n_ops)
+        if roots is not None:  # diagnostic : où restent les widgets ajoutés par le cycle
+            now = _widget_roots()
+            grown = sorted(((n - roots.get(k, 0), k) for k, n in now.items() if n > roots.get(k, 0)), reverse=True)
+            G.log("  D5 widgets added by cycle %d, by top / first named ancestor: %s" % (i, grown[:8]))
+            roots = now
         G.pump(0.5)
         gc.collect()
         mem.append(b3.memory_mb()[0])
@@ -86,6 +128,10 @@ def scenario_memory_ops(scenario, files):
                   i, added, mem[-1], mem[-1] - mem[-2], (mem[-1] - mem[-2]) / max(added, 1), c["widgets"], c["docs"],
                   len(doc.Objects), doc.UndoCount))
         G.log("  D5 Python objects added by cycle %d: %s" % (i, _diff(census[-2], c)))
+        if os.environ.get("CAM2027_D5_DEBUG"):  # diagnostic : qui garde ces objets (outil du flux C3)
+            c3 = sys.modules.get("tests.gui_scenarios_c3") or __import__("tests.gui_scenarios_c3", fromlist=["*"])
+            c3.G = G
+            c3._holders(("QScrollBar", "QLineEdit", "PropertyBag"), sample=20)
     per_op = [(mem[k + 1] - mem[k]) / float(n_ops) for k in range(1, len(mem) - 1)]
     mean = sum(per_op) / len(per_op) if per_op else 0.0
     G.log("  D5 memory per operation after the first cycle: %s MB, mean %.3f MB (first cycle %+.0f MB)" % (
