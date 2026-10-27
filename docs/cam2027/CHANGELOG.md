@@ -2,6 +2,15 @@
 
 ## Non publié
 
+- **[D1] Contour CAM2027** (`project/contour.py`, stratégie `contour2027`, en tête de « Contour et découpe »,
+  le contour FreeCAD reste proposé en moteur alternatif). Contours fermés (pièce vue de dessus sans sélection,
+  faces planes, arêtes fermées, dessins) décalés exactement par OpenCascade et émis en G1 / G2 / G3 (courbes
+  libres en biarcs) ; extérieur / intérieur / sur la ligne, avalant / opposition, passes de profondeur,
+  surépaisseur et passe de finition (arcs tangents dans la saignée de l'ébauche), descente en rampe le long du
+  contour ou en hélice, arcs tangents d'entrée / sortie côté libre (rayon réduit s'il ne tient pas, retour par la
+  saignée si la liaison couperait un coin), attaches placées automatiquement sur les plus longs segments droits
+  (pentes à 45°), dogbones en option. Aucune plongée verticale dans la matière. Tests `test_jour5_d1.py`.
+
 - **Refonte UX/UI : une organisation métier unique** (`gui/shell.py`, `navigator.py`, `inspector.py`, `addop.py`,
   `preparepages.py`, `exportpage.py`, `opeditor.py`, `project/families.py`). Barre des espaces en haut
   (identité, projet et état d'enregistrement, Nouveau / Ouvrir / Enregistrer / Annuler / Rétablir / Cadrer,

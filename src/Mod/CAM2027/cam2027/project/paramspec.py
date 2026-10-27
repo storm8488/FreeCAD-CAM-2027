@@ -116,6 +116,16 @@ PARAM_SPECS = {
     "Pitch": ("Pitch", "thread", "Thread pitch (metric)."),
     "TPI": ("Threads per inch", "thread", "Imperial pitch (0 when metric)."),
     "LeadInOut": ("Lead-in / lead-out arcs", "thread", "Enter and leave the thread on an arc."),
+    # contour CAM2027
+    "FinishingPass": ("Finishing pass", "passes", "Full-depth pass along the walls removing the stock to leave."),
+    "EntryStyle": ("Entry", "entry", "Down from one level to the next: ramp along the contour, or helix on the entry arc circle."),
+    "RampAngle": ("Ramp angle", "entry", "Angle of the ramp (or helix) from one level to the next (deg)."),
+    "LeadInOut": ("Tangent arcs in / out", "entry", "Enter and leave each pass on a tangent arc on the free side."),
+    "LeadRadius": ("Arc radius", "entry", "Radius of the entry and exit arcs (0 = tool radius); reduced where it does not fit."),
+    "TabCount": ("Number of tabs", "entry", "Holding tabs per contour, placed on the longest straight segments (0 = none)."),
+    "TabWidth": ("Tab width", "entry", "Width of material left by each tab."),
+    "TabHeight": ("Tab height", "entry", "Height of the tabs above the final depth."),
+    "Dogbones": ("Dogbones", "strategy", "Reach the sharp inner corners (out and back along the bisector)."),
     # reprise des angles (pencil)
     "ReferenceDiameter": ("Reference tool diameter", "strategy", "Ball of the previous finishing: corners it cannot reach are taken again (0 = 3 x this tool)."),
     "Threshold": ("Ignore corners leaving less than", "strategy", "Material left by the reference tool below which a corner is skipped."),

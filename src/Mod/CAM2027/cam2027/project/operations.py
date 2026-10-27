@@ -28,6 +28,17 @@ STRATEGIES = {
                    "ClearanceHeight", "SafeHeight", "EnableRotation"),
         "limits": "Lead-in/out are provided by dressups (not inline); tabs via the Holding Tags dressup.",
     },
+    "contour2027": {
+        "module": "cam2027.project.contour",
+        "label": "2D contour (exact offsets, ramp entry, lead arcs, tabs)",
+        "params": ("Side", "Direction", "processHoles", "Dogbones", "StepDown", "StockToLeave", "FinishingPass",
+                   "EntryStyle", "RampAngle", "LeadInOut", "LeadRadius", "TabCount", "TabWidth", "TabHeight",
+                   "StartDepth", "FinalDepth", "ClearanceHeight", "SafeHeight"),
+        "limits": "Closed contours (whole part seen from above without selection, flat faces, closed edges or drawings), "
+                  "offset exactly and emitted as lines and arcs; ramp along the contour (or helix) from one level to "
+                  "the next, tangent arcs on the free side, tabs placed on the longest straight segments; open "
+                  "edges are ignored.",
+    },
     "pocket": {
         "module": "Path.Op.Pocket",
         "label": "2.5D pocket (offset / zigzag)",
@@ -214,6 +225,7 @@ TOOLS_FOR = {
     "flat3d": ("endmill", "bullnose", "facemill"),
     "stockrough": ("endmill",),
     "offsetpocket": ("endmill", "bullnose"),
+    "contour2027": ("endmill", "bullnose", "ballend"),
     "pencil": ("ballend",),
     "scallop": ("ballend", "bullnose"),
 }
