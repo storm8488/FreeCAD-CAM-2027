@@ -307,5 +307,25 @@ class TestLibrary(unittest.TestCase):
         self.assertTrue(any("é" in t.name for t in lib.tools.values()))
 
 
+class TestToolShapeWarnings(unittest.TestCase):
+    def test_face_mill_without_warning_and_notes_translated(self):
+        """Fraise à surfacer : représentée exactement par une fraise plate, sans avertissement (avant : opération de
+        surfaçage en « Avertissement » et fenêtre en anglais). Les autres notes de représentation sont traduites."""
+        from cam2027.tools import bridge
+
+        face = ToolDefinition("Surfaceuse 24", "facemill", dict(diameter=24, shank_diameter=6.35, overall_length=50,
+                                                               flute_length=8, taper_half_angle_deg=0, corner_radius=0))
+        _shape, _params, warnings = bridge.shape_parameters(face)
+        self.assertEqual(warnings, [])
+        from cam2027 import i18n
+
+        with open(os.path.join(os.path.dirname(i18n.__file__), "i18n", "fr.json"), "r", encoding="utf-8") as fp:
+            catalog = json.load(fp)
+        notes = [w for _s, w in bridge.SHAPE_MAP.values() if w] + [
+            "radius mill represented as a flat end mill on FreeCAD 1.0",
+            "tapered ball nose represented as a ball end mill on FreeCAD 1.0"]
+        self.assertEqual([n for n in notes if n not in catalog], [])
+
+
 if __name__ == "__main__":
     unittest.main()

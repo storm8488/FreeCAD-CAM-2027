@@ -836,6 +836,28 @@ class TestPipeline(unittest.TestCase):
         m = MachineProfile("x")
         self.assertTrue(all(f in FIELD_LABELS for f in m.unknown_fields()))
 
+    def test_old_face_mill_warning_no_longer_flags_operation(self):
+        """Un projet qui a enregistré l'ancien avertissement « face mill represented as a flat end mill » (retiré :
+        la fraise plate représente exactement la fraise à surfacer) montre l'opération « Calculée », pas
+        « Avertissement » ; un autre avertissement garde l'état « Avertissement »."""
+        proj, lib, clone = self._project_with_job("t_facemill_state")
+        try:
+            endmill = lib.search(tool_type="endmill")[0]
+            asm = lib.assemblies_for_tool(endmill.id)[0]
+            op, rec = proj.add_operation("profile", "Contour", asm.id, endmill.presets[0].id, base=[(clone, [])],
+                                         params={"StepDown": 5.0, "FinalDepth": 0.0, "Side": "Outside"})
+            proj.compute()
+            self.assertEqual(proj.operation_state(op), "computed")
+            reg = proj.registry
+            reg[op.Name]["warnings"] = ["face mill represented as a flat end mill"]
+            proj._save_registry(reg)
+            self.assertEqual(proj.operation_state(op), "computed")
+            reg[op.Name]["warnings"].append("form cutter represented as a flat end mill (profile ignored)")
+            proj._save_registry(reg)
+            self.assertEqual(proj.operation_state(op), "warning")
+        finally:
+            FreeCAD.closeDocument(proj.doc.Name)
+
     def test_new_project_takes_last_applied_machine(self):
         """Le profil appliqué dans la page Machine est repris par le projet suivant (avant : profil d'origine,
         courses / avances / broche à ressaisir à chaque projet) ; préférence abîmée : profil d'origine."""

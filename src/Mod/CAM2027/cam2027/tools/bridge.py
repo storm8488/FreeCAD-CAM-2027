@@ -21,7 +21,7 @@ from ..compat import tool_api
 # type CAM2027 -> (fichier de forme FreeCAD, avertissement éventuel)
 SHAPE_MAP = {
     "endmill": ("endmill.fcstd", None),
-    "facemill": ("endmill.fcstd", "face mill represented as a flat end mill"),
+    "facemill": ("endmill.fcstd", None),  # fond plat au diamètre de coupe : représentation exacte pour surfacer
     "ballend": ("ballend.fcstd", None),
     "bullnose": ("bullnose.fcstd", None),
     "taper": ("endmill.fcstd", "tapered flat end mill represented by its tip diameter as a flat end mill"),
@@ -41,6 +41,10 @@ SHAPE_MAP = {
     "ogive": ("endmill.fcstd", "ogive mill represented as a flat end mill: no toolpath strategy supports it yet"),
     "taperbarrel": ("endmill.fcstd", "taper barrel mill represented as a flat end mill: no toolpath strategy supports it yet"),
 }
+
+
+#: avertissements enregistrés par d'anciennes versions et retirés depuis (ignorés dans les projets existants)
+OBSOLETE_WARNINGS = ("face mill represented as a flat end mill",)
 
 
 def shape_parameters(tool):

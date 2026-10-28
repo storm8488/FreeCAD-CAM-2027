@@ -1896,8 +1896,12 @@ def compute_state(obj, base=None, record=None, stats=None):
         return "todo" if not (stats and stats["commands"]) else "stale"
     if cutting == 0:
         return "failed"  # aucun mouvement de coupe : rien ne sera usiné
-    if record and (record.get("warnings") or record.get("ignored_params")):
-        return "warning"
+    if record:
+        from ..tools.bridge import OBSOLETE_WARNINGS
+
+        warnings = [w for w in record.get("warnings") or [] if w not in OBSOLETE_WARNINGS]
+        if warnings or record.get("ignored_params"):
+            return "warning"
     return "computed"
 
 

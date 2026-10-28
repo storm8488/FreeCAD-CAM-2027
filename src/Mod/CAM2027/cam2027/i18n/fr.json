@@ -1962,5 +1962,15 @@
   "{what}: the chamfer width ({w} mm) is larger than the tool radius ({r} mm)": "{what} : la largeur du chanfrein ({w} mm) dépasse le rayon de l'outil ({r} mm)",
   "{file} no longer exists (moved or deleted).": "{file} n'existe plus (déplacé ou supprimé).",
   "Cannot open {file}: {error}": "Impossible d'ouvrir {file} : {error}",
-  "3D finishing: the model gives no triangle to follow (empty or degenerate shape)": "finition 3D : le modèle ne donne aucun triangle à suivre (forme vide ou dégénérée)"
+  "3D finishing: the model gives no triangle to follow (empty or degenerate shape)": "finition 3D : le modèle ne donne aucun triangle à suivre (forme vide ou dégénérée)",
+  "tapered flat end mill represented by its tip diameter as a flat end mill": "fraise plate conique représentée par une fraise plate au diamètre de sa pointe",
+  "form cutter represented as a flat end mill (profile ignored)": "fraise de forme représentée par une fraise plate (profil ignoré)",
+  "lollipop mill represented as a ball end mill (undercut ignored)": "fraise sucette représentée par une fraise boule (contre-dépouille ignorée)",
+  "slot mill represented as a flat end mill (undercut ignored)": "fraise à rainurer représentée par une fraise plate (contre-dépouille ignorée)",
+  "barrel mill represented as a flat end mill: no toolpath strategy supports it yet": "fraise tonneau représentée par une fraise plate : aucune stratégie ne la prend encore en charge",
+  "lens mill represented as a flat end mill: no toolpath strategy supports it yet": "fraise lentille représentée par une fraise plate : aucune stratégie ne la prend encore en charge",
+  "ogive mill represented as a flat end mill: no toolpath strategy supports it yet": "fraise ogive représentée par une fraise plate : aucune stratégie ne la prend encore en charge",
+  "taper barrel mill represented as a flat end mill: no toolpath strategy supports it yet": "fraise tonneau conique représentée par une fraise plate : aucune stratégie ne la prend encore en charge",
+  "radius mill represented as a flat end mill on FreeCAD 1.0": "fraise à rayon représentée par une fraise plate sur FreeCAD 1.0",
+  "tapered ball nose represented as a ball end mill on FreeCAD 1.0": "fraise boule conique représentée par une fraise boule sur FreeCAD 1.0"
 }
