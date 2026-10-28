@@ -1017,6 +1017,30 @@ def scenario_task_overlay(scenario):
     G.log("  Tasks in overlay after tidy: %s, overlays with panels %s" % (standalone._in_overlay(dock), left))
 
 
+def scenario_qt_messages(scenario):
+    """Fermeture du simulateur : « wglMakeCurrent() failed » de Qt n'arrive plus dans le rapport (journal
+    seulement) ; les autres avertissements Qt y arrivent toujours."""
+    QtCore, QtGui, QtWidgets = _qt()
+    from cam2027.gui import standalone
+
+    seen = []
+    forward = standalone._forward
+    standalone._forward = lambda kind, text: seen.append((kind, text.strip()))
+    try:
+        standalone.install_qt_message_filter()
+        QtCore.qWarning("QWindowsGLContext::makeCurrent: wglMakeCurrent() failed (Le format pixel n'est pas valide.)")
+        QtCore.qWarning("T2 other Qt warning")
+    finally:
+        standalone._forward = forward
+    kinds = dict((text, kind) for kind, text in seen)
+    gl = [k for t, k in kinds.items() if "wglMakeCurrent" in t]
+    if gl != ["log"]:
+        G.problem(scenario, "T2 simulator GL message not kept out of the report: %s" % seen)
+    if kinds.get("T2 other Qt warning") != "warning":
+        G.problem(scenario, "T2 other Qt warnings no longer reach the report: %s" % seen)
+    G.log("  Qt messages relayed: %s" % seen)
+
+
 def _run(scenario, fn):
     try:
         with _StandaloneLayout(), _ModalWatch(scenario):
@@ -1036,4 +1060,5 @@ def scenarios(h, files, tmp):
         ("t2-keyboard", lambda: _run("t2-keyboard", lambda: scenario_keyboard("t2-keyboard", files, tmp))),
         ("t2-welcome-buttons", lambda: _run("t2-welcome-buttons", lambda: scenario_welcome_buttons("t2-welcome-buttons"))),
         ("t2-task-overlay", lambda: _run("t2-task-overlay", lambda: scenario_task_overlay("t2-task-overlay"))),
+        ("t2-qt-messages", lambda: _run("t2-qt-messages", lambda: scenario_qt_messages("t2-qt-messages"))),
     )

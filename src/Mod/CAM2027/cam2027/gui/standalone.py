@@ -270,6 +270,41 @@ def guard_menu_titles(titles):
 
 # -- rapport de plantage -----------------------------------------------------------------------------
 
+#: messages Qt sans conséquence pour l'utilisateur : au journal seulement, pas dans le rapport.
+#: « wglMakeCurrent() failed » : à la fermeture, le simulateur de FreeCAD (DlgCAMSimulator::doGlCleanup) remet
+#: le contexte OpenGL de la vue 3D sur sa propre fenêtre, de format de pixel différent ; Windows refuse, rien
+#: d'autre ne change (la vue 3D reprend son contexte au dessin suivant)
+QUIET_QT_MESSAGES = ("wglMakeCurrent() failed",)
+_qt_handler = None
+
+
+def _forward(kind, text):
+    getattr(FreeCAD.Console, {"log": "PrintLog", "warning": "PrintWarning", "error": "PrintError"}[kind])(text)
+
+
+def install_qt_message_filter():
+    """Remplace le relais des messages Qt de FreeCAD par le même relais (journal / avertissement / erreur, catégorie
+    entre parenthèses), sauf pour ``QUIET_QT_MESSAGES``, envoyés au journal."""
+    global _qt_handler
+    from .qt import QtCore
+
+    def handler(mode, context, message):
+        category = getattr(context, "category", None)
+        text = ("(%s) " % category if category and category != "default" else "") + message + "\n"
+        if mode in (QtCore.QtMsgType.QtDebugMsg, QtCore.QtMsgType.QtInfoMsg) or any(
+                q in message for q in QUIET_QT_MESSAGES):
+            _forward("log", text)
+        elif mode == QtCore.QtMsgType.QtWarningMsg:
+            _forward("warning", text)
+        else:
+            _forward("error", text)
+
+    if _qt_handler is None:
+        _qt_handler = handler
+        QtCore.qInstallMessageHandler(handler)
+    return _qt_handler
+
+
 _crash_log = None
 
 

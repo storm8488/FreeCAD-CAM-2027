@@ -57,6 +57,7 @@ class CAM2027Workbench(FreeCADGui.Workbench):
             welcome.install()
             standalone.install_task_dock_tidier()
             standalone.enable_crash_log()
+            standalone.install_qt_message_filter()
             FreeCAD.Console.PrintLog("CAM2027: standalone, %d workbenches removed\n" % len(removed))
 
         done = None
