@@ -230,6 +230,10 @@ class Shell(QtCore.QObject):
         doc = FreeCAD.ActiveDocument
         if doc is not None:
             self._spaces_by_doc[doc.Name] = key
+            if key != "verify":
+                from .commands import restore_check_view
+
+                restore_check_view(doc)  # pièce et parcours masqués pour lire le contrôle matière
         if user:
             FreeCAD.ParamGet(PARAM).SetString("Space", key)
             if not self.nav_dock.isVisible() and FreeCAD.listDocuments():

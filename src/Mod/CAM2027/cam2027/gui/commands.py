@@ -932,7 +932,40 @@ def show_material_result(proj, rep):
         marker.ViewObject.Visibility = bool(events)
     objs.append(marker)
     doc.recompute()
+    _hide_for_check(doc, [o.Name for o in objs])
     return objs
+
+
+#: objets masqués pour montrer le résultat du contrôle matière, par document (rendus à la sortie de l'espace
+#: Vérifier et exporter) ; le brut simulé dessiné sur la pièce et les parcours rendait la vue illisible
+_check_hidden = {}
+
+
+def _hide_for_check(doc, keep):
+    if not FreeCAD.GuiUp:
+        return
+    hidden = _check_hidden.setdefault(doc.Name, [])
+    for obj in doc.Objects:
+        vo = getattr(obj, "ViewObject", None)
+        if obj.Name in keep or vo is None or not getattr(vo, "Visibility", False):
+            continue
+        vo.Visibility = False
+        hidden.append(obj.Name)
+
+
+def restore_check_view(doc):
+    """Rend la pièce et les parcours masqués par le contrôle matière, masque son résultat."""
+    names = _check_hidden.pop(getattr(doc, "Name", None), None)
+    if not names or not FreeCAD.GuiUp:
+        return
+    for name in names:
+        obj = doc.getObject(name)
+        if obj is not None and obj.ViewObject is not None:
+            obj.ViewObject.Visibility = True
+    for name in ("CAM2027SimStock", "CAM2027SimGouges", "CAM2027SimCollisions"):
+        obj = doc.getObject(name)
+        if obj is not None and obj.ViewObject is not None:
+            obj.ViewObject.Visibility = False
 
 
 def material_report_text(rep):

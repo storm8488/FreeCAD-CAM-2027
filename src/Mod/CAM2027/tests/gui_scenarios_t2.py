@@ -1041,6 +1041,36 @@ def scenario_qt_messages(scenario):
     G.log("  Qt messages relayed: %s" % seen)
 
 
+def scenario_check_view(scenario):
+    """Résultat du contrôle matière lisible : pièce et parcours masqués (le brut simulé dessiné par-dessus rendait
+    la vue illisible), rendus à la sortie de l'espace Vérifier et exporter, résultat alors masqué."""
+    import Part
+    from cam2027.gui import commands, shell
+
+    doc = FreeCAD.newDocument("T2_check_view")
+    part = doc.addObject("Part::Feature", "Part")
+    part.Shape = Part.makeBox(10, 10, 5)
+    hidden_before = doc.addObject("Part::Feature", "Hidden")
+    hidden_before.Shape = Part.makeBox(1, 1, 1)
+    sim = doc.addObject("Part::Feature", "CAM2027SimStock")
+    sim.Shape = Part.makeBox(10, 10, 4)
+    doc.recompute()
+    G.pump(0.3)
+    hidden_before.ViewObject.Visibility = False
+    try:
+        commands._hide_for_check(doc, ["CAM2027SimStock"])
+        if part.ViewObject.Visibility or not sim.ViewObject.Visibility:
+            G.problem(scenario, "T2 after the material check: part shown %s, simulated stock shown %s" % (
+                part.ViewObject.Visibility, sim.ViewObject.Visibility))
+        shell.show_space("machine")
+        G.pump(0.3)
+        if not part.ViewObject.Visibility or sim.ViewObject.Visibility or hidden_before.ViewObject.Visibility:
+            G.problem(scenario, "T2 leaving Verify: part %s, simulated stock %s, object hidden by the user %s" % (
+                part.ViewObject.Visibility, sim.ViewObject.Visibility, hidden_before.ViewObject.Visibility))
+    finally:
+        FreeCAD.closeDocument(doc.Name)
+
+
 def _run(scenario, fn):
     try:
         with _StandaloneLayout(), _ModalWatch(scenario):
@@ -1061,4 +1091,5 @@ def scenarios(h, files, tmp):
         ("t2-welcome-buttons", lambda: _run("t2-welcome-buttons", lambda: scenario_welcome_buttons("t2-welcome-buttons"))),
         ("t2-task-overlay", lambda: _run("t2-task-overlay", lambda: scenario_task_overlay("t2-task-overlay"))),
         ("t2-qt-messages", lambda: _run("t2-qt-messages", lambda: scenario_qt_messages("t2-qt-messages"))),
+        ("t2-check-view", lambda: _run("t2-check-view", lambda: scenario_check_view("t2-check-view"))),
     )
