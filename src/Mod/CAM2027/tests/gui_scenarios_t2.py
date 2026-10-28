@@ -1071,6 +1071,59 @@ def scenario_check_view(scenario):
         FreeCAD.closeDocument(doc.Name)
 
 
+def scenario_task_tab_raised(scenario):
+    """Navigateur et Tâche rangés en onglets : « Régler… » (brut, machine) ou « Ajouter une opération » met l'onglet
+    Tâche devant (avant : la page s'ouvrait derrière l'onglet Navigateur, il fallait cliquer sur Tâche)."""
+    QtCore, QtGui, QtWidgets = _qt()
+    import Part
+    from cam2027.gui import addop, inspector, preparepages, shell
+    from cam2027.project.project import Project
+    from cam2027.tools.library import starter_library
+
+    s = shell.shell()
+    mw = FreeCADGui.getMainWindow()
+
+    def front_tab():
+        titles = {s.nav_dock.windowTitle(), s.insp_dock.windowTitle()}
+        for bar in mw.findChildren(QtWidgets.QTabBar):
+            texts = {bar.tabText(i) for i in range(bar.count())}
+            if titles <= texts:
+                return bar.tabText(bar.currentIndex())
+        return None
+
+    proj = Project.create("T2_tabs", starter_library())
+    FreeCADGui.ActiveDocument = FreeCADGui.getDocument(proj.doc.Name)
+    part = proj.doc.addObject("Part::Feature", "Part")
+    part.Shape = Part.makeBox(60, 40, 10)
+    proj.doc.recompute()
+    proj.create_job([part], stock={"kind": "box_margins", "xy": 2.0, "z_top": 1.0, "z_bottom": 0.0})
+    hook, inspector.page_hook = inspector.page_hook, None  # le pilote des scénarios interceptait les pages
+    try:
+        s.nav_dock.show()
+        s.insp_dock.show()
+        mw.tabifyDockWidget(s.nav_dock, s.insp_dock)
+        G.pump(0.3)
+        if front_tab() is None:
+            G.problem(scenario, "T2 setup: Navigator and Task not tabbed")
+            return
+        for name, opener in (("stock", lambda: preparepages.open_stock(proj)),
+                             ("machine", lambda: preparepages.open_machine(proj)),
+                             ("add operation", lambda: addop.open_page(proj))):
+            s.inspector.release()
+            s.nav_dock.show()
+            s.nav_dock.raise_()
+            G.pump(0.3)
+            opener()
+            G.pump(0.3)
+            if front_tab() != s.insp_dock.windowTitle():
+                G.problem(scenario, "T2 %s page opened behind the %s tab" % (name, front_tab()))
+        s.inspector.release()
+    finally:
+        inspector.page_hook = hook
+        FreeCAD.closeDocument(proj.doc.Name)
+        G.pump(0.3)
+
+
 def _run(scenario, fn):
     try:
         with _StandaloneLayout(), _ModalWatch(scenario):
@@ -1092,4 +1145,5 @@ def scenarios(h, files, tmp):
         ("t2-task-overlay", lambda: _run("t2-task-overlay", lambda: scenario_task_overlay("t2-task-overlay"))),
         ("t2-qt-messages", lambda: _run("t2-qt-messages", lambda: scenario_qt_messages("t2-qt-messages"))),
         ("t2-check-view", lambda: _run("t2-check-view", lambda: scenario_check_view("t2-check-view"))),
+        ("t2-task-tab", lambda: _run("t2-task-tab", lambda: scenario_task_tab_raised("t2-task-tab"))),
     )

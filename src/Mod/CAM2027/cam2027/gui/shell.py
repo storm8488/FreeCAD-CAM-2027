@@ -270,6 +270,7 @@ class Shell(QtCore.QObject):
         """Une tâche s'ouvre : le panneau contextuel se montre (et, en fenêtre étroite, prend la place du navigateur)."""
         if not self.insp_dock.isVisible():
             self.insp_dock.show()
+        self.insp_dock.raise_()  # panneaux rangés en onglets : l'onglet Tâche passe devant le Navigateur
         try:
             self.mw.resizeDocks([self.insp_dock], [INSPECTOR_WIDTH], QtCore.Qt.Horizontal)
         except Exception:
