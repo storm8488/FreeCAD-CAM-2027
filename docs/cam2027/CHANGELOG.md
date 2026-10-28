@@ -2,6 +2,8 @@
 
 ## Non publié
 
+- **[N5]** Import DXF : une seule étape d'annulation (T2-9). Le post-traitement DXF de FreeCAD ouvrait sa propre
+  transaction au milieu de l'import : deux Ctrl+Z, et les traits réunis après coup restaient hors de toute étape.
 - **[C]** Bibliothèque d'outils en **fenêtre libre**, comme Aspire : non modale (la vue 3D et le panneau restent
   utilisables), au-dessus de Fraiz, déplaçable et redimensionnable, sa taille et sa place gardées d'une fois sur
   l'autre ; outils rangés en **arbre par type** (numéro T, Ø, longueur de coupe, dents), recherche, fiche et

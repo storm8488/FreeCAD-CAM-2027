@@ -13,6 +13,7 @@ Formats et état :
 - BRep / FCStd : via ``Part`` / ``FreeCAD.openDocument`` (copie des objets).
 """
 
+import contextlib
 import os
 
 import FreeCAD
@@ -89,6 +90,48 @@ def join_line_chains(doc, objects):
     return out
 
 
+class _NoTransactionDocument(object):
+    """Document vu par le post-traitement DXF de Draft : ses transactions sont ignorées (l'import est déjà une
+    étape d'annulation de Fraiz), tout le reste est le vrai document."""
+
+    def __init__(self, doc):
+        self._doc = doc
+
+    def openTransaction(self, *_args):
+        return 0
+
+    def commitTransaction(self):
+        pass
+
+    def abortTransaction(self):
+        pass
+
+    def __getattr__(self, name):
+        return getattr(self._doc, name)
+
+
+@contextlib.contextmanager
+def _draft_without_transactions(import_dxf):
+    """T2-9 : ``DxfDraftPostProcessor.run`` (FreeCAD 1.1) ouvre sa propre transaction « DXF Post-processing »,
+    ce qui ferme celle de l'import : deux étapes d'annulation, et ce qui est fait ensuite (traits réunis,
+    calques) hors de toute étape. Le temps de l'import, le post-traitement travaille sur un document dont
+    les transactions sont neutres (version sans post-traitement : rien à faire)."""
+    cls = getattr(import_dxf, "DxfDraftPostProcessor", None)
+    if cls is None or not isinstance(cls, type):
+        yield
+        return
+
+    class _Quiet(cls):
+        def __init__(self, doc, *args, **kwargs):
+            cls.__init__(self, _NoTransactionDocument(doc), *args, **kwargs)
+
+    import_dxf.DxfDraftPostProcessor = _Quiet
+    try:
+        yield
+    finally:
+        import_dxf.DxfDraftPostProcessor = cls
+
+
 def import_file(doc, path, label=None, matrix=None, keep_above_z=None):
     """Importe ``path`` dans ``doc``. ``matrix`` (FreeCAD.Matrix) : placement du modèle dans le brut, appliqué
     aux maillages avant leur conversion et aux formes des solides ; ``keep_above_z`` : ce qui est sous ce plan
@@ -133,7 +176,8 @@ def import_file(doc, path, label=None, matrix=None, keep_above_z=None):
                 shown = grp.GetBool("dxfShowDialog", True)
                 grp.SetBool("dxfShowDialog", False)
                 try:
-                    importDXF.insert(path, doc.Name)
+                    with _draft_without_transactions(importDXF):
+                        importDXF.insert(path, doc.Name)
                 finally:
                     grp.SetBool("dxfShowDialog", shown)
             else:
