@@ -205,6 +205,13 @@ class ImportModel(_Base):
         if os.path.splitext(path)[1].lower() in relief.IMAGE_EXTENSIONS:
             import_relief_dialog(proj, path)  # une image devient un relief 3D
             return
+        from ..project import modelplace
+
+        if modelplace.is_model_file(path) and proj.has_stock():
+            from . import importpage
+
+            importpage.open_import(proj, path)  # [B] brut d'abord : Transformer puis Position, dans le brut
+            return
         try:
             with busy(tr("Importing {file}...", file=os.path.basename(path))) as b:
                 res = proj.import_model(path)

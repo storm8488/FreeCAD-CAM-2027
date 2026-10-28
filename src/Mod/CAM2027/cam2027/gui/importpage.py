@@ -1,0 +1,582 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+"""[B] Page « Importer un modèle 3D » quand le brut existe : deux étapes dans le panneau contextuel.
+
+1. **Transformer** : orientation initiale (la face du modèle qui regarde vers le haut), rotation autour de Z,
+   taille X / Y / Z (proportions gardées, Appliquer), unités, centrage dans le brut.
+2. **Position** : profondeur du plan zéro sous le dessus du brut (curseur + valeur), rejet de ce qui est sous le
+   plan zéro, dépassements du brut montrés en rouge ; Retour / Importer / Annuler.
+
+Rien n'entre dans le document avant « Importer » : l'aperçu est un nœud Coin posé dans la vue 3D (matrice du
+placement, plan de coupe pour le rejet), retiré à la fermeture de la page. Le calcul est dans
+``project/modelplace.py`` ; l'import placé et l'ajout au job dans ``Project.place_model``."""
+
+import os
+
+import FreeCAD
+import FreeCADGui
+
+from .qt import QtCore, QtWidgets
+from ..i18n import tr, tr_msg
+from ..project import modelplace, undo
+from . import theme
+from .inspector import Page
+
+INCH = modelplace.INCH
+#: positions du curseur de profondeur par millimètre
+SLIDER_STEPS = 10
+
+_previews = set()  # aperçus posés dans une vue 3D (les scénarios vérifient qu'il n'en reste aucun)
+
+
+def active_previews():
+    return [p for p in _previews if p.attached]
+
+
+class _Preview(object):
+    """Maillage du modèle dans la vue 3D : transformation = matrice du placement ; plan de coupe (rejet sous le
+    plan zéro) ; dépassements du brut en rouge (coordonnées du projet)."""
+
+    def __init__(self, doc, mesh):
+        from pivy import coin
+
+        self.coin = coin
+        self.attached = False
+        self.graph = None
+        view = None
+        gdoc = FreeCADGui.getDocument(doc.Name) if FreeCAD.GuiUp else None
+        if gdoc is not None:
+            try:
+                views = gdoc.mdiViewsOfType("Gui::View3DInventor")
+                view = views[0] if views else None
+            except Exception:
+                view = None
+        self.root = coin.SoSeparator()
+        self.clip_switch = coin.SoSwitch()
+        self.clip = coin.SoClipPlane()
+        self.clip_switch.addChild(self.clip)
+        self.clip_switch.whichChild = coin.SO_SWITCH_NONE
+        self.root.addChild(self.clip_switch)
+        model = coin.SoSeparator()
+        self.xf = coin.SoMatrixTransform()
+        model.addChild(self.xf)
+        model.addChild(self._faces(mesh, (0.30, 0.62, 0.90), 0.15))
+        self.root.addChild(model)
+        self.over = coin.SoSeparator()
+        self.root.addChild(self.over)
+        self.view = view
+        if view is not None:
+            self.graph = view.getSceneGraph()
+            self.graph.addChild(self.root)
+            self.attached = True
+            _previews.add(self)
+
+    def fit(self):
+        """Brut et aperçu dans la vue (le modèle du fichier peut être loin du brut avant le placement)."""
+        if self.attached:
+            try:
+                self.view.fitAll()
+            except Exception:
+                pass
+
+    def _faces(self, mesh, color, transparency):
+        coin = self.coin
+        sep = coin.SoSeparator()
+        hints = coin.SoShapeHints()
+        hints.vertexOrdering = coin.SoShapeHints.COUNTERCLOCKWISE
+        hints.shapeType = coin.SoShapeHints.UNKNOWN_SHAPE_TYPE
+        sep.addChild(hints)
+        mat = coin.SoMaterial()
+        mat.diffuseColor.setValue(*color)
+        mat.transparency.setValue(transparency)
+        sep.addChild(mat)
+        points, facets = mesh.Topology
+        coords = coin.SoCoordinate3()
+        coords.point.setValues(0, len(points), [(p.x, p.y, p.z) for p in points])
+        sep.addChild(coords)
+        faces = coin.SoIndexedFaceSet()
+        index = []
+        for a, b, c in facets:
+            index.extend((a, b, c, -1))
+        faces.coordIndex.setValues(0, len(index), index)
+        sep.addChild(faces)
+        return sep
+
+    def set_matrix(self, m):
+        a = m.A  # FreeCAD : p' = M p (lignes) ; Coin : vecteurs lignes, matrice transposée
+        self.xf.matrix.setValue(self.coin.SbMatrix(*[a[r * 4 + c] for c in range(4) for r in range(4)]))
+
+    def set_clip(self, z):
+        if z is None:
+            self.clip_switch.whichChild = self.coin.SO_SWITCH_NONE
+            return
+        self.clip.plane.setValue(self.coin.SbPlane(self.coin.SbVec3f(0, 0, 1), float(z)))  # garde le dessus
+        self.clip_switch.whichChild = 0
+
+    def set_overflow(self, mesh):
+        self.over.removeAllChildren()
+        if mesh is not None and mesh.CountFacets:
+            self.over.addChild(self._faces(mesh, (0.92, 0.20, 0.18), 0.0))
+
+    def remove(self):
+        if self.attached and self.graph is not None:
+            try:
+                self.graph.removeChild(self.root)
+            except Exception:
+                pass
+        self.attached = False
+        _previews.discard(self)
+
+
+def _section(text, icon_name):
+    """Titre de bloc : pictogramme + libellé."""
+    row = QtWidgets.QWidget()
+    lay = QtWidgets.QHBoxLayout(row)
+    lay.setContentsMargins(0, 8, 0, 2)
+    lay.setSpacing(6)
+    pic = QtWidgets.QLabel()
+    try:
+        size = row.fontMetrics().height()
+        pic.setPixmap(theme.icon(icon_name).pixmap(size, size))
+    except Exception:
+        pass
+    lay.addWidget(pic)
+    label = QtWidgets.QLabel(text)
+    theme.set_role(label, "section")
+    lay.addWidget(label, 1)
+    return row
+
+
+def _muted(text):
+    label = QtWidgets.QLabel(text)
+    label.setWordWrap(True)
+    theme.set_role(label, "muted")
+    return label
+
+
+class ImportPage(Page):
+    """Transformer puis Position ; « Importer » (ou Entrée sur la page Position) importe le modèle placé."""
+
+    def __init__(self, proj, path, box, mesh, parent=None):
+        super(ImportPage, self).__init__(tr("Import a 3D model"), parent)
+        self.proj, self.path, self.box, self.mesh = proj, path, box, mesh
+        self.stock = proj.stock_bounds()
+        self.orientation = "top"
+        self.rotate_z = 0
+        self.scale = (1.0, 1.0, 1.0)
+        self.depth = None  # None : dessus affleurant (suit l'orientation et la taille)
+        self.step = 0
+        self._busy = False
+        self.preview = None
+        self._over_timer = QtCore.QTimer(self)
+        self._over_timer.setSingleShot(True)
+        self._over_timer.setInterval(150)
+        self._over_timer.timeout.connect(self._update_overflow)
+
+        self.stack = QtWidgets.QStackedWidget()
+        self.outer.addWidget(self.stack, 1)
+        self.stack.addWidget(self._transform_page())
+        self.stack.addWidget(self._position_page())
+        self.add_buttons(tr("Position >"), tr("Cancel"), extra=((tr("< Back"), self.go_back),))
+        self.back_button = self.extra_buttons[tr("< Back")]
+        self.primary_button.clicked.disconnect()
+        self.primary_button.clicked.connect(self._primary)
+        theme.apply(self)
+        try:
+            self.preview = _Preview(proj.doc, mesh)
+        except Exception as exc:  # pas de vue 3D (console) : la page marche sans aperçu
+            FreeCAD.Console.PrintWarning("CAM2027: import preview unavailable: %s\n" % exc)
+        self._show_step(0)
+        self._refresh()
+        if self.preview is not None:
+            self.preview.fit()
+
+    # -- construction -----------------------------------------------------------------------------------
+
+    def _scrolled(self):
+        body = QtWidgets.QWidget()
+        area = QtWidgets.QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QtWidgets.QFrame.NoFrame)
+        area.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        area.setWidget(body)
+        lay = QtWidgets.QVBoxLayout(body)
+        lay.setContentsMargins(10, 4, 10, 8)
+        lay.setSpacing(4)
+        return area, lay
+
+    def _transform_page(self):
+        area, lay = self._scrolled()
+        head = QtWidgets.QLabel(tr("Step 1 of 2: transform the model"))
+        head.setWordWrap(True)
+        lay.addWidget(head)
+        lay.addWidget(_muted(tr("File: {file}", file=os.path.basename(self.path))))
+
+        lay.addWidget(_section(tr("Initial orientation"), "std-views"))
+        lay.addWidget(_muted(tr("Which side of the model faces up.")))
+        grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(12)
+        self.orient_group = QtWidgets.QButtonGroup(self)
+        self.orient_buttons = {}
+        labels = {"top": tr("Top"), "bottom": tr("Bottom"), "front": tr("Front"), "back": tr("Back"),
+                  "left": tr("Left"), "right": tr("Right")}
+        for i, name in enumerate(modelplace.ORIENTATION_ORDER):
+            b = QtWidgets.QRadioButton(labels[name])
+            self.orient_group.addButton(b)
+            self.orient_buttons[name] = b
+            grid.addWidget(b, i // 2, i % 2)
+            b.toggled.connect(lambda on, n=name: on and self._set_orientation(n))
+        self.orient_buttons["top"].setChecked(True)
+        lay.addLayout(grid)
+
+        lay.addWidget(_section(tr("Rotation about Z"), "std-refresh"))
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(6)
+        self.rot_group = QtWidgets.QButtonGroup(self)
+        self.rot_buttons = {}
+        for angle in modelplace.ROTATIONS_Z:
+            b = QtWidgets.QRadioButton("%+d°" % angle if angle else "0°")
+            self.rot_group.addButton(b)
+            self.rot_buttons[angle] = b
+            row.addWidget(b)
+            b.toggled.connect(lambda on, a=angle: on and self._set_rotation(a))
+        row.addStretch(1)
+        self.rot_buttons[0].setChecked(True)
+        lay.addLayout(row)
+
+        lay.addWidget(_section(tr("Model size"), "measure"))
+        form = QtWidgets.QFormLayout()
+        form.setFieldGrowthPolicy(QtWidgets.QFormLayout.ExpandingFieldsGrow)
+        self.size_spins = []
+        for axis in ("X", "Y", "Z"):
+            s = QtWidgets.QDoubleSpinBox()
+            s.setRange(0.0, 100000.0)
+            s.setKeyboardTracking(False)
+            s.valueChanged.connect(lambda v, i=len(self.size_spins): self._size_edited(i, v))
+            form.addRow(tr("Size {axis}", axis=axis), s)
+            self.size_spins.append(s)
+        self.keep_ratio = QtWidgets.QCheckBox(tr("Keep proportions"))
+        self.keep_ratio.setChecked(True)
+        form.addRow(self.keep_ratio)
+        self.apply_size_button = QtWidgets.QPushButton(tr("Apply the size"))
+        self.apply_size_button.clicked.connect(self.apply_size)
+        form.addRow(self.apply_size_button)
+        units = QtWidgets.QHBoxLayout()
+        self.unit_mm = QtWidgets.QRadioButton(tr("mm"))
+        self.unit_in = QtWidgets.QRadioButton(tr("inches"))
+        self.unit_mm.setChecked(True)
+        group = QtWidgets.QButtonGroup(self)
+        group.addButton(self.unit_mm)
+        group.addButton(self.unit_in)
+        units.addWidget(self.unit_mm)
+        units.addWidget(self.unit_in)
+        units.addStretch(1)
+        # le bouton qui devient coché : l'autre se décoche avant, quand l'unité n'a pas encore changé
+        self.unit_mm.toggled.connect(lambda on: on and self._units_changed(INCH))
+        self.unit_in.toggled.connect(lambda on: on and self._units_changed(1.0))
+        form.addRow(tr("Units"), units)
+        lay.addLayout(form)
+        self.center_check = QtWidgets.QCheckBox(tr("Centre the model in the stock"))
+        self.center_check.setChecked(True)
+        self.center_check.toggled.connect(lambda _on: self._refresh())
+        lay.addWidget(self.center_check)
+        self.transform_info = _muted("")
+        lay.addWidget(self.transform_info)
+        lay.addStretch(1)
+        return area
+
+    def _position_page(self):
+        area, lay = self._scrolled()
+        head = QtWidgets.QLabel(tr("Step 2 of 2: position in the stock"))
+        head.setWordWrap(True)
+        lay.addWidget(head)
+        lay.addWidget(_section(tr("Depth below the stock top"), "stock"))
+        lay.addWidget(_muted(tr("The model's zero plane (its Z 0, or its bottom when it lies above Z 0) is placed this deep under the stock top.")))
+        row = QtWidgets.QHBoxLayout()
+        self.depth_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.depth_slider.valueChanged.connect(self._slider_moved)
+        row.addWidget(self.depth_slider, 1)
+        self.depth_spin = QtWidgets.QDoubleSpinBox()
+        self.depth_spin.setRange(-10000.0, 10000.0)
+        self.depth_spin.setKeyboardTracking(False)
+        self.depth_spin.valueChanged.connect(self._depth_edited)
+        row.addWidget(self.depth_spin)
+        lay.addLayout(row)
+        self.flush_button = QtWidgets.QPushButton(tr("Model top flush with the stock top"))
+        self.flush_button.clicked.connect(self._flush)
+        lay.addWidget(self.flush_button)
+
+        lay.addWidget(_section(tr("Zero plane"), "origin"))
+        self.discard_check = QtWidgets.QCheckBox(tr("Discard what is below the zero plane"))
+        self.discard_check.toggled.connect(lambda _on: self._refresh())
+        lay.addWidget(self.discard_check)
+
+        lay.addWidget(_section(tr("Stock"), "warning"))
+        self.overflow_check = QtWidgets.QCheckBox(tr("Show what sticks out of the stock (red)"))
+        self.overflow_check.setChecked(True)
+        self.overflow_check.toggled.connect(lambda _on: self._refresh())
+        lay.addWidget(self.overflow_check)
+        self.overflow_label = QtWidgets.QLabel()
+        self.overflow_label.setWordWrap(True)
+        lay.addWidget(self.overflow_label)
+        self.position_info = _muted("")
+        lay.addWidget(self.position_info)
+        lay.addStretch(1)
+        return area
+
+    # -- état ---------------------------------------------------------------------------------------------
+
+    def _factor(self):
+        return INCH if self.unit_in.isChecked() else 1.0
+
+    def _oriented(self):
+        return modelplace.oriented_box(self.box, self.orientation, self.rotate_z)
+
+    def spec(self):
+        """Réglages courants (ceux de ``modelplace.placement_matrix``) ; ``discard_below`` à part."""
+        return {"orientation": self.orientation, "rotate_z": self.rotate_z, "scale": self.scale,
+                "center": self.center_check.isChecked(), "depth": self.depth, "source_box": self.box}
+
+    def placement(self):
+        return modelplace.placement_matrix(self.box, self.spec(), self.stock)
+
+    def matrix(self):
+        return tuple(self.placement()[0].A)
+
+    def preview_shown(self):
+        return self.preview is not None and self.preview.attached
+
+    def slider_position(self, depth):
+        return int(round(depth * SLIDER_STEPS))
+
+    def _set_orientation(self, name):
+        self.orientation = name
+        self._refresh()
+
+    def _set_rotation(self, angle):
+        self.rotate_z = angle
+        self._refresh()
+
+    def _applied_sizes(self):
+        o = self._oriented()
+        return (o.XLength * self.scale[0], o.YLength * self.scale[1], o.ZLength * self.scale[2])
+
+    def _show_sizes(self, sizes):
+        f = self._factor()
+        suffix = " in" if f != 1.0 else " mm"
+        self._busy = True
+        try:
+            for s, v in zip(self.size_spins, sizes):
+                s.setDecimals(4 if f != 1.0 else 2)
+                s.setSuffix(suffix)
+                s.setValue(v / f)
+        finally:
+            self._busy = False
+
+    def _size_edited(self, axis, value):
+        if self._busy:
+            return
+        if self.keep_ratio.isChecked():
+            self._show_sizes(modelplace.proportional_size(self._oriented_scaled_box(), axis, value * self._factor()))
+        self.apply_size_button.setEnabled(self._pending_size())
+
+    def _oriented_scaled_box(self):
+        o = self._oriented()
+        s = self.scale
+        return FreeCAD.BoundBox(o.XMin * s[0], o.YMin * s[1], o.ZMin * s[2], o.XMax * s[0], o.YMax * s[1], o.ZMax * s[2])
+
+    def _wanted_sizes(self):
+        f = self._factor()
+        return tuple(s.value() * f for s in self.size_spins)
+
+    def _pending_size(self):
+        return any(abs(a - b) > 1e-6 * max(1.0, b) for a, b in zip(self._wanted_sizes(), self._applied_sizes()))
+
+    def apply_size(self):
+        """« Appliquer » : la taille saisie devient l'échelle du modèle (aperçu mis à jour)."""
+        from .commands import _warn
+
+        try:
+            self.scale = modelplace.scale_for_size(self._oriented(), self._wanted_sizes())
+        except Exception as exc:
+            _warn(tr_msg(exc))
+            return False
+        self._refresh()
+        return True
+
+    def _units_changed(self, previous):
+        """``previous`` : facteur de l'unité quittée (les champs l'affichent encore)."""
+        typed = tuple(s.value() * previous for s in self.size_spins)
+        pending = any(abs(a - b) > 1e-6 * max(1.0, b) for a, b in zip(typed, self._applied_sizes()))
+        self._show_sizes(typed if pending else self._applied_sizes())
+        self._show_depth()
+
+    def _show_depth(self):
+        _m, info = self.placement()
+        f = self._factor()
+        self._busy = True
+        try:
+            self.depth_spin.setSuffix(" in" if f != 1.0 else " mm")
+            self.depth_spin.setDecimals(4 if f != 1.0 else 2)
+            self.depth_spin.setValue(info["depth"] / f)
+            box = info["box"]
+            top = max(self.stock["zmax"] - self.stock["zmin"], box.ZLength, info["depth"]) * 1.25
+            self.depth_slider.setRange(self.slider_position(min(0.0, info["depth"])), self.slider_position(top))
+            self.depth_slider.setValue(self.slider_position(info["depth"]))
+        finally:
+            self._busy = False
+
+    def _slider_moved(self, value):
+        if self._busy:
+            return
+        self.depth = value / float(SLIDER_STEPS)
+        self._refresh()
+
+    def _depth_edited(self, value):
+        if self._busy:
+            return
+        self.depth = value * self._factor()
+        self._refresh()
+
+    def _flush(self):
+        self.depth = None
+        self._refresh()
+
+    def _refresh(self):
+        """Valeurs affichées et aperçu après chaque changement."""
+        if not hasattr(self, "overflow_label"):
+            return
+        self._show_sizes(self._applied_sizes())
+        self.apply_size_button.setEnabled(False)
+        self._show_depth()
+        m, info = self.placement()
+        box = info["box"]
+        unit = tr("mm")
+        self.transform_info.setText(tr("Model in the file: {x} × {y} × {z} {unit}; placed: {px} × {py} × {pz} {unit}",
+                                       x=_n(self.box.XLength), y=_n(self.box.YLength), z=_n(self.box.ZLength),
+                                       px=_n(box.XLength), py=_n(box.YLength), pz=_n(box.ZLength), unit=unit))
+        st = self.stock
+        self.position_info.setText(tr("Stock {x} × {y} × {z} {unit}, top at Z {top}. Model from Z {zmin} to Z {zmax}, zero plane at Z {zero}.",
+                                      x=_n(st["length"]), y=_n(st["width"]), z=_n(st["height"]), top=_n(st["zmax"]),
+                                      zmin=_n(box.ZMin), zmax=_n(box.ZMax), zero=_n(info["zero_z"]), unit=unit))
+        discard = self.discard_check.isChecked()
+        if discard:
+            box = FreeCAD.BoundBox(box.XMin, box.YMin, max(box.ZMin, info["zero_z"]), box.XMax, box.YMax, box.ZMax)
+        over = modelplace.overflow(box, st)
+        sides = [("%s %s" % (k.upper(), _n(v))) for k, v in over.items() if v]
+        if sides:
+            self.overflow_label.setText(tr("Sticks out of the stock ({unit}): {sides}", unit=unit, sides=", ".join(sides)))
+            theme.set_role(self.overflow_label, "warning")
+        else:
+            self.overflow_label.setText(tr("The model fits in the stock."))
+            theme.set_role(self.overflow_label, "muted")
+        if self.preview is not None:
+            self.preview.set_matrix(m)
+            self.preview.set_clip(info["zero_z"] if discard else None)
+            self._over_timer.start()
+        self._last = (m, info)
+
+    def _update_overflow(self):
+        if self.preview is None or not self.preview.attached:
+            return
+        if not self.overflow_check.isChecked() or self.step != 1:
+            self.preview.set_overflow(None)
+            return
+        m, info = self._last
+        mesh = self.mesh.copy()
+        mesh.transform(m)
+        if self.discard_check.isChecked():
+            mesh = modelplace.keep_above(mesh, info["zero_z"])
+        self.preview.set_overflow(modelplace.overflow_mesh(mesh, self.stock))
+
+    # -- étapes et boutons -----------------------------------------------------------------------------------
+
+    def _show_step(self, step):
+        self.step = step
+        self.stack.setCurrentIndex(step)
+        self.back_button.setVisible(step == 1)
+        self.primary_button.setText(tr("Import") if step == 1 else tr("Position >"))
+        keys = self.findChild(QtWidgets.QLabel, "pageKeys")
+        if keys is not None:
+            keys.setText(tr("Enter: {action} · Esc: cancel", action=self.primary_button.text()))
+        self._over_timer.start()
+
+    def _primary(self):
+        if self.step == 0:
+            self.go_next()
+        else:
+            self.accept()
+
+    def go_next(self):
+        if self._pending_size() and not self.apply_size():
+            return
+        self._show_step(1)
+
+    def go_back(self):
+        self._show_step(0)
+
+    def has_unsaved_changes(self):
+        return not self.is_done()
+
+    def accept(self):
+        if self.is_done():
+            return
+        super(ImportPage, self).accept()
+
+    def apply(self):
+        """Importe le fichier placé dans le brut et l'ajoute à la pièce du job."""
+        from .commands import busy, _after_change, _info, _warn
+
+        if self._pending_size() and not self.apply_size():
+            return False
+        spec = self.spec()
+        discard = self.discard_check.isChecked()
+        name = os.path.basename(self.path)
+        with undo.transaction(self.proj.doc, tr("Import a 3D model")):
+            try:
+                with busy(tr("Importing {file}...", file=name)) as b:
+                    res, clones, _info_place = self.proj.place_model(self.path, spec, discard_below=discard)
+            except Exception as exc:
+                _warn(tr("Import failed: {error}", error=tr_msg(exc)))
+                return False
+            if b.stopped:
+                return False
+        self._remove_preview()
+        FreeCADGui.SendMsgToActiveView("ViewFit")
+        _after_change()
+        lines = [tr("Placed in the stock: {objects}", objects=", ".join(c.Label for c in clones) or "-")]
+        lines += [tr_msg(w) for w in res.warnings]
+        if res.warnings:
+            _info("\n".join(lines))
+        return True
+
+    def _remove_preview(self):
+        self._over_timer.stop()
+        if self.preview is not None:
+            self.preview.remove()
+
+    def done(self, code):
+        self._remove_preview()
+        super(ImportPage, self).done(code)
+
+
+def _n(value):
+    """Nombre court pour les textes (mm, deux décimales au plus)."""
+    text = ("%.2f" % value).rstrip("0").rstrip(".")
+    return "0" if text in ("-0", "") else text
+
+
+def open_import(proj, path):
+    """Lit le fichier et ouvre la page ; retourne la page, ou None si le fichier est illisible."""
+    from .commands import busy, _warn
+    from . import shell
+
+    try:
+        with busy(tr("Importing {file}...", file=os.path.basename(path))) as b:
+            box, mesh = modelplace.read_source(path)
+    except Exception as exc:
+        _warn(tr("Import failed: {error}", error=tr_msg(exc)))
+        return None
+    if b.stopped:
+        return None
+    shell.show_space("prepare")
+    return shell.inspector().show_page(ImportPage(proj, path, box, mesh))

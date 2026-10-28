@@ -2,6 +2,15 @@
 
 ## Non publié
 
+- **[B]** Importer une pièce 3D (STEP, IGES, BREP, STL, OBJ, 3MF) quand le brut existe la place **dans** le brut, en
+  deux étapes du panneau : « Transformer » (face du modèle tournée vers le haut, rotation de ±90 / 180° autour de Z,
+  taille X / Y / Z avec proportions gardées et « Appliquer la taille », mm ou pouces, centrage dans le brut) puis
+  « Position » (profondeur du plan zéro sous le dessus du brut, curseur et valeur, rejet de ce qui est sous le plan
+  zéro, dépassements du brut chiffrés et montrés en rouge) ; Retour / Importer / Annuler. Aperçu en direct dans la
+  vue 3D, rien n'entre dans le projet avant « Importer ». Le modèle placé est ajouté à la pièce du job ; le brut ne
+  change pas (un brut « autour du modèle » devient une boîte de mêmes dimensions). Sans brut, l'import reste comme
+  avant.
+
 - **[T5]** Postprocesseurs `dynapath`, `rml`, `heidenhain`, `comparams` : plus de fichier parasite « - » laissé
   dans le dossier d'où Fraiz est lancé ; `dynapath` (qui ne renvoyait que « None ») donne de nouveau son programme.
 
