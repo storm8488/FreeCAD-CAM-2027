@@ -86,7 +86,7 @@ def run():
     dock_lib = panels.show_tool_library()
     QtWidgets.QApplication.processEvents()
     lib_panel = dock_lib.widget()
-    lib_panel.table.selectRow(0)
+    lib_panel.select_tool(lib_panel.tool_items()[0].data(0, QtCore.Qt.UserRole))
     QtWidgets.QApplication.processEvents()
     grab(lib_panel, "tool_library.png")
     lib_panel.tabs.setCurrentIndex(1)

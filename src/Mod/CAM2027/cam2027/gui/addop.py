@@ -92,7 +92,9 @@ class AddOperationPage(Page):
         lay.addWidget(step3)
         form = QtWidgets.QFormLayout()
         form.setFieldGrowthPolicy(QtWidgets.QFormLayout.ExpandingFieldsGrow)
-        self.asm = ToolField(self.proj)  # comme Fusion : Sélectionner… / Éditer…, outils du document en liste
+        self.asm = ToolField(self.proj)  # comme Aspire : Choisir… (bibliothèque libre) / Modifier…
+        self.asm.target = tr("the new operation")
+        self.asm.on_chosen = self._tool_chosen
         form.addRow(tr("Tool"), self.asm)
         self.tool_note = QtWidgets.QLabel()
         self.tool_note.setWordWrap(True)
@@ -138,6 +140,7 @@ class AddOperationPage(Page):
         lay.addWidget(hint)
         lay.addStretch(1)
         self.asm.changed.connect(self._fill_presets)
+        self.preset.currentIndexChanged.connect(lambda _i: setattr(self.asm, "preset_id", self.preset.currentData()))
         self.add_buttons(tr("Create the operation"), tr("Cancel"))
         self._opsmod = opsmod
         first = families.FAMILIES[0][0]
@@ -220,6 +223,16 @@ class AddOperationPage(Page):
             self.engine.setCurrentIndex(self.engine.findData(kind))
         return self.kind == kind
 
+    def _tool_chosen(self, preset_id):
+        """« Choisir » dans la bibliothèque : l'outil est déjà dans le champ, le préréglage est repris ici ;
+        l'opération est créée par « Créer l'opération »."""
+        if self.is_done():
+            return False, tr("The operation panel was closed: choose a tool from its Tool block again.")
+        idx = self.preset.findData(preset_id)
+        if idx >= 0:
+            self.preset.setCurrentIndex(idx)
+        return True, tr("{tool} chosen for the new operation: click Create the operation.", tool=self.asm.tool().name)
+
     def _fill_presets(self):
         self.preset.clear()
         tool = self.asm.tool()
@@ -227,7 +240,7 @@ class AddOperationPage(Page):
         if tool is not None:
             for p in tool.presets:
                 self.preset.addItem(preset_label(p), p.id)
-        self.tool_note.setText("" if ok else tr("No tool of the right type for this strategy: click Select... to choose one or create a new one."))
+        self.tool_note.setText("" if ok else tr("No tool of the right type for this strategy: click Choose... to choose one or create a new one."))
         self.tool_note.setVisible(not ok)
 
     # -- création ------------------------------------------------------------------------------------
@@ -236,7 +249,7 @@ class AddOperationPage(Page):
         from . import commands
 
         if self.asm.currentData() is None or self.preset.currentData() is None:
-            commands._warn(tr("No tool of the right type for this strategy: click Select... to choose one or create a new one."))
+            commands._warn(tr("No tool of the right type for this strategy: click Choose... to choose one or create a new one."))
             return False
         index_deg = self.index.value() if self.index.isEnabled() and self.index.value() > self.index.minimum() else None
         with undo.transaction(self.proj.doc, tr("Add operation")):

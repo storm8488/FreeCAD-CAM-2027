@@ -91,11 +91,24 @@ TOOL_TYPE_ICONS = {
 
 
 class ToolLibraryPanel(QtWidgets.QWidget):
+    """Bibliothèque d'outils : arbre des outils par type, recherche, fiche (outil, données de coupe, porte-outil)
+    et dessin. Pour choisir l'outil d'une opération (``set_pick``), les outils non adaptés à la stratégie sont
+    masqués (case à cocher) et ceux qui ne sont que dans le projet ouvert sont montrés en italique."""
+
+    #: outil affiché changé (ou ses préréglages) : la fenêtre met à jour son choix de préréglage
+    current_changed = QtCore.Signal()
+    #: double clic sur un outil (la fenêtre de choix le prend pour « Choisir »)
+    tool_activated = QtCore.Signal()
+
+    TREE_COLUMNS = ("Name", "T", "D (mm)", "Lc (mm)", "z", "Material", "★")
+
     def __init__(self, parent=None):
         super(ToolLibraryPanel, self).__init__(parent)
         self.lib = state.library()
         self.current = None
         self._building = False
+        self.fits = None  # filtre de la stratégie (choix pour une opération)
+        self.extra_lib = None  # instantané du projet : outils absents de la bibliothèque de l'utilisateur
         self._build()
         self.refresh_list()
 
@@ -114,30 +127,31 @@ class ToolLibraryPanel(QtWidgets.QWidget):
         filt = QtWidgets.QHBoxLayout()
         self.search = QtWidgets.QLineEdit()
         self.search.setPlaceholderText(tr("Search (name, vendor, diameter...)"))
+        self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.refresh_list)
-        filt.addWidget(self.search)
-        self.type_filter = QtWidgets.QComboBox()
-        self.type_filter.addItem(tr("All types"), None)
-        for key, (label, _f) in TOOL_TYPES.items():
-            self.type_filter.addItem(tr(label), key)
-        self.type_filter.currentIndexChanged.connect(self.refresh_list)
-        filt.addWidget(self.type_filter)
+        filt.addWidget(self.search, 1)
         self.fav_only = QtWidgets.QCheckBox(tr("Favorites"))
         self.fav_only.toggled.connect(self.refresh_list)
         filt.addWidget(self.fav_only)
         ll.addLayout(filt)
-        self.table = QtWidgets.QTableWidget(0, 8)
-        self.table.setHorizontalHeaderLabels(["★", "T", tr("Name"), tr("Type"), "D (mm)", "Lc (mm)", "z", tr("Material")])
-        self.table.horizontalHeaderItem(5).setToolTip(tr("Flute length (mm)"))
-        self.table.horizontalHeaderItem(1).setToolTip(tr("Tool number of the first assembly (output data)"))
-        self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
-        self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
-        self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.verticalHeader().setVisible(False)
-        self.table.itemSelectionChanged.connect(self.on_select)
-        self.table.horizontalHeader().setSortIndicator(1, QtCore.Qt.AscendingOrder)  # tri par numéro T
-        ll.addWidget(self.table)
+        self.only_fitting = QtWidgets.QCheckBox(tr("Only tools suited to the strategy"))
+        self.only_fitting.setChecked(True)
+        self.only_fitting.setVisible(False)
+        self.only_fitting.toggled.connect(self.refresh_list)
+        ll.addWidget(self.only_fitting)
+        # comme Aspire : un dossier par type d'outil, les outils dedans (numéro T, Ø, longueur de coupe, dents)
+        self.tree = QtWidgets.QTreeWidget()
+        self.tree.setColumnCount(len(self.TREE_COLUMNS))
+        self.tree.setHeaderLabels([tr(c) if c in ("Name", "Material") else c for c in self.TREE_COLUMNS])
+        self.tree.headerItem().setToolTip(1, tr("Tool number of the first assembly (output data)"))
+        self.tree.headerItem().setToolTip(3, tr("Flute length (mm)"))
+        self.tree.headerItem().setToolTip(4, tr("Number of flutes"))
+        self.tree.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
+        self.tree.setUniformRowHeights(True)
+        self.tree.setAlternatingRowColors(True)
+        self.tree.itemSelectionChanged.connect(self.on_select)
+        self.tree.itemDoubleClicked.connect(lambda item, _c: self.tool_activated.emit() if self._tool_id(item) else None)
+        ll.addWidget(self.tree)
         # actions principales visibles (texte + icône), le reste dans deux menus : lisible à 1280 px
         row1 = QtWidgets.QHBoxLayout()
         for label, slot, icon_name in ((tr("New"), self.new_tool, "new-project"),
@@ -173,6 +187,7 @@ class ToolLibraryPanel(QtWidgets.QWidget):
             self.menus[key] = menu
         ll.addLayout(row2)
         self.status = QtWidgets.QLabel()
+        self.status.setWordWrap(True)  # « Bibliothèque enregistrée : <chemin> » n'élargit pas la fenêtre
         ll.addWidget(self.status)
         splitter.addWidget(left)
 
@@ -373,55 +388,121 @@ class ToolLibraryPanel(QtWidgets.QWidget):
 
     # -- liste ------------------------------------------------------------
 
+    def set_pick(self, fits=None, extra_lib=None):
+        """Choix de l'outil d'une opération (``fits`` : filtre de la stratégie, ``extra_lib`` : instantané du
+        projet) ou, sans argument, bibliothèque seule."""
+        self.fits = fits
+        self.extra_lib = extra_lib
+        self.only_fitting.setVisible(fits is not None)
+        self.refresh_list()
+
+    def listed_tools(self):
+        """``[(outil, depuis le projet seulement)]`` montrés avec la recherche et les filtres actuels."""
+        text = self.search.text()
+        fav = self.fav_only.isChecked()
+        out = [(t, False) for t in self.lib.search(text, favorites_only=fav)]
+        if self.extra_lib is not None:
+            from .toolpicker import tool_key
+
+            mine = {tool_key(t) for t in self.lib.tools.values()}  # le même outil sous un autre identifiant
+            out += [(t, True) for t in self.extra_lib.search(text, favorites_only=fav)
+                    if t.id not in self.lib.tools and tool_key(t) not in mine]
+        if self.fits is not None and self.only_fitting.isChecked():
+            out = [(t, extra) for t, extra in out if self.fits(t)]
+        return out
+
+    def _number(self, tool, extra):
+        lib = self.extra_lib if extra else self.lib
+        numbers = sorted(a.output.tool_number for a in lib.assemblies_for_tool(tool.id))
+        return numbers[0] if numbers else None
+
     def refresh_list(self, *_args):
-        tools = self.lib.search(self.search.text(), tool_type=self.type_filter.currentData(),
-                                favorites_only=self.fav_only.isChecked())
         self._building = True
-        self.table.setSortingEnabled(False)
-        self.table.setRowCount(len(tools))
-        for row, t in enumerate(tools):
-            numbers = sorted(a.output.tool_number for a in self.lib.assemblies_for_tool(t.id))
-            items = ["★" if t.favorite else "", numbers[0] if numbers else None, t.name, tr(t.type_label()),
-                     t.geometry.diameter, t.geometry.flute_length, t.flute_count, t.material]
-            for col, value in enumerate(items):
-                item = QtWidgets.QTableWidgetItem()
-                if isinstance(value, (int, float)) and not isinstance(value, bool):
-                    item.setData(QtCore.Qt.DisplayRole, value)  # tri numérique
-                    item.setTextAlignment(int(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter))
-                else:
-                    item.setText(value or "")
-                item.setData(QtCore.Qt.UserRole, t.id)
-                if col == 2:
-                    item.setIcon(theme.icon(TOOL_TYPE_ICONS.get(t.tool_type, "endmill-flat")))
-                self.table.setItem(row, col, item)
-        self.table.setSortingEnabled(True)
-        self.table.resizeColumnsToContents()
+        self.tree.clear()
+        listed = self.listed_tools()
+        for key in TOOL_TYPES:
+            members = [(t, extra) for t, extra in listed if t.tool_type == key]
+            if not members:
+                continue
+            group = QtWidgets.QTreeWidgetItem([tr(TOOL_TYPES[key][0]) + "  (%d)" % len(members)])
+            group.setFlags(QtCore.Qt.ItemIsEnabled)  # dossier : ni sélectionnable ni outil
+            group.setIcon(0, theme.icon(TOOL_TYPE_ICONS.get(key, "endmill-flat")))
+            font = group.font(0)
+            font.setBold(True)
+            group.setFont(0, font)
+            self.tree.addTopLevelItem(group)
+            group.setFirstColumnSpanned(True)
+            group.setExpanded(True)
+            members.sort(key=lambda m: (self._number(*m) or 9999, m[0].geometry.diameter, m[0].name.lower()))
+            for t, extra in members:
+                number = self._number(t, extra)
+                g = t.geometry
+                cells = (t.name, "T%d" % number if number else "", "%.4g" % g.diameter,
+                         "%.4g" % g.flute_length if g.flute_length else "", str(t.flute_count), t.material or "",
+                         "★" if t.favorite else "")
+                item = QtWidgets.QTreeWidgetItem(list(cells))
+                item.setData(0, QtCore.Qt.UserRole, t.id)
+                for col in range(1, 5):
+                    item.setTextAlignment(col, int(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter))
+                if extra:
+                    font = item.font(0)
+                    font.setItalic(True)
+                    item.setFont(0, font)
+                    item.setToolTip(0, tr("Only in this project (not in your library)"))
+                group.addChild(item)
+        for col in range(1, self.tree.columnCount()):
+            self.tree.resizeColumnToContents(col)
+        self.tree.setColumnWidth(0, self.tree.fontMetrics().horizontalAdvance("M") * 16)
         self._building = False
         s = self.lib.summary()
         self.status.setText(tr("{tools} tools, {holders} holders, {assemblies} assemblies - revision {rev}",
                                tools=s["tools"], holders=s["holders"], assemblies=s["assemblies"], rev=self.lib.revision))
-        if self.current and self.current.id in self.lib.tools:
-            for row in range(self.table.rowCount()):
-                if self.table.item(row, 2).data(QtCore.Qt.UserRole) == self.current.id:
-                    self.table.selectRow(row)
-                    break
+        item = self.tool_item(self.current.id) if self.current is not None else None
+        if item is not None:
+            self._building = True
+            self.tree.setCurrentItem(item)
+            self._building = False
+            self.tree.scrollToItem(item)
+
+    @staticmethod
+    def _tool_id(item):
+        return item.data(0, QtCore.Qt.UserRole) if item is not None else None
+
+    def tool_items(self):
+        """Lignes d'outil de l'arbre, dans l'ordre affiché."""
+        out = []
+        for i in range(self.tree.topLevelItemCount()):
+            group = self.tree.topLevelItem(i)
+            out += [group.child(j) for j in range(group.childCount())]
+        return out
+
+    def tool_item(self, tool_id):
+        return next((it for it in self.tool_items() if self._tool_id(it) == tool_id), None)
+
+    def select_tool(self, tool_id):
+        """Sélectionne l'outil dans l'arbre (et l'ouvre dans la fiche) ; False s'il n'est pas listé."""
+        item = self.tool_item(tool_id)
+        if item is None:
+            return False
+        self.tree.clearSelection()
+        self.tree.setCurrentItem(item)
+        self.tree.scrollToItem(item)
+        return True
 
     def show_tool(self, tool_id):
-        """Ouvre l'outil ``tool_id`` dans la fiche (bouton « Éditer… » d'une opération)."""
-        if tool_id not in self.lib.tools:
+        """Ouvre l'outil ``tool_id`` dans la fiche (bouton « Modifier… » d'une opération)."""
+        lib = self.lib if tool_id in self.lib.tools else self.extra_lib
+        if lib is None or tool_id not in lib.tools:
             return
         self.search.clear()
-        self.type_filter.setCurrentIndex(0)
-        self.current = self.lib.tool(tool_id)
+        self.fav_only.setChecked(False)
+        self.only_fitting.setChecked(False)  # l'outil de l'opération est montré même s'il ne convient plus
+        self.current = lib.tool(tool_id)
         self.refresh_list()
         self.load_tool(self.current)
 
     def selected_ids(self):
-        ids = []
-        for item in self.table.selectedItems():
-            if item.column() == 1:
-                ids.append(item.data(QtCore.Qt.UserRole))
-        return ids
+        return [tid for tid in (self._tool_id(it) for it in self.tree.selectedItems()) if tid]
 
     def on_select(self):
         if self._building:
@@ -429,8 +510,13 @@ class ToolLibraryPanel(QtWidgets.QWidget):
         ids = self.selected_ids()
         if not ids:
             return
-        self.current = self.lib.tool(ids[0])
+        tid = ids[0]
+        self.current = self.lib.tool(tid) if tid in self.lib.tools else self.extra_lib.tool(tid)
         self.load_tool(self.current)
+
+    def is_editable(self):
+        """L'outil affiché est dans la bibliothèque de l'utilisateur (un outil du projet seul se lit seulement)."""
+        return self.current is not None and self.current.id in self.lib.tools
 
     # -- fiche outil --------------------------------------------------------
 
@@ -457,6 +543,8 @@ class ToolLibraryPanel(QtWidgets.QWidget):
                 wdg.setValue(float(v) if v is not None else 0.0)
         self._building = False
         self.on_type_changed()
+        for i in range(self.tabs.count()):
+            self.tabs.widget(i).widget().setEnabled(self.is_editable())
         self.load_presets(tool)
         self.load_assemblies(tool)
         self.update_preview()
@@ -574,6 +662,7 @@ class ToolLibraryPanel(QtWidgets.QWidget):
             _warn(tr_msg(exc))
         self.current = None
         self.refresh_list()
+        self.current_changed.emit()
 
     def toggle_favorite(self):
         for tid in self.selected_ids():
@@ -630,6 +719,7 @@ class ToolLibraryPanel(QtWidgets.QWidget):
             self.preset_list.setCurrentRow(0)
         else:
             self.p_resolved.setText("")
+        self.current_changed.emit()
 
     def current_preset(self):
         row = self.preset_list.currentRow()
@@ -896,6 +986,7 @@ class ToolLibraryPanel(QtWidgets.QWidget):
         self.lib = lib
         self.current = None
         self.refresh_list()
+        self.current_changed.emit()
 
 
 def _seconds(cycle_time):
@@ -946,6 +1037,8 @@ def restyle_all():
     for dock in list(_docks.values()):
         if _is_alive(dock) and dock.widget() is not None:
             theme.apply(dock.widget())
+    if tool_library_window() is not None:
+        theme.apply(tool_library_window())
     from . import shell
 
     if shell._shell is not None:
@@ -953,8 +1046,227 @@ def restyle_all():
     refresh_project_panel()
 
 
-def show_tool_library():
-    return _dock("ToolLibrary", tr("Fraiz tool library"), ToolLibraryPanel, QtCore.Qt.BottomDockWidgetArea)
+_LIBRARY_PARAM = "User parameter:BaseApp/Preferences/CAM2027"
+_LIBRARY_GEOMETRY = "ToolLibraryGeometry"
+
+
+def tool_summary(tool, number=None):
+    """Cotes de l'outil sur une ligne : « T3 - Ø 6 mm - coupe 18 mm - longueur 50 mm - 2 dents - R 0,5 mm »."""
+    g = tool.geometry
+    parts = ["T%d" % number] if number else []
+    parts.append(tr("D {v} mm", v="%.4g" % g.diameter))
+    if g.flute_length:
+        parts.append(tr("cutting length {v} mm", v="%.4g" % g.flute_length))
+    if g.overall_length:
+        parts.append(tr("overall length {v} mm", v="%.4g" % g.overall_length))
+    parts.append(tr("{n} flutes", n=tool.flute_count))
+    if g.corner_radius:
+        parts.append(tr("corner radius {v} mm", v="%.4g" % g.corner_radius))
+    if g.tip_included_angle_deg:
+        parts.append(tr("angle {v} deg", v="%.4g" % g.tip_included_angle_deg))
+    return " - ".join(parts)
+
+
+class ToolLibraryWindow(QtWidgets.QDialog):
+    """Bibliothèque d'outils en fenêtre libre, comme Aspire : non modale (la vue 3D et le panneau restent
+    utilisables), au-dessus de Fraiz, déplaçable et redimensionnable, sa place est gardée d'une fois sur
+    l'autre. Ouverte depuis le bloc Outil d'une opération (``bind``), « Choisir » applique l'outil et le
+    préréglage choisis ; depuis la commande Bibliothèque d'outils, elle sert à gérer les outils seulement."""
+
+    def __init__(self, parent=None):
+        super(ToolLibraryWindow, self).__init__(parent)
+        self.setObjectName("CAM2027_ToolLibraryWindow")
+        self.setWindowTitle(tr("Fraiz tool library"))
+        self.setWindowFlags(QtCore.Qt.Window | QtCore.Qt.WindowTitleHint | QtCore.Qt.WindowSystemMenuHint
+                            | QtCore.Qt.WindowMaximizeButtonHint | QtCore.Qt.WindowCloseButtonHint)
+        self.setModal(False)
+        self.setSizeGripEnabled(True)
+        self.field = None  # champ Outil servi par « Choisir »
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(6, 6, 6, 6)
+        self.panel = ToolLibraryPanel()
+        lay.addWidget(self.panel, 1)
+        # bas de fenêtre, sur toute la largeur : pour quelle opération, l'outil et ses cotes, le préréglage,
+        # puis Choisir / Fermer
+        self.pick_box = QtWidgets.QFrame()
+        self.pick_box.setObjectName("pickBar")
+        grid = QtWidgets.QGridLayout(self.pick_box)
+        grid.setContentsMargins(4, 6, 4, 0)
+        grid.addWidget(QtWidgets.QLabel(tr("Tool for")), 0, 0)
+        self.target_label = QtWidgets.QLabel()
+        grid.addWidget(self.target_label, 0, 1)
+        self.chosen_label = QtWidgets.QLabel()
+        self.chosen_label.setWordWrap(True)
+        grid.addWidget(self.chosen_label, 0, 2, 2, 1)
+        grid.addWidget(QtWidgets.QLabel(tr("Cutting preset")), 1, 0)
+        self.preset_combo = QtWidgets.QComboBox()
+        self.preset_combo.setToolTip(tr("Cutting preset copied into the operation"))
+        self.preset_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToContents)
+        grid.addWidget(self.preset_combo, 1, 1)
+        grid.setColumnStretch(2, 1)
+        grid.setHorizontalSpacing(12)
+        lay.addWidget(self.pick_box)
+        buttons = QtWidgets.QHBoxLayout()
+        self.message = QtWidgets.QLabel()
+        self.message.setWordWrap(True)
+        buttons.addWidget(self.message, 1)
+        self.choose_button = QtWidgets.QPushButton(tr("Choose"))
+        self.choose_button.setToolTip(tr("Use this tool and this cutting preset for the operation"))
+        theme.set_role(self.choose_button, "primary")
+        self.choose_button.clicked.connect(self.choose)
+        buttons.addWidget(self.choose_button)
+        self.close_button = QtWidgets.QPushButton(tr("Close"))
+        self.close_button.clicked.connect(self.close)
+        buttons.addWidget(self.close_button)
+        lay.addLayout(buttons)
+        self.panel.current_changed.connect(self._tool_changed)
+        self.panel.tool_activated.connect(lambda: self.choose() if self.is_picking() else None)
+        theme.apply(self)
+        self._restore_place()
+        self.bind(None)
+
+    # -- place mémorisée ---------------------------------------------------------------------------------
+
+    def _restore_place(self):
+        saved = FreeCAD.ParamGet(_LIBRARY_PARAM).GetString(_LIBRARY_GEOMETRY, "")
+        if saved and self.restoreGeometry(QtCore.QByteArray.fromHex(saved.encode("ascii"))):
+            return
+        screen = QtWidgets.QApplication.primaryScreen().availableGeometry()
+        self.resize(min(1180, int(screen.width() * 0.85)), min(680, int(screen.height() * 0.8)))
+        self.move(screen.center() - self.rect().center())
+
+    def save_place(self):
+        data = bytes(self.saveGeometry().toHex()).decode("ascii")
+        FreeCAD.ParamGet(_LIBRARY_PARAM).SetString(_LIBRARY_GEOMETRY, data)
+
+    def hideEvent(self, event):
+        self.save_place()
+        super(ToolLibraryWindow, self).hideEvent(event)
+
+    # -- choix pour une opération ------------------------------------------------------------------------
+
+    def widget(self):
+        """Le panneau de la bibliothèque (même accès que l'ancien dock)."""
+        return self.panel
+
+    def is_picking(self):
+        return self.field is not None and _is_alive(self.field)
+
+    def bind(self, field):
+        """Sert le champ Outil ``field`` (« Choisir » visible) ou, avec None, la bibliothèque seule."""
+        if self.field is not None and _is_alive(self.field):
+            try:
+                self.field.destroyed.disconnect(self._field_gone)
+            except (RuntimeError, TypeError):
+                pass
+        self.field = field
+        self.message.setText("")
+        if field is not None:
+            field.destroyed.connect(self._field_gone)
+            self.target_label.setText("<b>%s</b>" % field.target_text())
+            self.panel.set_pick(field.fits, field.proj.library)
+        else:
+            self.panel.set_pick(None, None)
+        self._refresh_pick()
+
+    def _field_gone(self, *_a):
+        # page reconstruite sur la même opération (Ctrl+Z, Annuler les modifications) : la fenêtre la suit
+        reopen = getattr(self.field, "reopen", None)
+        self.field = None
+        successor = reopen() if reopen is not None else None
+        if successor is not None and _is_alive(successor):
+            self.bind(successor)
+            return
+        self.message.setText(tr("The operation panel was closed: choose a tool from its Tool block again."))
+        self._refresh_pick()
+
+    def _refresh_pick(self):
+        picking = self.is_picking()
+        self.pick_box.setVisible(picking)
+        self.choose_button.setVisible(picking)
+        self.setWindowTitle(tr("Choose the tool") + " - " + tr("Fraiz tool library") if picking
+                            else tr("Fraiz tool library"))
+        self._tool_changed()
+
+    def _tool_changed(self):
+        tool = self.panel.current
+        keep = self.preset_combo.currentData()
+        self.preset_combo.clear()
+        if tool is None:
+            self.chosen_label.setText(tr("(select a tool in the list)"))
+        else:
+            number = self.panel._number(tool, tool.id not in self.panel.lib.tools)
+            self.chosen_label.setText("<b>%s</b><br>%s" % (tool.name, tool_summary(tool, number)))
+            for p in tool.presets:
+                self.preset_combo.addItem(preset_label(p), p.id)
+            idx = self.preset_combo.findData(keep)
+            if idx < 0 and self.is_picking():
+                idx = self.preset_combo.findData(self.field.current_preset_id())
+            self.preset_combo.setCurrentIndex(max(idx, 0))
+        fits = tool is not None and (self.field is None or not _is_alive(self.field) or self.field.fits(tool))
+        self.choose_button.setEnabled(bool(fits and tool.presets))
+        if tool is not None and self.is_picking() and not fits:
+            self.message.setText(tr("This tool does not suit the strategy of the operation."))
+        elif tool is not None and not tool.presets:
+            self.message.setText(tr("This tool has no cutting preset: add one in the Cutting data tab."))
+        else:
+            self.message.setText("")
+
+    def focus_tool(self, tool_id):
+        """Sélectionne l'outil ``tool_id`` (l'outil actuel de l'opération) ; une recherche ou le filtre Favoris
+        restés d'une ouverture précédente qui le masquent sont effacés."""
+        if tool_id is None:
+            return False
+        if self.panel.tool_item(tool_id) is None and (self.panel.search.text() or self.panel.fav_only.isChecked()):
+            self.panel.search.clear()
+            self.panel.fav_only.setChecked(False)
+        return self.panel.select_tool(tool_id)
+
+    def choose(self):
+        """« Choisir » : l'outil et le préréglage affichés passent à l'opération (la fenêtre reste ouverte)."""
+        tool = self.panel.current
+        if tool is None or not self.is_picking() or not self.choose_button.isEnabled():
+            return False
+        preset_id = self.preset_combo.currentData()
+        name = next((p.name for p in tool.presets if p.id == preset_id), None)
+        ok, text = self.field.choose(tool.id, preset_id, name)
+        self.message.setText(text)
+        theme.set_role(self.message, "muted" if ok else "warning")
+        return ok
+
+
+_library_window = None
+
+
+def tool_library_window():
+    """Fenêtre de la bibliothèque d'outils si elle existe (ouverte ou cachée), sinon None."""
+    return _library_window if _library_window is not None and _is_alive(_library_window) else None
+
+
+def show_tool_library(field=None, tool_id=None):
+    """Ouvre la bibliothèque d'outils en fenêtre libre. ``field`` : champ Outil d'une opération servi par
+    « Choisir » (sinon bibliothèque seule) ; ``tool_id`` : outil montré."""
+    global _library_window
+    mw = FreeCADGui.getMainWindow()
+    # depuis un dialogue modal, la fenêtre doit lui appartenir, sinon elle serait bloquée par lui
+    owner = field.window() if field is not None and field.window().isModal() else mw
+    win = tool_library_window()
+    if win is not None and win.parentWidget() is not owner:
+        win.save_place()
+        win.bind(None)
+        win.hide()
+        win.deleteLater()
+        win = None
+    if win is None:
+        win = ToolLibraryWindow(owner)
+        _library_window = win
+    win.bind(field)
+    if tool_id is not None:
+        win.panel.show_tool(tool_id)
+    win.show()
+    win.raise_()
+    win.activateWindow()
+    return win
 
 
 class _UndoObserver(object):
