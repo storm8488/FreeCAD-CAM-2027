@@ -59,7 +59,8 @@ class _Preview(object):
         model = coin.SoSeparator()
         self.xf = coin.SoMatrixTransform()
         model.addChild(self.xf)
-        model.addChild(self._faces(mesh, (0.30, 0.62, 0.90), 0.15))
+        # opaque : en transparence, Coin trie mal les triangles qui se recouvrent (taches sombres en diagonale)
+        model.addChild(self._faces(mesh, (0.30, 0.62, 0.90), 0.0))
         self.root.addChild(model)
         self.over = coin.SoSeparator()
         self.root.addChild(self.over)
@@ -84,6 +85,7 @@ class _Preview(object):
         hints = coin.SoShapeHints()
         hints.vertexOrdering = coin.SoShapeHints.COUNTERCLOCKWISE
         hints.shapeType = coin.SoShapeHints.UNKNOWN_SHAPE_TYPE
+        hints.creaseAngle = 0.5  # arêtes vives d'un maillage STL, surfaces courbes lissées
         sep.addChild(hints)
         mat = coin.SoMaterial()
         mat.diffuseColor.setValue(*color)
