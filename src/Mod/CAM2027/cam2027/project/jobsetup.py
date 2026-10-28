@@ -180,6 +180,10 @@ def from_job(job):
             s.update(project_type="rotary", kind="cylinder_x", radius=r, length=h, axis_center=[base.y, base.z])
             s["use_offset"] = abs(base.x) > EPS
             s["offset"] = [-base.x, 0.0]
+            boxes = [m.Shape.BoundBox for m in job.Model.Group if getattr(m, "Shape", None) is not None
+                     and not m.Shape.isNull()]
+            if boxes:  # barre ajustée à la pièce : marge de chaque côté en X
+                s["xy"] = max(0.0, min(b.XMin for b in boxes) - base.x)
             return s
         s.update(kind="cylinder", radius=r, height=h)
         _match_origin(s, FreeCAD.Vector(base.x - r, base.y - r, base.z), 2 * r, 2 * r, h)

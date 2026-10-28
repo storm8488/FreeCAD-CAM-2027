@@ -410,6 +410,15 @@ class StockPage(Page):
         setup = self.setup()
         k = setup["kind"]
         with undo.transaction(proj.doc, tr("Stock and fixture")):
+            if k == "sheet" and proj.has_job and (jobsetup.read(proj) or {}).get("kind") == "sheet":
+                # panneau rouvert : il reste tel quel (repère, résolution, couleur seulement)
+                from ..project.stock import set_fixtures
+
+                set_fixtures(proj.job, [setup["fixture"]])
+                jobsetup.write(proj, setup)
+                jobsetup.apply_color(proj.job, setup["color"])
+                _after_change()
+                return True
             if k == "sheet":
                 try:
                     if proj.has_job:

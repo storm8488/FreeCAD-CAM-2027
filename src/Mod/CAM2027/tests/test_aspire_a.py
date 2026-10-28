@@ -203,6 +203,18 @@ class TestJobBeforeThePart(unittest.TestCase):
         self.assertEqual((s["datum"], s["z_zero"], s["use_offset"]), ("center", "top", False))
         proj.close()
 
+    def test_round_bar_read_back(self):
+        """Barre du 4e axe d'un projet d'avant : rotatif, rayon, longueur et marge en X relus."""
+        proj = Project.create("A bar", starter_library(), machine())
+        part = proj.import_model(self.step).objects[0]
+        proj.create_job([part], stock={"kind": "cylinder_x", "radius": 40.0, "length": 96.0, "x_start": -3.0,
+                                       "center": (30.0, 6.0)})
+        s = jobsetup.read(proj)
+        self.assertEqual((s["project_type"], s["kind"], s["radius"], s["length"]), ("rotary", "cylinder_x", 40.0, 96.0))
+        self.assertAlmostEqual(s["xy"], 3.0, 6)
+        self.assertEqual(s["axis_center"], [30.0, 6.0])
+        proj.close()
+
     def test_adopt_ignores_unrelated_results(self):
         proj = Project.create("A nothing", starter_library(), machine())
         jobsetup.create_job(proj, self._setup())

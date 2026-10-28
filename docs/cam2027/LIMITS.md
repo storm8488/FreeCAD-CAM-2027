@@ -49,6 +49,12 @@ Statuts utilisés : **implémenté** / **testé automatiquement** / **vérifié 
 - Montage : repère G54–G59 + brides **visuelles** (boîtes). Les brides ne sont **pas**
   prises en compte par une détection de collision (il n'y en a pas).
 - Un seul job par projet, un seul repère actif par job dans l'interface.
+- **Le brut d'abord** (A) : « Dimensions du brut » crée le job sans pièce (brut boîte, cylindre ou barre du 4e axe
+  posé autour de l'origine). La pièce importée ensuite est posée simplement : centrée en XY dans le brut, dessus au
+  dessus du brut (barre : centrée sur l'axe), sans choix d'orientation ni de profondeur. Une deuxième pièce n'est
+  pas ajoutée au job (seule la première importation est posée). Type « double face » : enregistré, la face B se
+  règle ensuite par « Usinage recto-verso » (rappel dans le navigateur). Changer le brut d'un job qui a déjà sa
+  pièce ne la déplace pas.
 - **Recto-verso** (S3) : la face B est un second job ; le lien « Job » du projet désigne la face affichée.
   Retournement de 180° autour d'une droite parallèle à X ou à Y passant par le **centre du brut** (le brut doit
   être une boîte) : le brut garde ses cotes, le repère G54 se règle au même coin du brut. La copie retournée de la
