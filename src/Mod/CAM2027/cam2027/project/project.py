@@ -219,10 +219,10 @@ class Project(object):
                 out.append(o)
         return out
 
-    def import_model(self, path, label=None):
+    def import_model(self, path, label=None, matrix=None, keep_above_z=None):
         key = os.path.normcase(os.path.abspath(path))
         done = json.loads(getattr(self.info, "ImportedFiles", "") or "[]")
-        res = importers.import_file(self.doc, path, label)
+        res = importers.import_file(self.doc, path, label, matrix=matrix, keep_above_z=keep_above_z)
         if res.kind == "vector":
             from . import templates
 
@@ -237,6 +237,76 @@ class Project(object):
                 self.info.setEditorMode("ImportedFiles", 1)
             self.info.ImportedFiles = json.dumps(done)
         return res
+
+    # -- [B] modèle placé dans le brut existant ---------------------------------------------------------------
+
+    def has_stock(self):
+        """Le projet a un job avec un brut à forme valide : l'import passe par « Transformer » et « Position »."""
+        if not self.has_job:
+            return False
+        stock = getattr(self.job, "Stock", None)
+        shape = getattr(stock, "Shape", None)
+        return shape is not None and not shape.isNull() and shape.BoundBox.isValid() and shape.Volume > 0
+
+    def freeze_stock(self):
+        """Un brut « boîte autour du modèle » suivrait le modèle ajouté : il devient une boîte explicite de mêmes
+        dimensions et même position (le brut ne change pas). Retourne True s'il a été converti."""
+        import Path.Main.Stock as PathStock
+
+        if not isinstance(getattr(self.job.Stock, "Proxy", None), PathStock.StockFromBase):
+            return False
+        b = self.stock_bounds()
+        self.set_stock({"kind": "box", "length": b["length"], "width": b["width"], "height": b["height"],
+                        "origin": [b["xmin"], b["ymin"], b["zmin"]]})
+        return True
+
+    def place_model(self, path, spec, discard_below=False, label=None):
+        """Importe ``path`` placé dans le brut du job (``modelplace.placement_matrix``) et l'ajoute à la pièce
+        du job, sans changer le brut. ``spec`` doit contenir la boîte du fichier (``source_box``, FreeCAD.BoundBox).
+        Retourne ``(ImportResult, clones ajoutés au job, info)``."""
+        from . import modelplace
+
+        if not self.has_stock():
+            raise UserError("the project has no stock yet: define the stock first")
+        self.freeze_stock()
+        matrix, info = modelplace.placement_matrix(spec["source_box"], spec, self.stock_bounds())
+        res = self.import_model(path, label, matrix=matrix, keep_above_z=info["zero_z"] if discard_below else None)
+        clones = self.add_models_to_job([o for o in res.objects if self._is_model(o)])
+        if not clones:
+            res.warnings.append(Msg("nothing from {file} can be machined (no solid or surface)",
+                                    file=os.path.basename(path)))
+        return res, clones, info
+
+    @staticmethod
+    def _is_model(o):
+        shape = getattr(o, "Shape", None)
+        return (o.TypeId.startswith("Part::") and shape is not None and not shape.isNull()
+                and (bool(shape.Solids) or importers.is_mesh_surface(o) and bool(shape.Faces)))
+
+    def add_models_to_job(self, objects):
+        """Ajoute des objets à la pièce du job (clones dans ``Model``), comme ``Job.Create`` ; le brut reste."""
+        job = self.job
+        self.freeze_stock()
+        previous = FreeCAD.ActiveDocument
+        FreeCAD.setActiveDocument(self.doc.Name)
+        clones = []
+        try:
+            for o in objects:
+                if opsmod.model_clone(job, o) is not o:
+                    continue  # déjà dans le job
+                clone = PathJob.createModelResourceClone(job, o)
+                job.Model.addObject(clone)
+                clones.append(clone)
+                if FreeCAD.GuiUp and importers.is_mesh_surface(o) and clone.ViewObject is not None:
+                    clone.ViewObject.Visibility = False  # comme create_job : le maillage d'origine s'affiche
+        finally:
+            if previous is not None and previous.Name != self.doc.Name:
+                try:
+                    FreeCAD.setActiveDocument(previous.Name)
+                except Exception:
+                    pass
+        self.doc.recompute()
+        return clones
 
     def import_relief(self, path, width, relief_height, **options):
         """Relief 3D depuis une image (carte de hauteur), voir ``relief.make_relief``."""

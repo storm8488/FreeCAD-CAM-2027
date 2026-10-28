@@ -89,7 +89,10 @@ def join_line_chains(doc, objects):
     return out
 
 
-def import_file(doc, path, label=None):
+def import_file(doc, path, label=None, matrix=None, keep_above_z=None):
+    """Importe ``path`` dans ``doc``. ``matrix`` (FreeCAD.Matrix) : placement du modèle dans le brut, appliqué
+    aux maillages avant leur conversion et aux formes des solides ; ``keep_above_z`` : ce qui est sous ce plan
+    est rejeté (voir ``modelplace``)."""
     if not os.path.isfile(path):
         raise FileNotFoundError(path)
     ext = os.path.splitext(path)[1].lower()
@@ -179,8 +182,17 @@ def import_file(doc, path, label=None):
             if not hasattr(o, "Group") and (shape is None or shape.isNull() or not shape.Edges):  # groupes, calques : non
                 warnings.append(Msg("{name}: no geometry (text or unsupported element), not usable as a drawing: convert texts to paths in the drawing program",
                                     name=o.Label))
+    if matrix is not None and kind != "vector":
+        objects = _place(doc, objects, matrix, keep_above_z, kind)
     if kind == "mesh":
         objects, mesh_warnings = meshes_to_solids(doc, objects)
+        if matrix is not None and keep_above_z is not None:
+            from . import modelplace
+
+            for o in objects:  # maillage fermé devenu solide : coupé après la conversion (il resterait ouvert)
+                if getattr(o, "Shape", None) is not None and o.Shape.Solids:
+                    o.Shape = modelplace.keep_above_shape(o.Shape, keep_above_z)
+            doc.recompute()
         warnings.extend(mesh_warnings)
         if any(getattr(o, "Shape", None) is not None and o.Shape.Solids for o in objects):
             kind = "solid"
@@ -196,6 +208,22 @@ def import_file(doc, path, label=None):
         if not solids:
             warnings.append(Msg("no solid in {file} (surfaces or wires only)", file=os.path.basename(path)))
     return ImportResult(kind, objects, warnings)
+
+
+def _place(doc, objects, matrix, keep_above_z, kind):
+    """[B] Modèle placé dans le brut : maillages transformés avant leur conversion (rien à recalculer), formes
+    Part transformées en coordonnées globales. Un maillage qui sera un solide est coupé après la conversion."""
+    from . import modelplace
+
+    for o in objects:
+        mesh = getattr(o, "Mesh", None)
+        if kind == "mesh" and mesh is not None:
+            to_solid = mesh.isSolid() and mesh.CountFacets <= MESH_SOLID_MAX_FACETS
+            modelplace.bake_mesh(o, matrix, None if to_solid else keep_above_z)
+        elif o.isDerivedFrom("Part::Feature") and not o.Shape.isNull():
+            modelplace.bake_part(o, matrix, keep_above_z)
+    doc.recompute()
+    return objects
 
 
 #: au-delà, la conversion maillage -> solide est trop lente : le maillage reste un maillage (usinage 3D)
