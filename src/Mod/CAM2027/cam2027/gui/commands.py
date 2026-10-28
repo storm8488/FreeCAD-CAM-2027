@@ -15,7 +15,7 @@ from ..project.project import Project, ExportBlocked
 from ..project.operations import STRATEGIES, DEFAULT_THREAD_TYPE, thread_names
 from ..project.importers import SUPPORTED_EXTENSIONS
 from ..project import export as exportmod
-from ..project import undo
+from ..project import jobsetup, undo
 from ..project import operations as opsmod
 from ..project.machine import MachineProfile
 from . import state, panels, standalone, theme, welcome
@@ -179,6 +179,10 @@ class NewProject(_Base):
         FreeCADGui.ActiveDocument = FreeCADGui.getDocument(proj.doc.Name)
         panels.ensure_project_panel()
         _after_change()
+        from . import preparepages
+
+        # le brut d'abord (Annuler : projet sans job, la pièce peut être importée avant le brut comme avant)
+        preparepages.open_stock(proj, new_project=True)
 
 
 class ImportModel(_Base):
@@ -214,11 +218,16 @@ class ImportModel(_Base):
         if b.stopped:
             panels.refresh_project_panel()  # pas de recalcul : il referait ce qui vient d'être arrêté
             return
+        try:
+            adopted = jobsetup.adopt_import(proj, res)  # brut créé d'abord : la pièce est posée dedans
+        except Exception as exc:
+            _warn(tr_msg(exc))
+            adopted = []
         FreeCADGui.SendMsgToActiveView("ViewFit")
         _after_change()
         shown = [o.Label for o in res.objects if o.TypeId.startswith(("Part::", "Mesh::"))]  # pas les repères du STEP
         lines = [tr("Imported: {objects}", objects=", ".join(shown) or "-")]
-        if res.kind == "vector":
+        if res.kind == "vector" and not adopted:
             lines.append(tr("2D drawing: next, Stock and fixture > Sheet under the 2D drawing."))
         lines += [tr_msg(w) for w in res.warnings]
         if res.warnings or res.kind == "vector":
@@ -304,6 +313,9 @@ class AddOperation(_Base):
             return
         if not proj.has_job:
             _warn(tr("Define the stock and fixture first (this creates the job)."))
+            return
+        if not proj.job.Model.Group:
+            _warn(tr("Import the part or the drawing first: it is placed in the stock."))
             return
         # outils créés dans la bibliothèque depuis la création du projet : ajoutés à son instantané
         user = state.library()

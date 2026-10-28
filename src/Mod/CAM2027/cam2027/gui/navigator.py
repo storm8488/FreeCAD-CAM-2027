@@ -190,9 +190,9 @@ class Navigator(QtWidgets.QWidget):
         lay.setSpacing(2)
         self.rows = {}
         for key, title, label, slot, icon in (
+                # ordre de travail : le brut et son repère d'abord, la pièce posée dedans ensuite
+                ("stock", tr("Stock and origin"), tr("Set..."), self._open_stock, "cmd-stock"),
                 ("model", tr("Part or drawing"), tr("Import..."), lambda: _run("CAM2027_ImportModel"), "cmd-import-model"),
-                ("stock", tr("Stock"), tr("Set..."), self._open_stock, "cmd-stock"),
-                ("origin", tr("Origin and work offset"), tr("Set..."), self._open_stock, "origin"),
                 ("machine", tr("Machine and post-processor"), tr("Set..."), self._open_machine, "cmd-machine"),
                 ("fixture", tr("Fixture and setup"), tr("Options"), None, "cmd-keep-out")):
             row = TaskRow(title, label, slot or (lambda: None), icon)
@@ -467,10 +467,10 @@ class Navigator(QtWidgets.QWidget):
             n_clamps = len(clamps(proj.doc))
             stock_text = "%.1f x %.1f x %.1f mm" % (sb["length"], sb["width"], sb["height"])
             self._steps["stock"] = True
-            self.rows["stock"].set_state(True, stock_text)
             fixture = " ".join(proj.job.Fixtures) or "?"
-            self.rows["origin"].set_state(True, tr("{wcs}, Z 0 at the stock top", wcs=fixture)
-                                          if sb.get("zmax") is not None and abs(sb["zmax"]) < 1e-6 else fixture)
+            origin = tr("{wcs}, Z 0 at the stock top", wcs=fixture) \
+                if sb.get("zmax") is not None and abs(sb["zmax"]) < 1e-6 else fixture
+            self.rows["stock"].set_state(True, "%s, %s" % (stock_text, origin))
             fixture_bits = []
             if n_clamps:
                 fixture_bits.append("%d %s" % (n_clamps, tr("clamps")))
@@ -486,7 +486,6 @@ class Navigator(QtWidgets.QWidget):
             self.rows["fixture"].set_state(None, ", ".join(fixture_bits) if fixture_bits else tr("none (optional)"))
         else:
             self.rows["stock"].set_state(False, tr("creates the job"))
-            self.rows["origin"].set_state(False, tr("set with the stock"))
             self.rows["fixture"].set_state(None, tr("after the stock"))
         missing = proj.machine.unknown_fields()
         from ..project.machine import FIELD_LABELS
@@ -672,10 +671,16 @@ class Navigator(QtWidgets.QWidget):
         self.problems.addItem(item)
 
     def _refresh_next(self, proj, ops):
-        if not self._steps["model"]:
-            text, label, slot = tr("Import a part (STEP, STL, OBJ) or a drawing (SVG, DXF)."), tr("Import..."), lambda: _run("CAM2027_ImportModel")
+        from ..project import jobsetup, twosided
+
+        if not proj.has_job and not self._steps["model"]:
+            text, label, slot = tr("Start with the stock: size, origin and Z zero (this creates the job)."), tr("Stock dimensions..."), self._open_stock
         elif not proj.has_job:
             text, label, slot = tr("Define the stock and the work offset: this creates the job."), tr("Stock and fixture..."), self._open_stock
+        elif not self._steps["model"]:
+            text, label, slot = tr("Import the part or the drawing: it is placed in the stock."), tr("Import..."), lambda: _run("CAM2027_ImportModel")
+        elif not ops and (jobsetup.read(proj) or {}).get("project_type") == "double" and not twosided.is_two_sided(proj):
+            text, label, slot = tr("Two-sided project: set up side B (flip axis, dowels)."), tr("Two-sided machining..."), lambda: _run("CAM2027_TwoSided")
         elif not ops:
             text, label, slot = tr("Add the first operation in the Machining space."), tr("Go to Machining"), lambda: self._go("machine")
         else:
@@ -703,8 +708,11 @@ class Navigator(QtWidgets.QWidget):
         if proj is None:
             return
         from . import preparepages
+        from ..project import sheet as sheetmod
 
-        preparepages.open_stock(proj)
+        # rien d'importé : la page du début de projet (brut aux dimensions données)
+        first = not proj.has_job and not proj.model_candidates() and not sheetmod.vector_objects(proj.doc)
+        preparepages.open_stock(proj, new_project=first)
 
     def _open_machine(self):
         proj = state.active_project()
