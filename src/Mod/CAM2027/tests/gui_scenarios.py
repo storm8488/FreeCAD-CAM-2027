@@ -572,8 +572,10 @@ def scenario_tool_library(scenario, tmp):
     n0 = len(lib.tools)
 
     def select_row(row=0):
-        p.table.clearSelection()
-        p.table.selectRow(row)
+        items = p.tool_items()
+        p.tree.clearSelection()
+        if items:
+            p.tree.setCurrentItem(items[min(row, len(items) - 1)])
         pump(0.1)
 
     for action in ("new_tool", "apply_tool", "duplicate_tool", "toggle_favorite", "new_preset", "apply_preset",
@@ -592,13 +594,13 @@ def scenario_tool_library(scenario, tmp):
         problem(scenario, "new_tool + duplicate_tool did not add 2 tools (%d -> %d)" % (n0, len(lib.tools)))
     p.search.setText("6 mm")
     pump(0.2)
-    if p.table.rowCount() == 0:
+    if not p.tool_items():
         problem(scenario, "search '6 mm' lists nothing")
     p.search.setText("")
-    for i in range(p.type_filter.count()):
-        p.type_filter.setCurrentIndex(i)
+    for i in range(p.tree.topLevelItemCount()):  # dossiers par type repliés puis dépliés
+        p.tree.topLevelItem(i).setExpanded(False)
         pump(0.02)
-    p.type_filter.setCurrentIndex(0)
+        p.tree.topLevelItem(i).setExpanded(True)
     p.fav_only.setChecked(True)
     pump(0.1)
     p.fav_only.setChecked(False)
@@ -619,7 +621,7 @@ def scenario_tool_library(scenario, tmp):
     # supprimer l'outil dupliqué (sélection = la dernière ligne ajoutée)
     p.search.setText(tr("New tool"))
     pump(0.2)
-    if p.table.rowCount():
+    if p.tool_items():
         select_row(0)
         p.delete_tool()
     log("  messages: %s" % [t[:120] for _k, t in driver.take()])
@@ -658,24 +660,15 @@ def scenario_editor(scenario, files):
     current = field.tool()
     others = [t for t, _l in toolpicker._all_tools(proj) if field.fits(t) and (current is None or t.id != current.id)]
     if others:
-        def pick(dlg):
-            if isinstance(dlg, toolpicker.ToolPickerDialog):
-                dlg.refresh(select=others[0].id)
-                dlg.show()
-                pump(0.1)
-                dlg.accept()
-                return QtWidgets.QDialog.Accepted
-            return QtWidgets.QDialog.Rejected
-        saved = toolpicker.exec_dialog
-        toolpicker.exec_dialog = pick
-        try:
-            field.select()
-        finally:
-            toolpicker.exec_dialog = saved
+        # « Choisir… » : bibliothèque en fenêtre libre ; « Choisir » y applique et recalcule
+        win = field.select()
+        pump(0.1)
+        win.focus_tool(others[0].id)
+        if not win.choose():
+            problem(scenario, "editor tool change failed: %s / %s" % (win.message.text(), ed.status.text()))
+        win.close()
         if field.tool() is None or field.tool().id != others[0].id:
             problem(scenario, "tool picker did not change the tool")
-        if not ed.apply():
-            problem(scenario, "editor tool change failed: %s" % ed.status.text())
     spins and spins[0][1].setValue(1.5)
     ed.reject()  # modification non appliquée : la question est acceptée (Abandonner) par le pilote
     pump(0.2)
@@ -972,7 +965,8 @@ def main():
             + __import__("tests.gui_scenarios_t5", fromlist=["*"]).scenarios(globals(), files, tmp) \
             + __import__("tests.gui_scenarios_t3", fromlist=["*"]).scenarios(globals(), files, tmp) \
             + __import__("tests.gui_scenarios_t4", fromlist=["*"]).scenarios(globals(), files, tmp) \
-            + __import__("tests.gui_scenarios_t2", fromlist=["*"]).scenarios(globals(), files, tmp):
+            + __import__("tests.gui_scenarios_t2", fromlist=["*"]).scenarios(globals(), files, tmp) \
+            + __import__("tests.gui_scenarios_c", fromlist=["*"]).scenarios(globals(), files, tmp):
         if os.environ.get("CAM2027_SCENARIO_ONLY") and not name.startswith(os.environ["CAM2027_SCENARIO_ONLY"]):
             continue
         only = os.environ.get("CAM2027_SCENARIOS")  # liste « a;b » : seulement ces scénarios
