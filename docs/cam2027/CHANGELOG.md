@@ -2,6 +2,15 @@
 
 ## Non publié
 
+- **[C]** Bibliothèque d'outils en **fenêtre libre**, comme Aspire : non modale (la vue 3D et le panneau restent
+  utilisables), au-dessus de Fraiz, déplaçable et redimensionnable, sa taille et sa place gardées d'une fois sur
+  l'autre ; outils rangés en **arbre par type** (numéro T, Ø, longueur de coupe, dents), recherche, fiche et
+  dessin de l'outil. Le bloc **Outil** de l'éditeur d'opération et d'« Ajouter une opération » montre le
+  pictogramme et le nom de l'outil avec « Choisir… » et « Modifier… » ; « Choisir » dans la bibliothèque applique
+  l'outil et le préréglage choisis (contrôleur d'outil recréé, parcours recalculés, Ctrl+Z rend l'outil d'avant),
+  « Fermer » la referme ; la commande Bibliothèque d'outils ouvre la même fenêtre, sans « Choisir ». Un outil
+  présent dans le projet sous un autre identifiant (même nom, type et cotes) est retrouvé au lieu d'être ignoré.
+
 - **[T5]** Postprocesseurs `dynapath`, `rml`, `heidenhain`, `comparams` : plus de fichier parasite « - » laissé
   dans le dossier d'où Fraiz est lancé ; `dynapath` (qui ne renvoyait que « None ») donne de nouveau son programme.
 

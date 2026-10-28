@@ -312,8 +312,11 @@ class OperationEditor(Page):
         form.setFieldGrowthPolicy(QtWidgets.QFormLayout.ExpandingFieldsGrow)
         from .toolpicker import ToolField
 
-        # comme Fusion : Sélectionner… (bibliothèque) / Éditer…, outils du document en liste déroulante
+        # comme Aspire : Choisir… (bibliothèque en fenêtre libre) / Modifier…, outils du document en liste
         self.asm_combo = ToolField(self.proj, self.rec.get("kind"))
+        self.asm_combo.target = self.op.Label
+        self.asm_combo.on_chosen = self._tool_chosen
+        self.asm_combo.reopen = lambda key=self.op_key: _tool_field_of(key)
         self.asm_combo.set_assembly(self.rec.get("assembly_id"))
         form.addRow(tr("Tool"), self.asm_combo)
         self.cutter_label = QtWidgets.QLabel()
@@ -334,6 +337,19 @@ class OperationEditor(Page):
         self._fill_presets(select=self.rec.get("preset_id"))
         return w
 
+    def _tool_chosen(self, preset_id):
+        """« Choisir » dans la bibliothèque : outil (déjà posé dans le champ) et préréglage appliqués à
+        l'opération et parcours recalculés, en une étape d'annulation (Ctrl+Z rend l'outil d'avant)."""
+        if self.is_done():
+            return False, tr("The operation panel was closed: choose a tool from its Tool block again.")
+        idx = self.preset_combo.findData(preset_id)
+        if idx >= 0:
+            self.preset_combo.setCurrentIndex(idx)
+        if not self.apply():
+            return False, self.status.text()
+        return True, tr("{tool} applied to {op}: toolpaths computed (Ctrl+Z undoes it).",
+                        tool=self.asm_combo.tool().name, op=self.op.Label)
+
     def _fill_presets(self, select=None):
         lib = self.proj.library
         self.preset_combo.blockSignals(True)
@@ -351,6 +367,10 @@ class OperationEditor(Page):
         self._show_values()
 
     def _show_values(self):
+        self.asm_combo.preset_id = self.preset_combo.currentData()  # préréglage proposé par la bibliothèque
+        self._show_preset_values()
+
+    def _show_preset_values(self):
         while self.values_grid.count():
             item = self.values_grid.takeAt(0)
             if item.widget() is not None:
@@ -963,6 +983,14 @@ def _reload_after_undo(ed):
             except RuntimeError:
                 pass
         QtCore.QTimer.singleShot(0, restore)
+
+
+def _tool_field_of(op_key):
+    """Bloc Outil de l'éditeur ouvert sur l'opération ``op_key`` (page reconstruite après Ctrl+Z), sinon None."""
+    for ed in reversed(_open_editors):
+        if ed.op_key == op_key and not ed.is_done():
+            return ed.asm_combo
+    return None
 
 
 def open_editor(proj, op, on_close=None, title=None):
