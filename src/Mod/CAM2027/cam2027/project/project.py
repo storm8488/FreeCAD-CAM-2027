@@ -271,7 +271,11 @@ class Project(object):
         self.freeze_stock()
         matrix, info = modelplace.placement_matrix(spec["source_box"], spec, self.stock_bounds())
         res = self.import_model(path, label, matrix=matrix, keep_above_z=info["zero_z"] if discard_below else None)
-        clones = self.add_models_to_job([o for o in res.objects if self._is_model(o)])
+        # [A+B] comme une pièce posée par « Dimensions du brut » : corps empilés fusionnés, brut transparent
+        models = jobsetup.merge_parts(self, [o for o in res.objects if self._is_model(o)])
+        clones = self.add_models_to_job(models)
+        if clones and FreeCAD.GuiUp and getattr(self.job.Stock, "ViewObject", None) is not None:
+            self.job.Stock.ViewObject.Transparency = 80
         if not clones:
             res.warnings.append(Msg("nothing from {file} can be machined (no solid or surface)",
                                     file=os.path.basename(path)))

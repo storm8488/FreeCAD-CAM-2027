@@ -250,5 +250,32 @@ class TestPlaceInJob(_ProjectBase):
         self.assertTrue(clones[0].Shape.Solids)
 
 
+class TestStockFirstThenPlace(unittest.TestCase):
+    def test_job_from_stock_dimensions_then_two_bodies_placed_as_one_part(self):
+        """[A+B] Job créé par « Dimensions du brut » (sans pièce), puis un STEP de deux corps empilés importé par
+        Transformer / Position : une seule pièce fusionnée dans le job (comme l'import direct d'A), brut inchangé."""
+        from cam2027.project import jobsetup
+
+        tmp = tempfile.mkdtemp(prefix="cam2027-aspire-ab-")
+        proj = Project.create("AspireAB", starter_library())
+        try:
+            setup = dict(jobsetup.defaults(), length=100, width=80, height=25, datum="front_left")
+            jobsetup.create_job(proj, setup)
+            self.assertEqual(len(proj.job.Model.Group), 0)
+            self.assertTrue(proj.has_stock())
+            stock_before = bounds(proj.job.Stock.Shape.BoundBox)
+            path = os.path.join(tmp, "stacked.step")
+            Part.makeCompound([Part.makeBox(40, 30, 10), Part.makeBox(20, 20, 5, FreeCAD.Vector(10, 5, 10))]).exportStep(path)
+            box, _mesh = modelplace.read_source(path)
+            res, clones, _info = proj.place_model(path, {"source_box": box})
+            self.assertEqual(len(clones), 1, [c.Label for c in clones])
+            self.assertEqual(len(proj.job.Model.Group), 1)
+            self.assertEqual(len(clones[0].Shape.Solids), 1)
+            self.assertEqual(bounds(proj.job.Stock.Shape.BoundBox), stock_before)
+        finally:
+            for name in list(FreeCAD.listDocuments()):
+                FreeCAD.closeDocument(name)
+
+
 if __name__ == "__main__":
     unittest.main()

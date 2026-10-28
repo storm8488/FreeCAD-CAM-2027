@@ -319,13 +319,19 @@ def adopt_import(proj, res):
         if m.TypeId.startswith("Mesh::"):
             raise UserError("{name}: mesh not converted to a solid ({n} triangles), it cannot be the part of a job: import it again (closed meshes are converted, large or open ones become a 3D surface)",
                             name=m.Label, n=m.Mesh.CountFacets)
+    models = merge_parts(proj, models)
+    place_in_stock(proj, models)
+    return add_models(proj, models)
+
+
+def merge_parts(proj, models):
+    """Corps d'un même import (assemblage empilé) : sans doublon et fusionnés en une pièce quand ce sont tous des
+    solides et que la fusion reste rapide ; sinon ``models`` inchangés."""
     parts = [m for m in models if m.TypeId.startswith("Part::")]
     if len(parts) > 1 and len(parts) == len(models):
         parts = proj.unique_bodies(parts)
         if sum(len(o.Shape.Faces) for o in parts) <= MERGE_MAX_FACES:
             merged = proj.merge_models(parts, proj.doc.Label) if len(parts) > 1 else parts[0]
-            models = [merged] if merged is not None else parts
-        else:
-            models = parts
-    place_in_stock(proj, models)
-    return add_models(proj, models)
+            return [merged] if merged is not None else parts
+        return parts
+    return models

@@ -2086,8 +2086,6 @@
   "Top": "Dessus",
   "Which side of the model faces up.": "La face du modèle tournée vers le haut.",
   "Zero plane": "Plan zéro",
-  "inches": "pouces",
-  "mm": "mm",
   "nothing from {file} can be machined (no solid or surface)": "rien dans {file} ne peut être usiné (ni solide ni surface)",
   "the model size must be greater than zero": "la taille du modèle doit être supérieure à zéro",
   "the project has no stock yet: define the stock first": "le projet n'a pas encore de brut : réglez d'abord le brut",
