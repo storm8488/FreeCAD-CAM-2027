@@ -1132,6 +1132,42 @@ def scenario_task_tab_raised(scenario):
         G.pump(0.3)
 
 
+def scenario_apply_compute_closes(scenario):
+    """« Appliquer et calculer » : le parcours est calculé et la page de l'opération se ferme (avant : elle restait
+    ouverte, il fallait cliquer sur Fermer)."""
+    import Part
+    from cam2027.gui import inspector, opeditor
+    from cam2027.project.project import Project
+    from cam2027.tools.library import starter_library
+
+    lib = starter_library()
+    proj = Project.create("T2_apply_close", lib)
+    FreeCADGui.ActiveDocument = FreeCADGui.getDocument(proj.doc.Name)
+    part = proj.doc.addObject("Part::Feature", "Part")
+    part.Shape = Part.makeBox(60, 40, 10)
+    proj.doc.recompute()
+    job = proj.create_job([part], stock={"kind": "box_margins", "xy": 4.0, "z_top": 1.0, "z_bottom": 0.0})
+    endmill = lib.search(tool_type="endmill")[0]
+    asm = lib.assemblies_for_tool(endmill.id)[0]
+    op, _rec = proj.add_operation("profile", "Contour", asm.id, endmill.presets[0].id,
+                                  base=[(job.Model.Group[0], [])], params={"FinalDepth": 0.0})
+    hook, inspector.page_hook = inspector.page_hook, None
+    try:
+        ed = opeditor.open_editor(proj, op)
+        G.pump(0.3)
+        ed.name.setText("Contour bis")
+        ed.primary_button.click()
+        G.pump(0.5)
+        if not ed.is_done():
+            G.problem(scenario, "T2 Apply and compute left the operation page open: %s" % ed.status.text())
+        if op.Label != "Contour bis" or not op.Path.Commands:
+            G.problem(scenario, "T2 Apply and compute: label %r, %d commands" % (op.Label, len(op.Path.Commands)))
+    finally:
+        inspector.page_hook = hook
+        FreeCAD.closeDocument(proj.doc.Name)
+        G.pump(0.3)
+
+
 def _run(scenario, fn):
     try:
         with _StandaloneLayout(), _ModalWatch(scenario):
@@ -1154,4 +1190,5 @@ def scenarios(h, files, tmp):
         ("t2-qt-messages", lambda: _run("t2-qt-messages", lambda: scenario_qt_messages("t2-qt-messages"))),
         ("t2-check-view", lambda: _run("t2-check-view", lambda: scenario_check_view("t2-check-view"))),
         ("t2-task-tab", lambda: _run("t2-task-tab", lambda: scenario_task_tab_raised("t2-task-tab"))),
+        ("t2-apply-close", lambda: _run("t2-apply-close", lambda: scenario_apply_compute_closes("t2-apply-close"))),
     )

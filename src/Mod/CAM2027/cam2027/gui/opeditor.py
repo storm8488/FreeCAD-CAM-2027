@@ -282,7 +282,7 @@ class OperationEditor(Page):
         self.outer.addWidget(self.status)
         self.add_buttons(tr("Apply and compute"), tr("Close"), extra=((tr("Discard changes"), self.revert),))
         self.primary_button.clicked.disconnect()
-        self.primary_button.clicked.connect(self.apply)
+        self.primary_button.clicked.connect(self.apply_and_close)
         self.cancel_button.clicked.disconnect()
         self.cancel_button.clicked.connect(self.close_requested)
         self.revert_button = self.extra_buttons[tr("Discard changes")]
@@ -831,6 +831,19 @@ class OperationEditor(Page):
             self._snapshot = self._current_state()
             self.revert_button.setEnabled(False)
         return ok
+
+    def apply_and_close(self):
+        """Bouton « Appliquer et calculer » : la page se ferme quand le parcours est calculé ; elle reste ouverte
+        sur l'erreur ou sur « aucun parcours valide » pour qu'on corrige."""
+        if not self.apply():
+            return False
+        from ..project import dressups as dressupmod
+        from ..project.operations import toolpath_summary
+
+        top = dressupmod.top_of(self.proj.job, self.op)
+        if top.isValid() and toolpath_summary(top)["commands"]:
+            self.done(1)
+        return True
 
     def revert(self):
         """Annule les modifications non appliquées : la page est reconstruite depuis l'opération."""
