@@ -23,6 +23,7 @@ détaillé dans `src/Mod/CAM2027/tests/last-run.txt`.
 | `test_jour3_b2.py` **[B2]** | 8 | **contrôle matière contre un calcul exact** : torique et conique sur pentes, rampe à 45°, diagonale et hélice = la fraise posée tous les 2 µm à 0,005 mm ; dessus triangulé d'un bol et d'un dôme analytiques à 0,012 mm ; boule exactement tangente dans un bol (descente calculée à la main) : aucune entaille ; fraise sous un surplomb : entaille (demi-épaisseur de la dalle) ; queue Ø6 le long d'une rampe à 26,6° : dépassement exact 0,224 mm ; rapport sans opération simulée ≠ « aucune entaille » ; brut de la reprise après un perçage en cycles G81 (trous enlevés) ; remplissage de la boule à Z constant = fenêtres, cellule pour cellule, sur 5 parcours aléatoires |
 | `test_jour3_b5.py` **[B5]** | 24 | **G-code GRBL 1.1** : pause M5 / M0 à chaque changement d'outil (pas au premier, pas entre deux opérations du même outil ; palpeur puis fraise), deux outils sous le même numéro refusés (habillages compris), enveloppe sans les mouvements relatifs / G10 / G92 / G28 / G53 (programme palpé non refusé sur la course Z), arcs refusés par GRBL (rayon de fin à 0,02 mm, G18, sans centre, R trop petit), avance non définie (y compris après G93 -> G94), coupe broche arrêtée (avant M3, après M5, S0 ; palpage exclu), fin de programme, M7 / M56, lignes de plus de 80 caractères, commentaires imbriqués (« Contour (copy) », palpage) et texte hors mots ; **4e axe indexé** : remontée avant rotation au-dessus du brut carré balayé (Z > 21,2) ; **fiche** : opérations désactivées / supprimées exclues, ordre du programme ; **import** : STL / OBJ vides, 3MF, STEP sans nom de produit, dessin hors de Z 0 posé sur le panneau ; **Fusion** : réimport sans doublon, numéros renumérotés, archives tronquées / corrompues et outils mal formés, préréglage Vc / fz seuls ; bibliothèque utilisateur illisible mise de côté |
 | `test_jour4_c4.py` **[C4]** | 7 | **parois radiales** (poche R20 -> R17 en une passe, fraise 3 mm : paroi à 0,262 mm du plan radial sans l'option, 0,004 mm avec ; G93 XYZA à la vitesse de la pointe ± 2 %) ; **contrôle matière 4e axe** (aucune entaille, volume de la poche à 3 %, 0,4 mm de trop détecté ; carte de rayon : rainures boule / V-bit exactes sur le cylindre, rapide dans la matière compté, remontée dans la rainure non comptée) ; **dessin paramétrique** (aires des formes, texte « AB » -> « ABH » poché, réouverture du fichier, nœuds déplacés / supprimés) ; **imbrication** (sens du fil en forme réelle et en rectangles, groupe cadre + insert, fils contraires refusés). Scénarios `c4-rotary-radial`, `c4-vectors`, `c4-nesting` (`tests/gui_scenarios_c4.py`) |
+| `test_aspire_a.py` **[A]** | 12 | **le brut d'abord** : origine sur les 9 points et zéro Z dessus / lit, décalage, brut boîte / cylindre / barre du 4e axe (refus sans centre de l'axe A), nombre de points de la résolution ; job sans pièce (créé, enregistré, rouvert, contrôle matière sans parcours), brut à marges refusé sans pièce, STEP puis SVG importés et posés dans le brut (centrés, dessus au dessus du brut) devenus la pièce du job, contour calculé, contrôle matière à la résolution choisie ; ancien ordre inchangé (rien déplacé, rien écrit à la lecture), réglage relu sur un brut boîte quelconque et sur une barre du 4e axe |
 | `test_jour5_d2.py` **[D2]** | 2 | **contrôle matière plus rapide, même carte** : pentes et plongées balayées par paires (segment, cellule de la capsule) = fenêtres communes à 10⁻⁹ mm près pour la plate, la boule, la torique et trois coniques, sur des polylignes aléatoires (segments minuscules, longs, points, Z changeant à chaque mouvement comme en V-carving) ; conique au minimum exact sur des pentes = la fraise posée tous les 2 µm (jamais au-dessus, 4 µm au plus en dessous) |
 
 **Dernier résultat (2026-10-21) : 86 tests, 0 échec, sur FreeCAD 1.1.4 portable (API
@@ -92,6 +93,18 @@ opérations, duplication et déplacement d'une opération), éditeur d'opératio
 G-code prévisualisé, projet sauvegardé, FreeCAD fermé sans erreur ; onglet « Entrée, sortie et
 attaches » : 3 attaches ajoutées depuis l'éditeur. Même résultat sur 1.0.2 (PySide2, profil
 temporaire : 19 ateliers masqués, thème sombre « FreeCAD Dark.qss »).
+
+### Le brut d'abord (`tests/gui_scenarios_a.py`, flux A)
+
+`a-stock-first` : « Nouveau projet » ouvre « Dimensions du brut » (6 blocs, pictogrammes, 9 points d'origine), OK
+crée le job sans pièce, brut visible, navigateur Brut et repère → Pièce → Machine → Montage, « Ajouter une
+opération » refusée sans pièce, STEP importé posé dans le brut, « Brut et montage » rouvert avec les mêmes valeurs
+(appliqué sans changement : même brut), contour, recalcul, contrôle matière à la résolution choisie, export,
+enregistrement et réouverture. `a-cancel` (Annuler : ancien ordre), `a-inches-bed` (pouces, zéro au lit,
+décalage), `a-rotary` (rotatif sans centre de l'axe A : refusé), `a-reopen-old-N` (projets d'une version d'avant
+donnés par `CAM2027_A_OLD` : rouverts et appliqués sans changement, même brut, même pièce, même G-code).
+`CAM2027_A_SHOTS=<dossier>` : captures de la page et de la fenêtre. Les autres scénarios annulent la page (aide
+`new_project`) et gardent l'ordre import puis brut.
 
 ### Pages du panneau de tâche (`tests/gui_scenarios_d4.py`, jour 5)
 

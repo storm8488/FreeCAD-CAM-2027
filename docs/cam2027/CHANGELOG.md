@@ -10,6 +10,14 @@
   l'outil et le préréglage choisis (contrôleur d'outil recréé, parcours recalculés, Ctrl+Z rend l'outil d'avant),
   « Fermer » la referme ; la commande Bibliothèque d'outils ouvre la même fenêtre, sans « Choisir ». Un outil
   présent dans le projet sous un autre identifiant (même nom, type et cotes) est retrouvé au lieu d'être ignoré.
+- **[A]** Le brut d'abord : « Nouveau projet » ouvre « Dimensions du brut » (type de projet simple face / double
+  face / rotatif, taille X / Y / Z en mm ou en pouces, zéro Z sur le dessus du brut ou sur le lit, origine XY sur
+  9 positions avec décalage, résolution du contrôle matière avec le nombre de points, couleur du brut). OK crée le
+  job sans pièce, le brut se voit tout de suite ; la pièce ou le dessin importé ensuite est posé dans le brut
+  (centré, dessus au dessus du brut) et devient la pièce du job. Annuler garde l'ancien ordre (import puis brut).
+  « Brut et montage » se rouvre avec les mêmes blocs et les valeurs du brut (relues sur le brut d'un projet
+  d'avant, sans rien changer). Le navigateur Préparer suit l'ordre Brut et repère → Pièce ou dessin → Machine →
+  Montage.
 
 - **[T5]** Postprocesseurs `dynapath`, `rml`, `heidenhain`, `comparams` : plus de fichier parasite « - » laissé
   dans le dossier d'où Fraiz est lancé ; `dynapath` (qui ne renvoyait que « None ») donne de nouveau son programme.
