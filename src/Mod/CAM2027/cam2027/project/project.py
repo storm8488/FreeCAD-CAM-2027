@@ -28,6 +28,7 @@ from . import dressups as dressupmod
 from . import holes as holesmod
 from . import sheet as sheetmod
 from . import indexing
+from . import jobsetup
 from . import wrap as wrapmod
 from . import rest as restmod
 from .. import compat26
@@ -247,8 +248,12 @@ class Project(object):
     # -- job, brut, montage ---------------------------------------------------
 
     def create_job(self, models, stock=None, fixtures=("G54",), post_processor=None, post_args=None):
+        """Job FreeCAD du projet. Sans ``models`` (« Dimensions du brut » au début du projet), le brut doit être
+        donné par ses dimensions : la pièce est ajoutée ensuite (``jobsetup.adopt_import``)."""
         if self.info.Job is not None:
             raise UserError("the project already has a job")
+        if not models and (stock or {}).get("kind", "box_margins") not in ("box", "cylinder", "cylinder_x"):
+            raise UserError("Import a part (STEP, STL, OBJ) or a drawing (SVG, DXF) first.")
         for m in models:  # une boîte invalide fait boucler le brut de FreeCAD (Stock.execute) jusqu'au plantage
             if m.TypeId.startswith("Mesh::"):
                 # le clone du job n'a pas de forme pour un maillage : brut sans boite (plantage du 2026-10-20)
@@ -264,7 +269,14 @@ class Project(object):
             from ..tools.bridge import plain_toolbit_factory
 
             with plain_toolbit_factory():  # 1.0 : outil par défaut du job dans l'étape d'annulation de l'action
-                job = PathJob.Create("Job", list(models), None)
+                if models:
+                    job = PathJob.Create("Job", list(models), None)
+                else:
+                    # ``Job.Create`` lit ``base[0]`` : même construction, modèle vide (brut provisoire sans forme,
+                    # remplacé ci-dessous par le brut aux dimensions données)
+                    job = self.doc.addObject("Path::FeaturePython", "Job")
+                    job.addExtension("App::GroupExtensionPython")
+                    job.Proxy = PathJob.ObjectJob(job, [], None)
         finally:
             if previous is not None and previous.Name != self.doc.Name:
                 try:
@@ -749,13 +761,14 @@ class Project(object):
         from . import sim
         from . import twosided
 
+        resolution = resolution or jobsetup.project_resolution(self)  # « Dimensions du brut »
         if start_zmap is None and twosided.is_two_sided(self):
             return twosided.material_check(self, resolution, tolerance)
 
         if getattr(self.job.Stock, "Radius", None) is not None:  # [C4] brut rond : carte de rayon (4e axe)
             from . import sim_rotary
             return sim_rotary.material_check(self, resolution, tolerance)
-        resolution = resolution or sim.DEFAULT_RESOLUTION
+        resolution = resolution or jobsetup.project_resolution(self) or sim.DEFAULT_RESOLUTION
         self.compute()
         zmap = start_zmap or sim.ZMap.from_bounds(self.stock_bounds(), resolution)
         simulated, skipped, approximations = [], [], []
