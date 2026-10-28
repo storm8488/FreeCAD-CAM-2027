@@ -1110,12 +1110,20 @@ def scenario_task_tab_raised(scenario):
                              ("machine", lambda: preparepages.open_machine(proj)),
                              ("add operation", lambda: addop.open_page(proj))):
             s.inspector.release()
+            s.nav_dock.setFloating(False)
+            s.insp_dock.setFloating(False)
             s.nav_dock.show()
+            s.insp_dock.show()
+            mw.tabifyDockWidget(s.nav_dock, s.insp_dock)  # disposition de l'utilisateur, quel que soit l'ordre des scénarios
             s.nav_dock.raise_()
             G.pump(0.3)
+            if front_tab() != s.nav_dock.windowTitle():
+                G.problem(scenario, "T2 setup: Navigator tab not in front before the %s page (%s)" % (name, front_tab()))
+                continue
             opener()
             G.pump(0.3)
-            if front_tab() != s.insp_dock.windowTitle():
+            alone = front_tab() is None and s.nav_dock.isHidden() and not s.insp_dock.isHidden()  # fenêtre étroite
+            if front_tab() != s.insp_dock.windowTitle() and not alone:
                 G.problem(scenario, "T2 %s page opened behind the %s tab" % (name, front_tab()))
         s.inspector.release()
     finally:
