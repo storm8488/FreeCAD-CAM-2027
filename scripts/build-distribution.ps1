@@ -3,7 +3,7 @@
 #   - copie de FreeCAD SANS les modules inutiles (dossiers Mod\ et binaires lib\*.pyd supprimés) ;
 #   - ajout du module CAM2027 ;
 #   - bin\branding.xml : nom Fraiz, titre, icône, écran de démarrage, atelier de départ,
-#     dossier de réglages propre (%APPDATA%\CAM2027), réglages par défaut ;
+#     dossier de réglages propre (%APPDATA%\Fraiz), réglages par défaut ;
 #   - exécutables Fraiz.exe (interface) et FraizCmd.exe (console).
 # Le FreeCAD source n'est jamais modifié.
 #

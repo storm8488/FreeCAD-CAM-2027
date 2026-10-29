@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Identité du logiciel autonome Fraiz (lu par FreeCAD dans bin\branding.xml).
-     Chemins relatifs au dossier d'installation. ExeName / ExeVendor gardent l'ancien nom CAM2027 :
-     ils fixent le dossier de réglages (%APPDATA%\CAM2027), conservé pour les testeurs. -->
+     Chemins relatifs au dossier d'installation. ExeName / ExeVendor fixent le dossier de réglages
+     (%APPDATA%\Fraiz) ; install-shortcut.ps1 y copie les réglages de l'ancien dossier %APPDATA%\CAM2027. -->
 <Branding version="1.0">
   <Application>Fraiz</Application>
   <WindowTitle>Fraiz</WindowTitle>
@@ -14,8 +14,8 @@
   <SplashTextColor>#182433</SplashTextColor>
   <SplashInfoColor>#4B5563</SplashInfoColor>
   <StartWorkbench>CAM2027Workbench</StartWorkbench>
-  <ExeName>CAM2027</ExeName>
-  <ExeVendor>CAM2027</ExeVendor>
+  <ExeName>Fraiz</ExeName>
+  <ExeVendor>Fraiz</ExeVendor>
   <ExeVersion>@VERSION@</ExeVersion>
   <AppDataSkipVendor>true</AppDataSkipVendor>
   <UserParameterTemplate>branding/user.cfg</UserParameterTemplate>

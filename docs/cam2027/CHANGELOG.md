@@ -1,6 +1,12 @@
 # CAM2027 — Historique
 
-## Non publié
+## 0.2.0 — 2026-10-29 (non publiée)
+
+- **Identifiant interne Fraiz** : `ExeName` / `ExeVendor` de `branding.xml` passent de CAM2027 à Fraiz ; le dossier
+  de réglages devient `%APPDATA%\Fraiz`. `scripts/install-shortcut.ps1` y copie l'ancien `%APPDATA%\CAM2027` s'il
+  n'existe pas encore (réglages, profil machine, bibliothèque d'outils ; ancien dossier gardé, jamais écrasé) ;
+  `uninstall.ps1` supprime les deux. Version 0.2.0 (titre « Fraiz 0.2.0 alpha »). Test
+  `test_upgrade_copies_cam2027_settings_to_fraiz`.
 
 - **[N1]** **Contour (moteur FreeCAD) sur une pièce de plusieurs corps empilés** : sans sélection, FreeCAD
   contournait chaque solide seul, de la profondeur de départ à la profondeur finale, et le contour du corps du

@@ -1,6 +1,7 @@
 ﻿# Désinstallation par utilisateur de Fraiz (ex-CAM2027).
 #   - supprime les raccourcis Bureau / menu Démarrer (Fraiz et l'ancien CAM2027) ;
-#   - supprime les profils (%LOCALAPPDATA%\CAM2027\home du lanceur, %APPDATA%\CAM2027 du logiciel)
+#   - supprime les profils (%LOCALAPPDATA%\CAM2027\home du lanceur, %APPDATA%\Fraiz du logiciel et l'ancien
+#     %APPDATA%\CAM2027)
 #     après avoir copié leurs bibliothèques d'outils dans Documents\CAM2027-library-backup\<profil> ;
 #   - avec -RemoveApp, supprime aussi le logiciel autonome (%USERPROFILE%\CAM2027).
 # Les projets (.FCStd, .nc, bibliothèques exportées) ne sont jamais supprimés, ni aucun FreeCAD installé.
@@ -12,7 +13,7 @@ param(
     [switch]$RemoveApp,
     [string]$App = "$env:USERPROFILE\CAM2027",
     [string[]]$ShortcutDirs = @([Environment]::GetFolderPath("Desktop"), (Join-Path ([Environment]::GetFolderPath("StartMenu")) "Programs")),
-    [string[]]$Profiles = @((Join-Path $env:LOCALAPPDATA "CAM2027\home"), (Join-Path $env:APPDATA "CAM2027")),
+    [string[]]$Profiles = @((Join-Path $env:LOCALAPPDATA "CAM2027\home"), (Join-Path $env:APPDATA "Fraiz"), (Join-Path $env:APPDATA "CAM2027")),
     [string]$Backup = (Join-Path ([Environment]::GetFolderPath("MyDocuments")) "CAM2027-library-backup")
 )
 $ErrorActionPreference = "Stop"

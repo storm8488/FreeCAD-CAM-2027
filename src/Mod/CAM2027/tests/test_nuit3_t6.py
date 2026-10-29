@@ -50,13 +50,13 @@ def _make_shortcut(lnk, target):
 
 class TestBranding(unittest.TestCase):
     def test_branding_names_and_files(self):
-        """Nom affiché Fraiz, identifiant interne CAM2027 (dossier de réglages des testeurs), images présentes."""
+        """Nom affiché et identifiant interne Fraiz (dossier de réglages ``%APPDATA%\Fraiz``), images présentes."""
         root = ET.parse(os.path.join(BRANDING, "branding.xml")).getroot()
         values = {c.tag: (c.text or "").strip() for c in root}
         self.assertEqual(values["Application"], "Fraiz")
         self.assertEqual(values["WindowTitle"], "Fraiz")
-        self.assertEqual(values["ExeName"], "CAM2027")
-        self.assertEqual(values["ExeVendor"], "CAM2027")
+        self.assertEqual(values["ExeName"], "Fraiz")
+        self.assertEqual(values["ExeVendor"], "Fraiz")
         self.assertEqual(values["AppDataSkipVendor"], "true")
         self.assertEqual(values["StartWorkbench"], "CAM2027Workbench")
         for key in ("WindowIcon", "ProgramLogo", "AboutImage", "SplashScreen", "UserParameterTemplate"):
@@ -89,12 +89,12 @@ class TestBlasThreads(unittest.TestCase):
 
     def test_standalone_limits_blas_threads(self):
         env = {}
-        self.assertEqual(self._limit("CAM2027", env), "4")
+        self.assertEqual(self._limit("Fraiz", env), "4")
         self.assertEqual(env, {"OPENBLAS_NUM_THREADS": "4"})
 
     def test_user_value_kept(self):
         env = {"OPENBLAS_NUM_THREADS": "12"}
-        self.assertEqual(self._limit("CAM2027", env), "12")
+        self.assertEqual(self._limit("Fraiz", env), "12")
 
     def test_plain_freecad_untouched(self):
         env = {}
@@ -121,12 +121,16 @@ class TestInstallScripts(unittest.TestCase):
         os.makedirs(self.desktop)
         os.makedirs(self.menu)
         self.dirs = "%s;%s" % (self.desktop, self.menu)
+        # dossiers de réglages temporaires : l'installation ne copie jamais les vrais réglages pendant les tests
+        self.old_settings = os.path.join(self.tmp, "AppData", "CAM2027")
+        self.new_settings = os.path.join(self.tmp, "AppData", "Fraiz")
+        self.settings = ("-OldSettings", self.old_settings, "-Settings", self.new_settings)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_install_creates_fraiz_shortcuts_in_given_folders(self):
-        r = _powershell("install-shortcut.ps1", "-App", self.app, "-ShortcutDirs", self.dirs)
+        r = _powershell("install-shortcut.ps1", "-App", self.app, "-ShortcutDirs", self.dirs, *self.settings)
         self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace"))
         for d in (self.desktop, self.menu):
             lnk = os.path.join(d, "Fraiz.lnk")
@@ -141,14 +145,35 @@ class TestInstallScripts(unittest.TestCase):
         _make_shortcut(old, os.path.join(self.app, "bin", "CAM2027.exe"))
         other = os.path.join(self.menu, "CAM2027.lnk")
         _make_shortcut(other, os.path.join(self.tmp, "elsewhere", "CAM2027.exe"))
-        r = _powershell("install-shortcut.ps1", "-App", self.app, "-ShortcutDirs", self.dirs)
+        r = _powershell("install-shortcut.ps1", "-App", self.app, "-ShortcutDirs", self.dirs, *self.settings)
         self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace"))
         self.assertFalse(os.path.exists(old))
         self.assertTrue(os.path.exists(other))
         self.assertTrue(os.path.isfile(os.path.join(self.desktop, "Fraiz.lnk")))
 
+    def test_upgrade_copies_cam2027_settings_to_fraiz(self):
+        """Mise à jour depuis CAM2027 : réglages, profil machine et bibliothèque copiés dans le dossier Fraiz, ancien
+        dossier gardé ; un dossier Fraiz déjà présent n'est jamais écrasé."""
+        os.makedirs(os.path.join(self.old_settings, "v1-1", "CAM2027"))
+        with open(os.path.join(self.old_settings, "v1-1", "user.cfg"), "w") as fp:
+            fp.write("<FCParameters>lunyee</FCParameters>")
+        with open(os.path.join(self.old_settings, "v1-1", "CAM2027", "library.cam2027tools"), "w") as fp:
+            fp.write("{}")
+        r = _powershell("install-shortcut.ps1", "-App", self.app, "-ShortcutDirs", self.dirs, *self.settings)
+        self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace"))
+        with open(os.path.join(self.new_settings, "v1-1", "user.cfg")) as fp:
+            self.assertEqual(fp.read(), "<FCParameters>lunyee</FCParameters>")
+        self.assertTrue(os.path.isfile(os.path.join(self.new_settings, "v1-1", "CAM2027", "library.cam2027tools")))
+        self.assertTrue(os.path.isfile(os.path.join(self.old_settings, "v1-1", "user.cfg")))
+        with open(os.path.join(self.new_settings, "v1-1", "user.cfg"), "w") as fp:
+            fp.write("fraiz")
+        r = _powershell("install-shortcut.ps1", "-App", self.app, "-ShortcutDirs", self.dirs, *self.settings)
+        self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace"))
+        with open(os.path.join(self.new_settings, "v1-1", "user.cfg")) as fp:
+            self.assertEqual(fp.read(), "fraiz")
+
     def test_uninstall_backs_up_library_and_removes_only_given_paths(self):
-        _powershell("install-shortcut.ps1", "-App", self.app, "-ShortcutDirs", self.dirs)
+        _powershell("install-shortcut.ps1", "-App", self.app, "-ShortcutDirs", self.dirs, *self.settings)
         # deux profils (lanceur et logiciel), chacun avec sa library.cam2027tools : les deux sont sauvegardées
         profiles = [os.path.join(self.tmp, "home"), os.path.join(self.tmp, "CAM2027")]
         for i, profile in enumerate(profiles):

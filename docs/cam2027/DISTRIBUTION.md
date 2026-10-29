@@ -15,10 +15,10 @@ powershell -ExecutionPolicy Bypass -File scripts\install-shortcut.ps1
 - Résultat : `%USERPROFILE%\CAM2027\` (≈ 2 Go), exécutables `bin\Fraiz.exe` (interface) et
   `bin\FraizCmd.exe` (console). Raccourcis « Fraiz » sur le Bureau et dans le menu Démarrer.
 - Mise à jour depuis une distribution CAM2027 : relancer `install-shortcut.ps1` après la construction (l'ancien
-  raccourci « CAM2027 » visait `bin\CAM2027.exe`, qui n'existe plus ; le script le retire). Réglages,
-  bibliothèques et projets 0.1.6 sont repris tels quels (même dossier de réglages ; vérifié par le flux T6 de la
-  nuit 3 : parcours recalculés identiques, outils personnels et langue conservés).
-- Réglages et bibliothèque d'outils : `%APPDATA%\CAM2027\v1-1\` (séparé de FreeCAD).
+  raccourci « CAM2027 » visait `bin\CAM2027.exe`, qui n'existe plus ; le script le retire). Depuis la 0.2.0, le
+  script copie aussi l'ancien dossier de réglages `%APPDATA%\CAM2027` dans `%APPDATA%\Fraiz` s'il n'existe pas
+  encore (réglages, profil machine, bibliothèque d'outils ; l'ancien dossier est gardé).
+- Réglages et bibliothèque d'outils : `%APPDATA%\Fraiz\v1-1\` (séparé de FreeCAD).
 - Désinstaller : `scripts\uninstall.ps1 -RemoveApp` (bibliothèques d'outils copiées d'abord dans
   `Documents\CAM2027-library-backup\<n>-<profil>`, projets jamais supprimés).
 - Les deux scripts prennent leurs dossiers en paramètres (`-App`, `-ShortcutDirs`, et pour la désinstallation
@@ -36,11 +36,11 @@ Source : `src/Mod/CAM2027/Resources/branding/`.
 | Clé | Valeur |
 |---|---|
 | `Application`, `WindowTitle` | Fraiz |
-| `ExeName`, `ExeVendor` | CAM2027 (identifiant interne : dossier de réglages des testeurs conservé) |
-| `ExeVersion` | version de `cam2027/version.py` (titre « Fraiz 0.1.6 alpha ») |
+| `ExeName`, `ExeVendor` | Fraiz (identifiant interne, nom du dossier de réglages) |
+| `ExeVersion` | version de `cam2027/version.py` (titre « Fraiz 0.2.0 alpha ») |
 | `WindowIcon`, `ProgramLogo`, `SplashScreen`, `AboutImage` | PNG de `branding/` : symbole, petit logo, écran de démarrage clair |
 | `StartWorkbench` | `CAM2027Workbench` |
-| `AppDataSkipVendor` | dossier de réglages `%APPDATA%\CAM2027` |
+| `AppDataSkipVendor` | dossier de réglages `%APPDATA%\Fraiz` |
 | `UserParameterTemplate` | `branding/user.cfg` : français, écran de démarrage, postprocesseur GRBL |
 
 Au démarrage du logiciel, `cam2027/gui/standalone.py` retire du sélecteur tous les ateliers sauf

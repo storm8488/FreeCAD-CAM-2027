@@ -10,9 +10,9 @@ n'a lieu quand l'atelier est chargé dans un FreeCAD ordinaire.
 import FreeCAD
 
 APP_NAME = "Fraiz"
-#: ``ExeName`` / ``ExeVendor`` de ``branding.xml`` : identifiant interne gardé à l'ancien nom (dossier de
-#: réglages ``%APPDATA%\CAM2027`` conservé, rien de perdu chez les testeurs)
-APP_ID = "CAM2027"
+#: ``ExeName`` / ``ExeVendor`` de ``branding.xml`` : identifiant interne, nom du dossier de réglages
+#: ``%APPDATA%\Fraiz`` (``scripts/install-shortcut.ps1`` y copie les réglages de l'ancien ``%APPDATA%\CAM2027``)
+APP_ID = "Fraiz"
 KEEP = ("CAM2027Workbench", "NoneWorkbench")
 
 
