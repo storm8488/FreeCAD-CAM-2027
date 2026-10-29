@@ -447,7 +447,8 @@ class TestPipeline(unittest.TestCase):
         proj.remove_operation(dup)
         self.assertEqual([o.Name for o in proj.operations()], [op2.Name, op1.Name, top.Name])
         self.assertIsNone(proj.doc.getObject(tc_name))
-        self.assertIsNone(proj.doc.getObject(bit_name))
+        # [N4] le ToolBit de la copie est celui de l'original (même outil, partagé) : il reste tant qu'il sert
+        self.assertIs(proj.doc.getObject(bit_name), op1.ToolController.Tool)
         self.assertIsNone(proj.doc.getObject(dup_name))
         self.assertNotIn(dup_name, proj.registry)
         self.assertEqual([proj.registry[o.Name]["order"] for o in proj.operations()], [0, 1, 2])

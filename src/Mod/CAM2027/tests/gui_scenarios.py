@@ -968,6 +968,7 @@ def main():
             + __import__("tests.gui_scenarios_t3", fromlist=["*"]).scenarios(globals(), files, tmp) \
             + __import__("tests.gui_scenarios_n1", fromlist=["*"]).scenarios(globals(), files, tmp) \
             + __import__("tests.gui_scenarios_t4", fromlist=["*"]).scenarios(globals(), files, tmp) \
+            + __import__("tests.gui_scenarios_n4", fromlist=["*"]).scenarios(globals(), files, tmp):
             + __import__("tests.gui_scenarios_t2", fromlist=["*"]).scenarios(globals(), files, tmp) \
             + __import__("tests.gui_scenarios_c", fromlist=["*"]).scenarios(globals(), files, tmp) \
             + __import__("tests.gui_scenarios_a", fromlist=["*"]).scenarios(globals(), files, tmp) \

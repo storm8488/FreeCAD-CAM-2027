@@ -15,6 +15,20 @@ from ..version import __version__, DATA_VERSION
 OBJECT_NAME = "CAM2027Project"
 
 
+def prop(obj, name, default=None):
+    """[N4] Valeur de la propriété ``name`` de ``obj`` sans fuite : dans FreeCAD 1.1.4, ``obj.Nom`` d'une propriété
+    qui rend un objet (longueur, placement, parcours, boîte englobante) laisse à chaque lecture une référence
+    faible jamais libérée (80 à 270 octets, mesuré) ; ``getPropertyByName`` n'en laisse pas. Pour les lectures
+    répétées à chaque rafraîchissement (navigateur, cache des parcours). ``default`` si la propriété n'existe pas ;
+    jamais pour ``Proxy`` (``getPropertyByName`` rend None)."""
+    try:
+        return obj.getPropertyByName(name)
+    except AttributeError:  # pas un conteneur de propriétés FreeCAD
+        return getattr(obj, name, default)
+    except Exception:  # FreeCAD : « Property container has no property »
+        return default
+
+
 class ProjectInfo(object):
     def __init__(self, obj):
         obj.Proxy = self

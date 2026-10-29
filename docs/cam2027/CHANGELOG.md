@@ -52,6 +52,31 @@
   exporter ».
 - **[N5]** Import DXF : une seule étape d'annulation (T2-9). Le post-traitement DXF de FreeCAD ouvrait sa propre
   transaction au milieu de l'import : deux Ctrl+Z, et les traits réunis après coup restaient hors de toute étape.
+- **[N4]** **Plantage en longue session corrigé** (tas corrompu, `d5-memory-ops` 2 fois sur 3, T4-6) : le champ
+  « Index A » d'« Ajouter une opération » et de l'éditeur, créé sans parent, n'était posé dans aucune page sans axe
+  rotatif ; il restait une fenêtre cachée que le ramasse-miettes de Python détruisait côté C++ à un moment
+  quelconque, au besoin pendant que PySide parcourait la liste des widgets de l'application. Champ (et nom interne
+  de la bibliothèque d'outils) créés avec leur page pour parent ; listes des widgets de `qtrelease` lues
+  ramasse-miettes suspendu. Scénario `n4-orphan-widgets`.
+- **[N4]** Les opérations d'un même outil **partagent son ToolBit** FreeCAD (et le corps de sa forme : une douzaine
+  d'objets de moins par opération dans le projet) ; il part avec la dernière opération qui l'utilise. Mémoire par
+  opération ajoutée puis supprimée 0,88 → 0,63 Mo (régime établi), premier cycle de `d5-memory-ops` 140 → 73 Mo.
+- **[N4]** Contrôle matière : la pièce n'est plus triangulée deux fois (hauteurs puis vérification 3D des
+  entailles) : une pause de l'interface de moins (0,6 s sur le dragon).
+- **[N4]** Fluidité : « Perçage intelligent » reconnaît les trous sous la fenêtre de progression (l'interface
+  restait figée 1,4 s d'un tenant sur une pièce en plusieurs corps, et jusqu'à 3 s en longue session ; 0,2 s
+  maintenant, « Arrêter le calcul » possible) ; la face d'un dessin est cachée avant de recevoir sa forme
+  (« Brut et montage » du dragon : pause 0,6 → 0,2 s, commande 1,8 → 1,5 s) ; les pages du flux 2D ne listent plus
+  les arêtes de la pièce pour trouver les dessins (incrustation : pause 0,4 → 0,1 s).
+- **[N4]** La question « modifications non appliquées » du panneau et de l'éditeur est détruite après la réponse
+  (chaque boîte restait, enfant de la fenêtre principale, jusqu'à la fermeture : 72 widgets par tour de
+  `t4-endurance`).
+- **[N4]** Reprise de matière : les cartes de hauteur mises en cache sont retirées à la fermeture de leur projet
+  (elles restaient jusqu'à la réouverture d'un document du même nom).
+- **[N4]** Mémoire : le navigateur relisait à chaque rafraîchissement des propriétés FreeCAD par `obj.Propriété`,
+  qui laisse dans FreeCAD 1.1.4 une référence jamais libérée à chaque lecture (80 à 270 octets) ; lecture par
+  `getPropertyByName` (`docobjects.prop`). L'éditeur ne lit plus les signaux de chaque widget de la page.
+
 - **[C]** Bibliothèque d'outils en **fenêtre libre**, comme Aspire : non modale (la vue 3D et le panneau restent
   utilisables), au-dessus de Fraiz, déplaçable et redimensionnable, sa taille et sa place gardées d'une fois sur
   l'autre ; outils rangés en **arbre par type** (numéro T, Ø, longueur de coupe, dents), recherche, fiche et

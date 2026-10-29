@@ -121,7 +121,10 @@ class AddOperationPage(Page):
                                           or tr("(nothing selected: whole part, or pocket floors / top faces found automatically)"))
         self.sel_label.setWordWrap(True)
         form2.addRow(tr("Geometry (selection)"), self.sel_label)
-        self.index = QtWidgets.QDoubleSpinBox()
+        # [N4] enfant de la page dès sa création : sans axe A il n'est posé dans aucune mise en page ; sans parent
+        # c'était une fenêtre cachée détruite côté C++ par le ramasse-miettes de Python à un moment quelconque, au
+        # besoin pendant que PySide parcourait ``QApplication.allWidgets()`` : tas corrompu (T4-6)
+        self.index = QtWidgets.QDoubleSpinBox(self)
         self.index.setRange(-361.0, 360.0)
         self.index.setDecimals(3)
         self.index.setSuffix(" °")
