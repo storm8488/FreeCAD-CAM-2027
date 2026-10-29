@@ -30,6 +30,13 @@
   où la carte de hauteur laissée par la face A n'entre pas proprement. Tant que le job choisi est celui de la face B,
   la fenêtre dit en tête « Face B simulée sur un brut plein : ce que la face A a laissé n'apparaît pas ici. Le
   contrôle matière usine la face A, puis la face B sur ce que la face A a laissé. »
+- **[RV]** Le corps de l'outil créé avec une opération (« Revolution », fraise de 50 mm de haut) ne reste plus
+  affiché à l'origine : tout le corps de la forme d'outil est masqué (`bridge.hide_bit_body`).
+- **[RV]** Scénario `rv-bittray` (comme l'utilisateur : projet recto-verso 240 x 250 x 32, copie du bitTray, « Créer
+  les deux faces », surfaçage + ébauche adaptative 3D en face A, bouton « Face B », clic souris réel sur la pièce
+  affichée, simulateur, contrôle matière enchaîné, export, réouverture, Ctrl+Z de la bascule) : face B surfacée à
+  -2, G-code de la face B sans Z sous -2, entaille 0. Le scénario `two-sided` clique sur l'objet affiché (plus
+  `Model.Group[0]`).
 
 - **Identifiant interne Fraiz** : `ExeName` / `ExeVendor` de `branding.xml` passent de CAM2027 à Fraiz ; le dossier
   de réglages devient `%APPDATA%\Fraiz`. `scripts/install-shortcut.ps1` y copie l'ancien `%APPDATA%\CAM2027` s'il
