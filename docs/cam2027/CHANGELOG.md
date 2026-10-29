@@ -2,6 +2,16 @@
 
 ## Non publié
 
+- **[N5]** Navigateur Usiner lisible à 320 px (T2-10) : la liste des opérations ne déborde plus du bord, les colonnes
+  État / Outil / Temps restent entières, le nom complet et l'état sont dans l'info-bulle de chaque case ; Supprimer
+  rejoint ▲ ▼ sur la seconde ligne. Après l'export, « Ensuite » propose d'enregistrer le projet.
+- **[N5]** Après Alt+Tab, le focus revient au champ de la page ouverte au lieu de la vue 3D (T2-11) ; une fenêtre
+  reprise par un clic garde le clic.
+- **[N5]** Page Profil machine : plus de champs coupés à droite dans le panneau (la liste du sens de l'axe A prenait la
+  largeur de son plus long choix).
+- **[N5]** Import dans un **brut rond** : dépassement autour de l'axe chiffré exactement (« R 5,36 ») et montré en rouge,
+  centrage sur l'axe exact ; virgule décimale dans les textes de la page en français. Projet **double face** : option
+  « Créer les deux côtés » (la face B usine le modèle retourné autour de X), dans la même étape d'annulation.
 - **[N5]** Import DXF : une seule étape d'annulation (T2-9). Le post-traitement DXF de FreeCAD ouvrait sa propre
   transaction au milieu de l'import : deux Ctrl+Z, et les traits réunis après coup restaient hors de toute étape.
 - **[C]** Bibliothèque d'outils en **fenêtre libre**, comme Aspire : non modale (la vue 3D et le panneau restent
