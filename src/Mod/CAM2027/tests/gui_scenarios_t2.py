@@ -836,14 +836,15 @@ def scenario_keyboard(scenario, files, tmp):
     after = b3().doc_state(doc, derived=False)
     view = mw.centralWidget()
     n0 = doc.UndoCount
-    focus_target = FreeCADGui.getMainWindow()
+    # une vraie touche va au widget qui a le focus (le champ Nom de la page, rendu par N5 après Alt+Tab)
+    focus_target = QtWidgets.QApplication.focusWidget() or FreeCADGui.getMainWindow()
     _press(focus_target, QtCore.Qt.Key_Z, QtCore.Qt.ControlModifier)
     G.pump(0.3)
     if doc.UndoCount == n0:
         G.problem(scenario, "T2 keyboard: Ctrl+Z did nothing (undo count %d)" % n0)
     elif b3().state_diff(before, b3().doc_state(doc, derived=False)):
         G.problem(scenario, "T2 keyboard: Ctrl+Z did not undo the rename: %s" % b3().state_diff(before, b3().doc_state(doc, derived=False)))
-    _press(focus_target, QtCore.Qt.Key_Y, QtCore.Qt.ControlModifier)
+    _press(QtWidgets.QApplication.focusWidget() or FreeCADGui.getMainWindow(), QtCore.Qt.Key_Y, QtCore.Qt.ControlModifier)
     G.pump(0.3)
     if b3().state_diff(after, b3().doc_state(doc, derived=False)):
         G.problem(scenario, "T2 keyboard: Ctrl+Y did not redo the rename")

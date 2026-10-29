@@ -255,6 +255,31 @@ class TestEditorBlocks(_ProjectCase):
         self.assertIs(ed.rest_limit.rest_box.parent(), ed.blocks["strategy"].body)
         ed.hide()
 
+    def test_undo_goes_to_the_document_when_nothing_is_pending(self):
+        """Ctrl+Z dans le champ Nom après Ctrl+Entrée (rien en attente) : laissé à la commande Annuler du document ;
+        avec une saisie en attente, le champ annule sa frappe (fusion de la nuit 4 : t2-keyboard « Ctrl+Z did
+        nothing », focus rendu au champ Nom par N5)."""
+        from cam2027.gui.qt import QtCore, QtGui, QtWidgets
+
+        ed = self.editor(self.add("contour2027"))
+
+        def override(widget, key=QtCore.Qt.Key_Z):
+            ev = QtGui.QKeyEvent(QtCore.QEvent.ShortcutOverride, key, QtCore.Qt.ControlModifier)
+            ev.ignore()
+            QtWidgets.QApplication.sendEvent(widget, ev)
+            return ev.isAccepted()
+
+        ed.name.setText(ed.name.text() + " x")
+        ed._snapshot = ed._current_state()  # comme après « Appliquer »
+        self.assertFalse(ed.has_unsaved_changes())
+        self.assertFalse(override(ed.name))  # Ctrl+Z : pour FreeCAD
+        self.assertFalse(override(ed.name, QtCore.Qt.Key_Y))  # Ctrl+Y : pour FreeCAD
+        spin = ed.widgets["StepDown"][1]
+        self.assertFalse(override(spin))
+        ed.name.setText(ed.name.text() + "y")  # saisie en attente : l'annulation du champ
+        self.assertTrue(ed.has_unsaved_changes())
+        self.assertTrue(override(ed.name))
+
     def test_primary_button_is_compute(self):
         ed = self.editor(self.add("contour2027"))
         self.assertEqual(ed.primary_button.text(), "Compute")
