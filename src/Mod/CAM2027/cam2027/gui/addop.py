@@ -10,7 +10,7 @@ d'annulation ; fermer l'éditeur sans l'accepter retire l'opération (comme avan
 import FreeCADGui
 
 from .qt import QtCore, QtWidgets
-from ..i18n import tr, tr_msg
+from ..i18n import UserError, tr, tr_msg
 from ..project import families, undo
 from ..project.operations import STRATEGIES
 from . import opblocks, state, theme
@@ -372,6 +372,15 @@ def open_page(proj):
         if s.Object.Document.Name == proj.doc.Name and getattr(s.Object, "Shape", None) \
                 and s.Object.Name not in ignored:
             base.append((s.Object, list(s.SubElementNames)))
+    from ..project import twosided
+
+    try:
+        base = twosided.guard_base(proj, base)  # recto-verso : faces de la pièce de la face courante seulement
+    except UserError as exc:
+        from .commands import _warn
+
+        _warn(tr_msg(exc))
+        return None
     page = AddOperationPage(proj, base)
     shell.show_space("machine")
     return shell.inspector().show_page(page)

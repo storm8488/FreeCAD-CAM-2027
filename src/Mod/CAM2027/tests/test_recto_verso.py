@@ -111,6 +111,62 @@ class TestRectoVerso(unittest.TestCase):
         self.assertEqual(names(twosided.display_plan(proj)["part"]), [clone_b])
         self.assertFalse(twosided.display_mismatch(proj))  # sans interface : rien d'affiché à comparer
 
+    # -- 2. sélection gardée -----------------------------------------------------------------------------
+
+    def _top_face(self, obj):
+        from cam2027.project.operations import top_faces
+
+        return top_faces(obj)[0]
+
+    def _zmin(self, op):
+        zs = [c.Parameters["Z"] for c in op.Path.Commands if "Z" in c.Parameters]
+        return min(zs)
+
+    def test_side_b_auto_facing_depth(self):
+        """Surfaçage sans sélection sur la face B (comme « Ajouter une opération ») : dessus de la pièce
+        retournée, à -2 mm (les 2 mm de brut sous la pièce A), jamais plus bas."""
+        from cam2027.project import operations as opsmod
+
+        proj, lib, _part = self._project("RV facing B")
+        asm, preset = self._tool(lib)
+        twosided.set_side(proj, "B")
+        auto = opsmod.auto_geometry("millface", list(proj.job.Model.Group))
+        clone_b = twosided.jobs(proj)["B"].Model.Group[0]
+        self.assertEqual([o.Name for o, _s in auto], [clone_b.Name])
+        op, _r = proj.add_operation("millface", "Facing B", asm.id, preset, base=auto)
+        proj.compute()
+        self.assertAlmostEqual(op.FinalDepth.Value, -2.0, places=6)
+        self.assertGreaterEqual(self._zmin(op), -2.0 - 1e-6)
+
+    def test_foreign_face_refused_flip_copy_mapped(self):
+        """Face B : une face de la pièce A (objet importé ou clone A) est refusée avec un message qui dit de
+        changer de face ; la copie retournée ``_FlipB`` cliquée devient le clone de la face B. Face A : la pièce
+        retournée est refusée."""
+        from cam2027.i18n import UserError
+
+        proj, lib, part = self._project("RV guard")
+        asm, preset = self._tool(lib)
+        js = twosided.jobs(proj)
+        clone_a, clone_b = js["A"].Model.Group[0], js["B"].Model.Group[0]
+        flip = proj.doc.getObject(part.Name + twosided.FLIP_SUFFIX)
+        with self.assertRaises(UserError) as ctx:
+            proj.add_operation("millface", "Facing on B part", asm.id, preset, base=[(clone_b, [self._top_face(clone_b)])])
+        self.assertIn("side B", str(ctx.exception))
+        self.assertEqual(list(js["A"].Operations.Group), [])  # refusé avant toute création
+        twosided.set_side(proj, "B")
+        for foreign in (part, clone_a, js["A"].Stock):
+            with self.assertRaises(UserError) as ctx:
+                proj.add_operation("millface", "Facing on A part", asm.id, preset, base=[(foreign, ["Face1"])])
+            self.assertIn("switch to side A", str(ctx.exception))
+        self.assertEqual(list(js["B"].Operations.Group), [])
+        op, _r = proj.add_operation("millface", "Facing B", asm.id, preset, base=[(flip, [self._top_face(flip)])])
+        self.assertEqual(op.Base[0][0].Name, clone_b.Name)
+        with self.assertRaises(UserError):
+            proj.set_operation_base(op, [(part, [self._top_face(part)])])
+        self.assertEqual(op.Base[0][0].Name, clone_b.Name)
+        # le brut de la face courante reste permis (surfaçage du dessus du brut)
+        self.assertEqual(twosided.guard_base(proj, [(js["B"].Stock, ["Face6"])])[0][0].Name, js["B"].Stock.Name)
+
 
 if __name__ == "__main__":
     unittest.main()

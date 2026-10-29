@@ -273,6 +273,53 @@ def sync_display(project):
         apply_display(project)
 
 
+# -- sélection gardée ------------------------------------------------------------------------------------
+
+
+def owner_side(project, obj):
+    """Face ("A" ou "B") dont ``obj`` montre la pièce, porte le brut ou les opérations ; None sinon."""
+    js = jobs(project)
+    if not js or obj is None:
+        return None
+    name = obj.Name
+    for side, job in js.items():
+        own = [job] + list(job.Model.Group) + list(job.Operations.Group) + ([job.Stock] if job.Stock is not None else [])
+        if side == "A":
+            own += _part_display_a(project, job) + _sources(job)
+        if any(o.Name == name for o in own):
+            return side
+    if name.endswith(FLIP_SUFFIX):
+        return "B"
+    return None
+
+
+def guard_base(project, base):
+    """Géométrie d'une opération ramenée à la face courante : chaque objet devient le clone de la pièce de la
+    face (la copie retournée ``_FlipB`` cliquée donne le clone de la face B), le brut de la face reste ; un
+    objet de l'autre face (pièce A cliquée sur la face B, ou l'inverse) ou hors de la pièce est refusé
+    (``UserError`` qui dit de changer de face). Sans effet hors recto-verso."""
+    if not base or not is_two_sided(project):
+        return base
+    from .operations import model_clone
+
+    job = project.job
+    side = current_side(project)
+    model = {o.Name for o in job.Model.Group}
+    out = []
+    for obj, subs in base:
+        target = model_clone(job, obj)
+        if target.Name in model or (job.Stock is not None and target.Name == job.Stock.Name):
+            out.append((target, list(subs)))
+            continue
+        other = owner_side(project, obj)
+        if other is not None and other != side:
+            raise UserError("{name} belongs to side {other}, but side {side} is current: select the faces on the part shown in the 3D view, or switch to side {other} in the Project panel to machine it",
+                            name=obj.Label, other=other, side=side)
+        raise UserError("{name} is not the part of side {side}: select the faces on the part shown in the 3D view",
+                        name=obj.Label, side=side)
+    return out
+
+
 def resync(project):
     """Refait les copies retournées de la face B après une modification de la pièce de la face A."""
     cfg = config(project)

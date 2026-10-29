@@ -9,6 +9,12 @@
   opérations masqués (`twosided.display_plan` / `apply_display`). Le panneau Projet remet l'affichage de la face
   courante après Ctrl+Z d'une bascule et à la réouverture (`sync_display`) ; une opération masquée par
   l'utilisateur le reste au retour sur sa face. Tests `test_recto_verso`.
+- **[RV]** **Recto-verso : la géométrie d'une opération est celle de la face courante.** « Ajouter une
+  opération », l'éditeur (limite d'usinage) et `add_operation` / `set_operation_base` passent par
+  `twosided.guard_base` : la copie retournée `_FlipB` cliquée devient le clone de la face B ; une face de la pièce,
+  du brut ou d'une opération de l'autre face est refusée avant toute création, avec un message qui dit de
+  sélectionner la pièce affichée ou de changer de face (avant : « Surfaçage 2 » de la face B basé sur la pièce A,
+  sans avertissement).
 
 - **Identifiant interne Fraiz** : `ExeName` / `ExeVendor` de `branding.xml` passent de CAM2027 à Fraiz ; le dossier
   de réglages devient `%APPDATA%\Fraiz`. `scripts/install-shortcut.ps1` y copie l'ancien `%APPDATA%\CAM2027` s'il
