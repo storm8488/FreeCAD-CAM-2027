@@ -16,7 +16,8 @@
 - **[N4]** Fluidité : « Perçage intelligent » reconnaît les trous sous la fenêtre de progression (l'interface
   restait figée 1,4 s d'un tenant sur une pièce en plusieurs corps, et jusqu'à 3 s en longue session ; 0,2 s
   maintenant, « Arrêter le calcul » possible) ; la face d'un dessin est cachée avant de recevoir sa forme
-  (« Brut et montage » du dragon : pause 0,6 → 0,2 s, commande 1,8 → 1,5 s).
+  (« Brut et montage » du dragon : pause 0,6 → 0,2 s, commande 1,8 → 1,5 s) ; les pages du flux 2D ne listent plus
+  les arêtes de la pièce pour trouver les dessins (incrustation : pause 0,4 → 0,1 s).
 - **[N4]** La question « modifications non appliquées » du panneau et de l'éditeur est détruite après la réponse
   (chaque boîte restait, enfant de la fenêtre principale, jusqu'à la fermeture : 72 widgets par tour de
   `t4-endurance`).

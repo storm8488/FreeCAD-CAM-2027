@@ -236,5 +236,54 @@ class TestTessellationOnce(unittest.TestCase):
             FreeCAD.closeDocument(proj.doc.Name)
 
 
+class TestVectorObjectsCheap(unittest.TestCase):
+    """``sheet.vector_objects`` (ouverture des pages du flux 2D) : mêmes objets qu'avant, sans créer la liste des
+    arêtes d'une pièce volumique (0,6-0,7 s d'interface figée sur un modèle importé)."""
+
+    @staticmethod
+    def _reference(doc):  # version d'avant N4, recopiée
+        from cam2027.project import sheet
+
+        out = []
+        for o in doc.Objects:
+            shape = getattr(o, "Shape", None)
+            if shape is None or shape.isNull() or not shape.Edges or shape.Solids:
+                continue
+            if o.Name.endswith(sheet.FACE_SUFFIX) or o.Name.startswith("Clone") or o.TypeId not in sheet.VECTOR_TYPES:
+                continue
+            if o.Name.endswith(("_Preview", "_FlatArea")):
+                continue
+            out.append(o)
+        return out
+
+    def test_same_objects(self):
+        import Part
+        from cam2027.project import sheet
+
+        doc = FreeCAD.newDocument("N4Vectors")
+        try:
+            V = FreeCAD.Vector
+            solid = Part.makeBox(10, 10, 10)
+            for k in range(30):
+                solid = solid.cut(Part.makeCylinder(0.3, 20, V(0.5 + (k % 6) * 1.6, 0.5 + (k // 6) * 1.6, -5)))
+            items = {
+                "Solid": solid, "Square": Part.makePolygon([V(0, 0, 0), V(5, 0, 0), V(5, 5, 0), V(0, 0, 0)]),
+                "Circle": Part.Wire(Part.makeCircle(3)), "Lines": Part.makeCompound([Part.makeLine(V(0, 0, 0), V(1, 0, 0))]),
+                "Mixed": Part.makeCompound([Part.makeBox(1, 1, 1), Part.makeLine(V(0, 0, 0), V(1, 1, 0))]),
+                "Plate": Part.makePlane(4, 4), "Point": Part.Vertex(V(1, 2, 3)), "Square_Face": Part.makePlane(2, 2),
+                "Clone001": Part.Wire(Part.makeCircle(1)), "Wrap_Preview": Part.Wire(Part.makeCircle(2)),
+            }
+            for name, shape in items.items():
+                o = doc.addObject("Part::Feature", name)
+                o.Shape = shape
+            doc.addObject("Part::Feature", "Empty")
+            doc.addObject("App::FeaturePython", "Info")
+            doc.recompute()
+            self.assertEqual([o.Name for o in sheet.vector_objects(doc)], [o.Name for o in self._reference(doc)])
+            self.assertEqual(sorted(o.Name for o in sheet.vector_objects(doc)), ["Circle", "Lines", "Plate", "Square"])
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+
+
 if __name__ == "__main__":
     unittest.main()

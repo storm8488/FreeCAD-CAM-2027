@@ -24,12 +24,14 @@ def vector_objects(doc):
     """Objets du document portant des arêtes sans solide (vecteurs importés), hors faces générées."""
     out = []
     for o in doc.Objects:
-        shape = getattr(o, "Shape", None)
-        if shape is None or shape.isNull() or not shape.Edges or shape.Solids:
-            continue
         if o.Name.endswith(FACE_SUFFIX) or o.Name.startswith("Clone") or o.TypeId not in VECTOR_TYPES:
             continue
         if o.Name.endswith(("_Preview", "_FlatArea")):  # aperçu d'enroulement, zone de fond plat : pas des dessins
+            continue
+        shape = getattr(o, "Shape", None)
+        # [N4] compter sans créer les listes ``Edges`` / ``Solids`` : sur une pièce importée (des milliers
+        # d'arêtes) c'était 0,6-0,7 s d'interface figée à l'ouverture des pages du flux 2D (incrustation…)
+        if shape is None or shape.isNull() or not shape.countElement("Edge") or shape.countElement("Solid"):
             continue
         out.append(o)
     return out
