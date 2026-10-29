@@ -34,6 +34,14 @@ MAX_CELLS = 1_500_000
 _CACHE = {}  # (document, habillage) -> (empreinte, (zmap, carte dilatée, rayon))
 
 
+def forget_closed_documents():
+    """[N4] Retire du cache les cartes des documents fermés : elles restaient jusqu'à la réouverture d'un document
+    de même nom (dizaines de Mo par projet en longue session)."""
+    open_docs = FreeCAD.listDocuments()
+    for key in [k for k in _CACHE if k[0] not in open_docs]:
+        del _CACHE[key]
+
+
 def _np():
     import numpy
 
@@ -166,6 +174,7 @@ class RestDressup(object):
         else:
             zmap = remaining_stock(project, tops, resolution)
             reach = engagement_map(zmap, radius)
+            forget_closed_documents()
             _CACHE[key] = (fp, (zmap, reach))
         clearance, safe, vfeed = trim.op_heights(obj)
         cmds, stats = trim.trim_commands(obj.Base.Path.Commands, rest_keep(zmap, reach, ignore), clearance, safe, vfeed,

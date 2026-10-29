@@ -21,6 +21,8 @@
 - **[N4]** La question « modifications non appliquées » du panneau et de l'éditeur est détruite après la réponse
   (chaque boîte restait, enfant de la fenêtre principale, jusqu'à la fermeture : 72 widgets par tour de
   `t4-endurance`).
+- **[N4]** Reprise de matière : les cartes de hauteur mises en cache sont retirées à la fermeture de leur projet
+  (elles restaient jusqu'à la réouverture d'un document du même nom).
 - **[N4]** Mémoire : le navigateur relisait à chaque rafraîchissement des propriétés FreeCAD par `obj.Propriété`,
   qui laisse dans FreeCAD 1.1.4 une référence jamais libérée à chaque lecture (80 à 270 octets) ; lecture par
   `getPropertyByName` (`docobjects.prop`). L'éditeur ne lit plus les signaux de chaque widget de la page.

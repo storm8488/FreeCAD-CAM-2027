@@ -285,5 +285,21 @@ class TestVectorObjectsCheap(unittest.TestCase):
             FreeCAD.closeDocument(doc.Name)
 
 
+class TestRestCacheClosedDocuments(unittest.TestCase):
+    def test_closed_documents_forgotten(self):
+        from cam2027.project import rest
+
+        doc = FreeCAD.newDocument("N4Rest")
+        try:
+            rest._CACHE[("N4NoSuchDocument", "Rest")] = ("fp", ("zmap", "reach"))
+            rest._CACHE[(doc.Name, "Rest")] = ("fp", ("zmap", "reach"))
+            rest.forget_closed_documents()
+            self.assertNotIn(("N4NoSuchDocument", "Rest"), rest._CACHE)
+            self.assertIn((doc.Name, "Rest"), rest._CACHE)
+        finally:
+            rest._CACHE.pop((doc.Name, "Rest"), None)
+            FreeCAD.closeDocument(doc.Name)
+
+
 if __name__ == "__main__":
     unittest.main()
