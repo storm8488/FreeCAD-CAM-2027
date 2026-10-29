@@ -257,8 +257,35 @@ class OperationEditor(Page):
             sc.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
             sc.activated.connect(self.apply)
             self._shortcuts.append(sc)
+        for edit in self.findChildren(QtWidgets.QLineEdit) + self.findChildren(QtWidgets.QAbstractSpinBox):
+            edit.installEventFilter(self)
         self.name.setFocus()
         self.name.selectAll()
+
+    def eventFilter(self, obj, event):
+        """Ctrl+Z / Ctrl+Y dans un champ de la page sans saisie en attente : l'annulation du document (FreeCAD), pas
+        celle du champ. Après Ctrl+Entrée, le focus reste (ou revient, après Alt+Tab) dans le champ Nom ; le champ
+        prenait Ctrl+Z pour effacer sa propre frappe, le changement appliqué restait et la page repassait
+        « modifiée » (fusion de la nuit 4). Une saisie en attente garde l'annulation du champ. FreeCAD accepte le
+        raccourci pour les champs de saisie avant les filtres de Fraiz : la touche arrive donc au champ, et c'est
+        elle qui lance Annuler / Rétablir."""
+        kind = event.type()
+        if kind not in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress):
+            return False
+        undo_key = event.matches(QtGui.QKeySequence.Undo)
+        if not undo_key and not event.matches(QtGui.QKeySequence.Redo):
+            return False
+        try:
+            pending = self.has_unsaved_changes()
+        except (RuntimeError, AttributeError):  # page en construction ou détruite
+            return False
+        if pending:
+            return False
+        if kind == QtCore.QEvent.ShortcutOverride:
+            event.ignore()  # sans autre filtre : la commande Annuler / Rétablir de la fenêtre reçoit le raccourci
+            return True
+        FreeCADGui.runCommand("Std_Undo" if undo_key else "Std_Redo")
+        return True
 
     def first_field(self):
         return self.name  # le nom, en bas de la page, garde le clavier à l'ouverture
