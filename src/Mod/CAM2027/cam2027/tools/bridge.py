@@ -228,7 +228,20 @@ def create_toolbit(doc, tool, label=None, share=True):
                 pass
     if obj.ViewObject:
         obj.ViewObject.Visibility = False
+        hide_bit_body(obj)
     return obj, warnings
+
+
+def hide_bit_body(bit):
+    """Masque le corps de la forme d'outil (``BitBody``) et ce qu'il contient : seul le corps était masqué, sa
+    fonction « Revolution » (fraise de 50 mm de haut) restait affichée à l'origine, au milieu de la pièce."""
+    body = getattr(bit, "BitBody", None)
+    if body is None:
+        return
+    for o in [body] + list(body.OutListRecursive):
+        vo = getattr(o, "ViewObject", None)
+        if vo is not None and vo.Visibility:
+            vo.Visibility = False
 
 
 def remove_toolbit(doc, bit):
