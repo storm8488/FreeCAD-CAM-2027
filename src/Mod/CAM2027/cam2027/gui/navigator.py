@@ -58,6 +58,11 @@ class TaskRow(QtWidgets.QFrame):
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(0)
         self.title = QtWidgets.QLabel("<b>%s</b>" % title)
+        # N5 : titre sur deux lignes plutôt qu'au-delà du bord (« Machine et postprocesseur » + « Régler… »
+        # demandaient 337 px dans un navigateur de 320 px)
+        self.title.setWordWrap(True)
+        self.title.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        self.title.setMinimumWidth(40)
         self.title_text = title
         col.addWidget(self.title)
         self.detail = _ElidedLabel()
@@ -106,6 +111,29 @@ class _ElidedLabel(QtWidgets.QLabel):
 
     def _render(self):
         self.setText(self.fontMetrics().elidedText(self._text, QtCore.Qt.ElideRight, max(20, self.width() - 2)))
+
+
+class _ElidedToolButton(QtWidgets.QToolButton):
+    """Bouton d'outil qui tient dans sa colonne : libellé élidé (« … ») seulement si la place manque, complet
+    dans l'info-bulle (N5 : deux colonnes de libellés longs débordaient du navigateur de 320 px)."""
+
+    def __init__(self, text):
+        super(_ElidedToolButton, self).__init__()
+        self._full = text
+        self.setText(text)
+        self.setToolTip(text)
+
+    def minimumSizeHint(self):
+        hint = super(_ElidedToolButton, self).minimumSizeHint()
+        return QtCore.QSize(min(hint.width(), 48), hint.height())
+
+    def resizeEvent(self, event):
+        super(_ElidedToolButton, self).resizeEvent(event)
+        icon = self.iconSize().width() + 6 if not self.icon().isNull() else 0
+        room = max(16, self.width() - icon - 14)
+        text = self.fontMetrics().elidedText(self._full, QtCore.Qt.ElideRight, room)
+        if text != self.text():
+            self.setText(text)
 
 
 def _section_title(text):
@@ -244,28 +272,31 @@ class Navigator(QtWidgets.QWidget):
         for title, items in (
                 (tr("Create"), (("CAM2027_DrawText", tr("Text")), ("CAM2027_DrawRectangle", tr("Rectangle")),
                                 ("CAM2027_DrawCircle", tr("Circle")), ("CAM2027_DrawPolygon", tr("Polygon")),
-                                ("CAM2027_TraceBitmap", tr("Trace bitmap")))),
+                                ("CAM2027_TraceBitmap", tr("Trace an image")))),
                 (tr("Modify"), (("CAM2027_EditVector", tr("Edit")), ("CAM2027_EditNodes", tr("Nodes")),
                                 ("CAM2027_OffsetVector", tr("Offset")), ("CAM2027_CombineVectors", tr("Combine")),
                                 ("CAM2027_MirrorVector", tr("Mirror")))),
-                (tr("Align and repeat"), (("CAM2027_CircularCopies", tr("Circular copies")),)),
-                (tr("Organise"), (("CAM2027_Nest", tr("Nest on a sheet")), ("CAM2027_ImportRelief", tr("Relief from image")),
+                # N5 : « Aligner et répéter » (un seul bouton) rejoint « Organiser » : un titre et une rangée de
+                # moins ; à 150 % (1280 × 720), « Importer un dessin » passait sous le bord (T2 #7)
+                (tr("Organise"), (("CAM2027_CircularCopies", tr("Circular copies")), ("CAM2027_Nest", tr("Nest on a sheet")),
+                                  ("CAM2027_ImportRelief", tr("Image relief")),
                                   ("CAM2027_ImportModel", tr("Import a drawing"))))):
             lay.addWidget(_section_title(title))
             grid = QtWidgets.QGridLayout()
             grid.setSpacing(3)
             buttons = []
             for i, (cmd, label) in enumerate(items):
-                b = QtWidgets.QToolButton()
-                b.setText(label)
+                b = _ElidedToolButton(label)
                 b.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
-                b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+                b.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
                 try:
                     from . import commands
 
                     cls = dict(commands.COMMANDS).get(cmd)
                     if cls is not None and getattr(cls, "atelier", ""):
                         b.setIcon(theme.icon(cls.atelier))
+                    if cls is not None and getattr(cls, "tooltip", ""):
+                        b.setToolTip("%s\n%s" % (label, tr(cls.tooltip)))  # libellé court : la commande en entier
                 except Exception:
                     pass
                 b.clicked.connect(lambda _c=False, c=cmd: _run(c))
@@ -296,8 +327,16 @@ class Navigator(QtWidgets.QWidget):
         header = self.tree.header()
         header.setStretchLastSection(False)
         header.setSectionResizeMode(COL_NAME, QtWidgets.QHeaderView.Stretch)
-        for col in (COL_STATE, COL_TOOL, COL_TIME, COL_SHOW):
+        for col in (COL_STATE, COL_TOOL, COL_TIME):
             header.setSectionResizeMode(col, QtWidgets.QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(COL_SHOW, QtWidgets.QHeaderView.Fixed)  # un œil : la largeur de l'icône
+        header.resizeSection(COL_SHOW, self.tree.iconSize().width() + 12 if self.tree.iconSize().isValid() else 28)
+        # N5 (T2-10) : à 320 px, la liste imposait la largeur de toutes ses colonnes au navigateur (325 px pour
+        # 320 : boutons et colonnes au-delà du bord). Elle prend la largeur donnée ; le nom (élidé, complet en
+        # info-bulle) cède la place aux colonnes État / Outil / Temps, qui restent entières.
+        header.setMinimumSectionSize(24)
+        self.tree.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Expanding)
+        self.tree.setMinimumWidth(1)
         self.tree.setTextElideMode(QtCore.Qt.ElideRight)
         self.tree.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.tree.setAllColumnsShowFocus(True)
@@ -329,11 +368,16 @@ class Navigator(QtWidgets.QWidget):
                 b.setIcon(theme.icon(icon))
             if key in ("up", "down"):
                 b.setToolTip(tr("Move up (Alt+Up)") if key == "up" else tr("Move down (Alt+Down)"))
+                # la feuille de style de FreeCAD impose une largeur minimale aux boutons (106 px) : ▲ ▼ prenaient
+                # chacun la place d'un bouton à libellé (N5)
+                b.setStyleSheet("min-width: 0px;")
                 b.setFixedWidth(34)
             if key == "del":
                 theme.set_role(b, "danger")
             b.clicked.connect(slot)
-            (row2 if key in ("up", "down") else row).addWidget(b)
+            # N5 : Modifier, Dupliquer et Supprimer côte à côte demandaient 331 px (plus que le navigateur de
+            # 320 px) : Supprimer passe sur la seconde ligne, avec ▲ ▼
+            (row2 if key in ("up", "down", "del") else row).addWidget(b)
             self.buttons[key] = b
         lay.addLayout(row)
         self.recompute_button = QtWidgets.QPushButton(tr("Recompute toolpaths"))
@@ -537,7 +581,9 @@ class Navigator(QtWidgets.QWidget):
                     strategy_text += "  @A%g" % rec["index_deg"]
             item = QtWidgets.QTreeWidgetItem([op.Label, tr(state_label), tool_text, str(s["cycle_time"] or ""), ""])
             item.setData(COL_NAME, QtCore.Qt.UserRole, op.Name)
-            row_tip = "%s\n%s : %s" % (strategy_text, tr("Commands"), s["commands"] if base.Active else tr("(inactive)"))
+            # N5 : le nom complet et l'état dans chaque info-bulle (nom élidé dans un navigateur étroit)
+            row_tip = "%s\n%s\n%s\n%s : %s" % (op.Label, tr("State: {state}", state=tr(state_label)), strategy_text,
+                                               tr("Commands"), s["commands"] if base.Active else tr("(inactive)"))
             if s["commands"]:
                 row_tip += "\nZ (mm) : %.2f .. %.2f" % (s["zmin"] or 0, s["zmax"] or 0)
             for col in (COL_STATE, COL_TOOL, COL_TIME):
@@ -568,7 +614,7 @@ class Navigator(QtWidgets.QWidget):
                 tips.append(tr("No cutting move: check the geometry, the depths and the tool."))
                 for col in range(4):
                     item.setForeground(col, QtGui.QBrush(QtGui.QColor(theme.status_color("error"))))
-            item.setToolTip(COL_NAME, "\n".join([op.Label, row_tip] + tips))
+            item.setToolTip(COL_NAME, "\n".join([row_tip] + tips))
             if indexing.is_index_op(op):
                 item.setFlags(item.flags() & ~QtCore.Qt.ItemIsDragEnabled)
             self.tree.addTopLevelItem(item)
@@ -683,6 +729,10 @@ class Navigator(QtWidgets.QWidget):
             text, label, slot = tr("Two-sided project: set up side B (flip axis, dowels)."), tr("Two-sided machining..."), lambda: _run("CAM2027_TwoSided")
         elif not ops:
             text, label, slot = tr("Add the first operation in the Machining space."), tr("Go to Machining"), lambda: self._go("machine")
+        elif self._steps["export"] and self._steps["ops"] and not any(
+                st in ("todo", "stale") for st in (proj.operation_state(o) for o in ops)):
+            # N5 : après l'export, « Ensuite » redisait « exportez le G-code »
+            text, label, slot = tr("G-code exported. Save the project to keep its settings."), tr("Save the project"),                 lambda: _run("Std_Save")
         else:
             text, label, slot = tr("Check the toolpaths, then export the G-code."), tr("Go to Check and export"), lambda: self._go("verify")
         self.next_hint.setText(text)

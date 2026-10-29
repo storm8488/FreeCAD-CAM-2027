@@ -118,6 +118,7 @@ def placement_matrix(box, spec, stock):
     centre du brut), ``depth`` (plan zéro sous le dessus du brut ; None = dessus affleurant).
     Retourne ``(M, info)`` ; ``info`` : ``box`` (boîte finale), ``zero_z`` (Z du plan zéro dans le projet),
     ``scale``, ``depth``."""
+    stock = spec.get("stock_bounds") or stock  # [N5] bornes exactes vues par la page (brut rond)
     rot = rotation_matrix(spec.get("orientation", "top"), spec.get("rotate_z", 0.0))
     oriented = transform_box(box, rot)
     if spec.get("size") is not None:
@@ -277,3 +278,121 @@ def bake_mesh(obj, matrix, keep_z=None):
     obj.Placement = FreeCAD.Placement()
     obj.Mesh = mesh
     return obj
+
+
+# -- [N5] brut rond (cylindre d'axe Z, ou d'axe X pour le 4e axe) ----------------------------------------------
+
+
+def round_stock(stock_obj):
+    """Brut cylindrique d'un job (``Radius``, ``Height``, ``Placement`` du brut FreeCAD « cylindre ») :
+    ``{"base": point du centre de la base, "axis": vecteur unitaire, "radius", "length"}`` ; None pour un autre
+    brut. Exact : la boîte englobante d'un cylindre d'OpenCascade ne l'est pas (0,05 mm d'écart vu)."""
+    radius = getattr(stock_obj, "Radius", None)
+    height = getattr(stock_obj, "Height", None)
+    placement = getattr(stock_obj, "Placement", None)
+    if radius is None or height is None or placement is None:
+        return None
+    r = float(getattr(radius, "Value", radius))
+    h = float(getattr(height, "Value", height))
+    if r <= 0 or h <= 0:
+        return None
+    axis = placement.Rotation.multVec(V(0, 0, 1))
+    axis.normalize()
+    return {"base": V(placement.Base), "axis": axis, "radius": r, "length": h}
+
+
+def round_stock_bounds(cyl):
+    """Bornes exactes (dict de ``stock_bounds``) d'un brut rond d'axe Z ou X."""
+    a, b, r, h = cyl["axis"], cyl["base"], cyl["radius"], cyl["length"]
+    top = b + a * h
+    out = {}
+    for i, key in enumerate(("x", "y", "z")):
+        # étendue d'un disque de normale a sur l'axe i : r * sqrt(1 - a_i²)
+        ext = r * max(0.0, 1.0 - a[i] ** 2) ** 0.5
+        lo, hi = min(b[i], top[i]) - ext, max(b[i], top[i]) + ext
+        out[key + "min"], out[key + "max"] = lo, hi
+    out.update(length=out["xmax"] - out["xmin"], width=out["ymax"] - out["ymin"], height=out["zmax"] - out["zmin"])
+    return out
+
+
+def _radial(points, cyl):
+    """Distances des points (liste de FreeCAD.Vector) à l'axe du cylindre (numpy)."""
+    import numpy
+
+    if isinstance(points, numpy.ndarray):
+        p = points.reshape(-1, 3)
+    else:
+        p = numpy.array([(v.x, v.y, v.z) for v in points], dtype=float).reshape(-1, 3)
+    a = numpy.array((cyl["axis"].x, cyl["axis"].y, cyl["axis"].z))
+    d = p - numpy.array((cyl["base"].x, cyl["base"].y, cyl["base"].z))
+    along = d.dot(a)
+    return numpy.sqrt(numpy.maximum(0.0, (d * d).sum(axis=1) - along * along)), along
+
+
+def radial_overflow(points, cyl, tol=1e-6):
+    """Ce qui dépasse du brut rond **autour de son axe** (mm, 0 si rien) : plus grande distance d'un point du
+    modèle à l'axe, moins le rayon. Les points sont ceux du maillage placé (sommets exacts pour un modèle à
+    faces planes ou un STL ; à la flèche du maillage d'aperçu près pour une surface courbe)."""
+    if len(points) == 0:
+        return 0.0
+    dist, _along = _radial(points, cyl)
+    over = float(dist.max()) - cyl["radius"]
+    return over if over > tol else 0.0
+
+
+def overflow_round(box, points, cyl, tol=1e-6):
+    """Dépassements d'un brut rond : ``r`` (autour de l'axe) et, le long de l'axe, les deux bouts (``z-`` /
+    ``z+`` pour un cylindre d'axe Z, ``x-`` / ``x+`` d'axe X). Les côtés sans objet valent 0."""
+    out = {k: 0.0 for k in ("x-", "x+", "y-", "y+", "z-", "z+")}
+    bounds = round_stock_bounds(cyl)
+    i = max(range(3), key=lambda k: abs(cyl["axis"][k]))  # axe du cylindre (X ou Z)
+    key = "xyz"[i]
+    lo = bounds[key + "min"] - (box.XMin, box.YMin, box.ZMin)[i]
+    hi = (box.XMax, box.YMax, box.ZMax)[i] - bounds[key + "max"]
+    out[key + "-"] = lo if lo > tol else 0.0
+    out[key + "+"] = hi if hi > tol else 0.0
+    out["r"] = radial_overflow(points, cyl, tol)
+    return out
+
+
+def overflow_mesh_round(mesh, cyl, tol=1e-6, levels=6):
+    """Parties d'un maillage placé hors du brut rond (autour de l'axe ou au-delà d'un bout) : ce qui est montré
+    en rouge. Un triangle aux trois sommets dedans est dedans (le cylindre est convexe) ; les autres (un grand
+    triangle aux sommets dehors peut traverser le cylindre) sont découpés en quatre jusqu'à ``levels`` fois
+    (côtés < rayon / 40), puis gardés si leur centre est dehors."""
+    import Mesh
+    import numpy
+
+    points, facets = mesh.Topology
+    out = Mesh.Mesh()
+    if not facets:
+        return out
+    pts = numpy.array([(v.x, v.y, v.z) for v in points], dtype=float)
+    tris = pts[numpy.array(facets, dtype=int)]  # (n, 3, 3)
+
+    def outside(p):
+        dist, along = _radial(p.reshape(-1, 3), cyl)
+        return (dist > cyl["radius"] + tol) | (along < -tol) | (along > cyl["length"] + tol)
+
+    keep = []
+    limit = cyl["radius"] / 40.0
+    for level in range(levels + 1):
+        if not len(tris):
+            break
+        tris = tris[outside(tris).reshape(-1, 3).any(axis=1)]
+        if not len(tris):
+            break
+        longest = numpy.max(numpy.linalg.norm(tris - numpy.roll(tris, 1, axis=1), axis=2), axis=1)
+        small = longest <= limit if level < levels else numpy.ones(len(tris), dtype=bool)
+        done = tris[small]
+        keep.append(done[outside(done.mean(axis=1))])  # assez petit : le centre décide
+        tris = tris[~small]
+        if not len(tris):
+            break
+        a, b, c = tris[:, 0], tris[:, 1], tris[:, 2]
+        ab, bc, ca = (a + b) / 2, (b + c) / 2, (c + a) / 2
+        tris = numpy.concatenate([numpy.stack(t, axis=1) for t in ((a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca))])
+    kept = numpy.concatenate(keep) if keep else numpy.zeros((0, 3, 3))
+    if len(kept):
+        out.addFacets([[tuple(v) for v in t] for t in kept])
+    return out

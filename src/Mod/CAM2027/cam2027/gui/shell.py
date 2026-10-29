@@ -299,7 +299,58 @@ class Shell(QtCore.QObject):
                 QtCore.QTimer.singleShot(0, self.apply_width_rule)
             elif t in (QtCore.QEvent.WindowTitleChange, QtCore.QEvent.ModifiedChange):
                 QtCore.QTimer.singleShot(0, self.refresh_project_label)
+            elif t == QtCore.QEvent.WindowDeactivate:
+                self._remember_page_focus()
+            elif t == QtCore.QEvent.WindowActivate and self._page_focus is not None:
+                # FreeCAD rend le focus à la vue 3D (zone MDI) en réactivant la fenêtre : après lui. Fenêtre reprise
+                # par un clic (dans la vue 3D, par exemple) : le clic décide, rien n'est rendu.
+                self._clicked = False
+                app = QtWidgets.QApplication.instance()
+                app.installEventFilter(self)
+                for delay in (0, 120):
+                    QtCore.QTimer.singleShot(delay, self._restore_page_focus)
+                QtCore.QTimer.singleShot(160, lambda: app.removeEventFilter(self))
+        elif event.type() == QtCore.QEvent.MouseButtonPress:
+            self._clicked = True
         return False
+
+    # -- focus de la page après Alt+Tab (T2-11) -------------------------------------------------------------
+
+    _page_focus = None
+
+    def _remember_page_focus(self):
+        """La fenêtre perd la main : retient le champ de la page ouverte qui avait le focus."""
+        w = QtWidgets.QApplication.focusWidget()
+        page = self.inspector.page
+        self._page_focus = (page, w) if page is not None and w is not None and page.isAncestorOf(w) else None
+
+    def _restore_page_focus(self):
+        """La fenêtre reprend la main : le champ retenu retrouve le focus, sauf si l'utilisateur a choisi un autre
+        champ du panneau ou du navigateur entre-temps (seule la vue 3D, où FreeCAD le pose, le cède)."""
+        saved = self._page_focus
+        if saved is None:
+            return
+        page, field = saved
+        try:
+            alive = page is self.inspector.page and field.isVisible() and field.isEnabled() and page.isAncestorOf(field)
+        except RuntimeError:  # page ou champ détruits
+            alive = False
+        if not alive:
+            self._page_focus = None
+            return
+        if not self.mw.isActiveWindow():
+            return
+        if getattr(self, "_clicked", False):
+            self._page_focus = None
+            return
+        now = QtWidgets.QApplication.focusWidget()
+        if now is field:
+            return
+        if now is not None and (self.inspector.isAncestorOf(now) or self.navigator.isAncestorOf(now)
+                                or self.bar.isAncestorOf(now)):
+            self._page_focus = None  # choisi par l'utilisateur
+            return
+        field.setFocus(QtCore.Qt.ActiveWindowFocusReason)
 
     # -- rafraîchissement ----------------------------------------------------------------------------------------
 

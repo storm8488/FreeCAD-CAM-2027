@@ -1851,7 +1851,7 @@
   "Combine": "Combiner",
   "Nodes": "Nœuds",
   "Nest on a sheet": "Imbriquer",
-  "Import a drawing": "Importer un dessin",
+  "Import a drawing": "Importer",
   "Move up (Alt+Up)": "Monter (Alt+Haut)",
   "Move down (Alt+Down)": "Descendre (Alt+Bas)",
   "Tick: included in the machining and the export. The eye shows or hides the toolpath only.": "Coche : incluse dans la fabrication et l'export. L'œil affiche ou masque seulement le parcours.",
@@ -2095,5 +2095,15 @@
   "Profile of the whole part: the outlines of the {n} bodies could not be merged ({error}): select the faces or edges to contour": "Contour de toute la pièce : les silhouettes des {n} corps n'ont pas pu être réunies ({error}) : sélectionnez les faces ou les arêtes à contourner",
   "Profile of the whole part: the outlines of the {n} bodies could not be merged: select the faces or edges to contour": "Contour de toute la pièce : les silhouettes des {n} corps n'ont pas pu être réunies : sélectionnez les faces ou les arêtes à contourner",
   "{what}: a {s} mm resolution is too fine for this stock and a {d} mm tool (the computation would take many minutes): use at least {m} mm": "{what} : une résolution de {s} mm est trop fine pour ce brut et un outil de {d} mm (le calcul prendrait de longues minutes) : prenez au moins {m} mm",
-  "{what}: a {o} % step over gives about {n} passes per flat area with a {d} mm tool (the computation would take minutes): use at least {m} %": "{what} : un recouvrement de {o} % donne environ {n} passes par zone plane avec un outil de {d} mm (le calcul prendrait plusieurs minutes) : prenez au moins {m} %"
+  "{what}: a {o} % step over gives about {n} passes per flat area with a {d} mm tool (the computation would take minutes): use at least {m} %": "{what} : un recouvrement de {o} % donne environ {n} passes par zone plane avec un outil de {d} mm (le calcul prendrait plusieurs minutes) : prenez au moins {m} %",
+  "State: {state}": "État : {state}",
+  "Create both sides (side B: the model flipped about X)": "Créer les deux côtés (face B : le modèle retourné autour de X)",
+  "Side B is machined from the model turned over about X, in the same stock. Set the dowels with Two-sided machining.": "La face B usine le modèle retourné autour de X, dans le même brut. Réglez les goujons avec Usinage recto-verso.",
+  "Two-sided project": "Projet double face",
+  "Side B not created: {error}": "Face B non créée : {error}",
+  "G-code exported. Save the project to keep its settings.": "G-code exporté. Enregistrez le projet pour garder ses réglages.",
+  "Save the project": "Enregistrer le projet",
+  "two-sided: side {side} has no operation, not exported": "recto-verso : la face {side} n'a aucune opération, elle n'est pas exportée",
+  "Trace an image": "Vectoriser",
+  "Image relief": "Relief d'image"
 }
