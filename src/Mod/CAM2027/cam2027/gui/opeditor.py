@@ -291,10 +291,32 @@ class OperationEditor(Page):
 
     def _watch_changes(self):
         """Chaque champ signale sa modification : bandeau, résumé et bouton « Annuler les modifications »."""
+        # [N4] signal lu seulement sur les champs de saisie : lire les 4 noms sur chaque widget de la page (étiquettes,
+        # cadres, champs internes des boîtes numériques) gardait ~15 Ko d'objets signal de PySide par ouverture
         for w in self.findChildren(QtWidgets.QWidget):
-            for sig in ("valueChanged", "currentIndexChanged", "toggled", "textChanged"):
+            if isinstance(w, (QtWidgets.QScrollBar, QtWidgets.QAbstractScrollArea)):
+                continue
+            parent = w.parentWidget()
+            if isinstance(w, QtWidgets.QLineEdit) and isinstance(parent, (QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox)):
+                if isinstance(parent, QtWidgets.QComboBox):
+                    names = ("textChanged",)  # texte tapé dans une liste modifiable
+                else:
+                    continue  # champ interne d'une boîte numérique : sa boîte signale déjà valueChanged
+            elif isinstance(w, (QtWidgets.QAbstractSpinBox, QtWidgets.QAbstractSlider)):
+                names = ("valueChanged",)
+            elif isinstance(w, QtWidgets.QComboBox):
+                names = ("currentIndexChanged",)
+            elif isinstance(w, QtWidgets.QAbstractButton):
+                names = ("toggled",)
+            elif isinstance(w, QtWidgets.QLineEdit):
+                names = ("textChanged",)
+            elif type(w).__module__.startswith("cam2027"):
+                names = ("valueChanged", "currentIndexChanged", "toggled", "textChanged")  # champs propres
+            else:
+                continue
+            for sig in names:
                 signal = getattr(w, sig, None)
-                if signal is not None and not isinstance(w, (QtWidgets.QScrollBar, QtWidgets.QAbstractScrollArea)):
+                if signal is not None:
                     try:
                         signal.connect(self._on_change)
                     except (TypeError, RuntimeError):

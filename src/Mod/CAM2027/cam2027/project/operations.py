@@ -1914,13 +1914,18 @@ _PATH_STATS_MAX = 256  # le navigateur relit chaque opération à chaque rafraî
 def _feed_key(obj):
     """Avances et vitesse du contrôleur d'outil de l'opération (ou de l'opération habillée) : elles changent
     les F du parcours sans changer sa géométrie."""
+    from .docobjects import prop  # [N4] lu à chaque rafraîchissement du navigateur : lecture sans fuite
+
     seen = 0
     while obj is not None and seen < 8:
-        tc = getattr(obj, "ToolController", None)
+        tc = prop(obj, "ToolController")
         if tc is not None:
-            return tuple(round(float(getattr(getattr(tc, k, None), "Value", getattr(tc, k, 0) or 0)), 6)
-                         for k in ("HorizFeed", "VertFeed", "SpindleSpeed"))
-        obj = getattr(obj, "Base", None)
+            out = []
+            for k in ("HorizFeed", "VertFeed", "SpindleSpeed"):
+                v = prop(tc, k, 0)
+                out.append(round(float(getattr(v, "Value", v or 0)), 6))
+            return tuple(out)
+        obj = prop(obj, "Base")
         seen += 1
     return ()
 

@@ -256,12 +256,17 @@ def apply_preset_to_controller(tc, tool, resolved_preset):
 
 
 def tool_controller_values(tc):
-    """Valeurs effectivement portées par un ToolController (pour la fiche et les tests)."""
+    """Valeurs effectivement portées par un ToolController (pour la fiche et les tests). [N4] Lues à chaque
+    rafraîchissement du navigateur : ``prop`` (lecture sans fuite de FreeCAD 1.1.4)."""
+    from ..project.docobjects import prop
+
+    tool = prop(tc, "Tool")
+    diameter = prop(tool, "Diameter") if tool is not None else None
     return {
-        "tool_number": int(tc.ToolNumber),
-        "feed_mm_min": float(tc.HorizFeed.getValueAs("mm/min")),
-        "plunge_feed_mm_min": float(tc.VertFeed.getValueAs("mm/min")),
-        "spindle_rpm": float(tc.SpindleSpeed),
-        "spindle_dir": str(tc.SpindleDir),
-        "diameter_mm": float(tc.Tool.Diameter.getValueAs("mm")) if hasattr(tc.Tool, "Diameter") else None,
+        "tool_number": int(prop(tc, "ToolNumber")),
+        "feed_mm_min": float(prop(tc, "HorizFeed").getValueAs("mm/min")),
+        "plunge_feed_mm_min": float(prop(tc, "VertFeed").getValueAs("mm/min")),
+        "spindle_rpm": float(prop(tc, "SpindleSpeed")),
+        "spindle_dir": str(prop(tc, "SpindleDir")),
+        "diameter_mm": float(diameter.getValueAs("mm")) if diameter is not None else None,
     }
