@@ -945,7 +945,7 @@ def _raster_max(zmap, a, b, c, det, ox, oy, flat):
 #: la même pièce deux fois (``model_heights``, puis ``refine_gouges``) : un appel C++ d'un tenant chacun, 0,6-0,8 s
 #: d'interface figée sur un dessin de 186 contours ; la seconde est reprise de la première.
 _TESSELLATIONS = []
-_TESSELLATIONS_MAX = 2  # bornée : la dernière pièce contrôlée seulement (pas de croissance en longue session)
+_TESSELLATIONS_MAX = 8  # bornée (une pièce de plusieurs corps : un par corps ; pas de croissance en longue session)
 
 
 def _tessellation(shape, deflection):

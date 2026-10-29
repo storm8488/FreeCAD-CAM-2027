@@ -407,9 +407,86 @@ def scenario_orphan_widgets(scenario, files):
     G.pump(0.3)
 
 
+def scenario_widget_growth(scenario, files, tmp):
+    """Deux tours des scénarios de ``t4-endurance`` ; au second, widgets et mémoire laissés par chacun (après les
+    destructions différées), avec le premier ancêtre nommé des widgets restés. ``CAM2027_T4_ENDURANCE_SET="a;b"`` :
+    seulement ces scénarios."""
+    from PySide import QtWidgets
+
+    t4 = sys.modules.get("tests.gui_scenarios_t4") or __import__("tests.gui_scenarios_t4", fromlist=["*"])
+    t4.G = vars(G)
+    d5 = sys.modules.get("tests.gui_scenarios_d5") or __import__("tests.gui_scenarios_d5", fromlist=["*"])
+    only = [n for n in os.environ.get("CAM2027_T4_ENDURANCE_SET", "").split(";") if n]
+    entries = [(n, f) for n, f in t4._module_scenarios(files, tmp)
+               if (n in only if only else n not in t4.SKIP and not n.startswith(("t4-", "n4-")))]
+    b3 = _b3()
+    for rnd in (1, 2):
+        for name, fn in entries:
+            G.CURRENT_SCENARIO = name
+            roots = d5._widget_roots() if rnd == 2 else None
+            n0, m0 = len(QtWidgets.QApplication.allWidgets()), b3.memory_mb()[0]
+            try:
+                fn()
+            except Exception:
+                import traceback
+
+                G.problem(name, "N4 widget growth: scenario crashed:\n%s" % traceback.format_exc())
+            for doc in list(FreeCAD.listDocuments()):
+                try:
+                    FreeCAD.closeDocument(doc)
+                except Exception:
+                    pass
+            G.pump(0.2)
+            _deferred_deletes()
+            gc.collect()
+            if rnd == 2:
+                n1, m1 = len(QtWidgets.QApplication.allWidgets()), b3.memory_mb()[0]
+                now = d5._widget_roots()
+                grown = sorted(((k_n - roots.get(k, 0), k) for k, k_n in now.items() if k_n > roots.get(k, 0)),
+                               reverse=True)
+                if n1 != n0 or m1 - m0 > 10:
+                    G.log("  N4 growth %s: %+d widgets, %+.0f MB %s" % (name, n1 - n0, m1 - m0, grown[:4]))
+    G.CURRENT_SCENARIO = scenario
+
+
+def scenario_doc_cycles(scenario, files):
+    """Mémoire laissée par un document ouvert puis fermé : ``CAM2027_N4_DOCMODE`` ``empty`` (document FreeCAD vide,
+    avec sa vue 3D), ``project`` (Nouveau projet), ``tray`` (projet, pièce STEP, brut : comme la plupart des
+    scénarios), ``tray-op`` (plus un contour calculé). ``CAM2027_N4_CYCLES`` (10) cycles, mémoire après chacun."""
+    import FreeCADGui
+
+    b3 = _b3()
+    mode = os.environ.get("CAM2027_N4_DOCMODE", "tray")
+    cycles = int(os.environ.get("CAM2027_N4_CYCLES", "10"))
+    mem = []
+    for i in range(cycles):
+        if mode == "empty":
+            doc = FreeCAD.newDocument("N4Empty")
+            G.pump(0.2)
+        elif mode == "project":
+            doc = G.new_project(scenario, "N4 project").doc
+        else:
+            doc = b3._tray_project(scenario, files, "N4 tray").doc
+            if mode == "tray-op":
+                b3._add(scenario, "profile")
+        G.pump(0.2)
+        FreeCAD.closeDocument(doc.Name)
+        G.pump(0.3)
+        _deferred_deletes()
+        gc.collect()
+        mem.append(b3.memory_mb()[0])
+    steps = [round(mem[k + 1] - mem[k], 1) for k in range(len(mem) - 1)]
+    tail = steps[len(steps) // 2:]
+    G.log("  N4 doc cycles %s: MB after each %s, growth %s, last half mean %.1f MB per document" % (
+        mode, [round(m) for m in mem], steps, sum(tail) / max(len(tail), 1)))
+    FreeCADGui.updateGui()
+
+
 def scenarios(gs, files, tmp):
     global G
     G = sys.modules[gs["__name__"]] if isinstance(gs, dict) else gs
     return (("n4-memory-bisect", lambda: scenario_memory_bisect("n4-memory-bisect", files)),
             ("n4-crash-repro", lambda: scenario_crash_repro("n4-crash-repro", files)),
-            ("n4-orphan-widgets", lambda: scenario_orphan_widgets("n4-orphan-widgets", files)))
+            ("n4-orphan-widgets", lambda: scenario_orphan_widgets("n4-orphan-widgets", files)),
+            ("n4-widget-growth", lambda: scenario_widget_growth("n4-widget-growth", files, tmp)),
+            ("n4-doc-cycles", lambda: scenario_doc_cycles("n4-doc-cycles", files)))

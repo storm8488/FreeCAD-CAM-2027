@@ -13,6 +13,13 @@
   opération ajoutée puis supprimée 0,88 → 0,63 Mo (régime établi), premier cycle de `d5-memory-ops` 140 → 73 Mo.
 - **[N4]** Contrôle matière : la pièce n'est plus triangulée deux fois (hauteurs puis vérification 3D des
   entailles) : une pause de l'interface de moins (0,6 s sur le dragon).
+- **[N4]** Fluidité : « Perçage intelligent » reconnaît les trous sous la fenêtre de progression (l'interface
+  restait figée 1,4 s d'un tenant sur une pièce en plusieurs corps, et jusqu'à 3 s en longue session ; 0,2 s
+  maintenant, « Arrêter le calcul » possible) ; la face d'un dessin est cachée avant de recevoir sa forme
+  (« Brut et montage » du dragon : pause 0,6 → 0,2 s, commande 1,8 → 1,5 s).
+- **[N4]** La question « modifications non appliquées » du panneau et de l'éditeur est détruite après la réponse
+  (chaque boîte restait, enfant de la fenêtre principale, jusqu'à la fermeture : 72 widgets par tour de
+  `t4-endurance`).
 - **[N4]** Mémoire : le navigateur relisait à chaque rafraîchissement des propriétés FreeCAD par `obj.Propriété`,
   qui laisse dans FreeCAD 1.1.4 une référence jamais libérée à chaque lecture (80 à 270 octets) ; lecture par
   `getPropertyByName` (`docobjects.prop`). L'éditeur ne lit plus les signaux de chaque widget de la page.

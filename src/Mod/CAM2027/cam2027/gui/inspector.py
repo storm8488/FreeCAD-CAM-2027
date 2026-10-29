@@ -288,8 +288,14 @@ ask_hook = None
 
 
 def _ask(box):
-    if ask_hook is not None:
-        return ask_hook(box)
-    box.exec() if hasattr(box, "exec") else box.exec_()
-    return box.clickedButton()
+    """Bouton choisi dans ``box``. [N4] La boîte (enfant de la fenêtre principale) est détruite ensuite : chacune
+    restait jusqu'à la fermeture de Fraiz (8 widgets par question « modifications non appliquées »). Le bouton
+    rendu reste valide jusqu'au retour dans la boucle d'événements."""
+    try:
+        if ask_hook is not None:
+            return ask_hook(box)
+        box.exec() if hasattr(box, "exec") else box.exec_()
+        return box.clickedButton()
+    finally:
+        box.deleteLater()
 

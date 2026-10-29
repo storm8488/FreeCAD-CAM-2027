@@ -192,6 +192,11 @@ class TestTessellationOnce(unittest.TestCase):
         self.assertEqual(p1.tolist(), [[v.x, v.y, v.z] for v in points])
         self.assertEqual(t1.tolist(), [list(t) for t in triangles])
         self.assertLessEqual(len(sim._TESSELLATIONS), sim._TESSELLATIONS_MAX)
+        # une pièce de plusieurs corps (dessin du dragon : 26 faces) : chaque corps retrouvé au second passage
+        parts = [Part.makeBox(1 + k, 2, 3) for k in range(6)]
+        first = [sim._tessellation(s, sim.MODEL_DEFLECTION)[0] for s in parts]
+        again = [sim._tessellation(s, sim.MODEL_DEFLECTION)[0] for s in parts]
+        self.assertTrue(all(a is b for a, b in zip(first, again)))
 
     def test_material_check_unchanged(self):
         from cam2027.project import sim

@@ -139,4 +139,12 @@ class HoleCommand(object):
             lines = [tr("{n} drilling operation(s) added.", n=len(made))] + [tr_msg(n) for n in dlg.notes]
             commands._info("\n".join(lines))
 
-        dialogpage.run(HoleDialog(proj, None), work, doc=proj.doc)
+        # [N4] reconnaissance des trous (faces de chaque corps, colonnes libres au-dessus) : jusqu'à 8 s sur une pièce
+        # en plusieurs corps, interface figée 3 s d'un tenant hors de toute fenêtre de progression ; sous ``busy``
+        # l'interface garde la main et « Arrêter le calcul » ferme sans ouvrir la page
+        dlg = None
+        with commands.busy(tr("Hole recognition and drilling")) as b:
+            dlg = HoleDialog(proj, None)
+        if b.stopped or dlg is None:
+            return
+        dialogpage.run(dlg, work, doc=proj.doc)
