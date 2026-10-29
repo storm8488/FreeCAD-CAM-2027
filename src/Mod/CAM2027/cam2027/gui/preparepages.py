@@ -568,6 +568,7 @@ class MachinePage(Page):
         outer.setContentsMargins(10, 8, 10, 8)
         form = QtWidgets.QFormLayout()
         form.setFieldGrowthPolicy(QtWidgets.QFormLayout.ExpandingFieldsGrow)
+        form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)  # libellé long : champ dessous (150 %, anglais)
         outer.addLayout(form)
         self.widgets = {}
         from ..project.machine import FIELD_LABELS, default_machine
@@ -599,6 +600,12 @@ class MachinePage(Page):
         self.direction.addItem(tr("Right hand: A+ counter-clockwise seen from +X"), "right_hand")
         self.direction.addItem(tr("Left hand: A+ clockwise seen from +X"), "left_hand")
         self.direction.setCurrentIndex(max(0, self.direction.findData(m.rotary.positive_direction)))
+        # N5 : la liste prenait la largeur de son plus long choix (537 px de page pour un panneau de 426 px :
+        # la droite des champs était cachée) ; le choix complet reste dans la liste déroulée
+        self.direction.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.direction.setMinimumContentsLength(12)
+        self.direction.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+        aform.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)
         aform.addRow(tr("A axis positive direction"), self.direction)
         centre = m.rotary.center_offset_mm or (None, None)
         self.a_fields = {}
