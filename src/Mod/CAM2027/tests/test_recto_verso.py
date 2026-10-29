@@ -167,6 +167,35 @@ class TestRectoVerso(unittest.TestCase):
         # le brut de la face courante reste permis (surfaçage du dessus du brut)
         self.assertEqual(twosided.guard_base(proj, [(js["B"].Stock, ["Face6"])])[0][0].Name, js["B"].Stock.Name)
 
+    # -- 3. projets existants ----------------------------------------------------------------------------
+
+    def test_foreign_base_operation_fails(self):
+        """Projet fait avant le correctif : surfaçage de la face B sur la face du dessus de la pièce A (Z 0 au
+        lieu de -2 sur la pièce retournée). Au recalcul : état « échec », parcours vide, message qui dit de
+        refaire la sélection sur la face B ; l'export est refusé. Refaite sur la pièce B, l'opération repart."""
+        from cam2027.i18n import UserError
+
+        proj, lib, part = self._project("RV foreign")
+        asm, preset = self._tool(lib)
+        twosided.set_side(proj, "B")
+        clone_b = proj.job.Model.Group[0]
+        op, _r = proj.add_operation("millface", "Facing 2", asm.id, preset, base=[(clone_b, [self._top_face(clone_b)])])
+        op.Base = [(part, [self._top_face(part)])]  # comme l'ancien « Ajouter une opération » (pièce A cliquée)
+        proj.compute()
+        self.assertEqual(proj.operation_state(op), "failed")
+        self.assertEqual(len(op.Path.Commands), 0)
+        bad = twosided.foreign_base_ops(proj)
+        self.assertEqual([(t.Name, side, [o.Name for o in objs]) for t, side, objs in bad], [(op.Name, "B", [part.Name])])
+        msg = twosided.foreign_message(*bad[0])
+        self.assertIn("select the faces again on the part shown on side B", msg)
+        with self.assertRaises(UserError):
+            twosided.export(proj, os.path.join(self.tmp, "foreign.nc"))
+        proj.set_operation_base(op, [(clone_b, [self._top_face(clone_b)])])
+        proj.compute()
+        self.assertEqual(twosided.foreign_base_ops(proj), [])
+        self.assertIn(proj.operation_state(op), ("computed", "warning"))
+        self.assertGreaterEqual(self._zmin(op), -2.0 - 1e-6)
+
 
 if __name__ == "__main__":
     unittest.main()

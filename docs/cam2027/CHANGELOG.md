@@ -15,6 +15,11 @@
   du brut ou d'une opération de l'autre face est refusée avant toute création, avec un message qui dit de
   sélectionner la pièce affichée ou de changer de face (avant : « Surfaçage 2 » de la face B basé sur la pièce A,
   sans avertissement).
+- **[RV]** **Projets déjà faits : une opération dont la géométrie n'est pas sur la pièce de sa face passe en
+  échec au recalcul** (parcours vidé, habillages compris : ni le contrôle matière ni l'export ne l'usinent), avec
+  le message « sa géométrie (…) n'est pas sur la pièce de la face B : refaites la sélection des faces sur la pièce
+  affichée sur la face B » dans la liste des problèmes et après « Recalculer » ; l'export recto-verso est refusé
+  tant qu'il en reste une (`twosided.foreign_base_ops` / `fail_foreign_ops`).
 
 - **Identifiant interne Fraiz** : `ExeName` / `ExeVendor` de `branding.xml` passent de CAM2027 à Fraiz ; le dossier
   de réglages devient `%APPDATA%\Fraiz`. `scripts/install-shortcut.ps1` y copie l'ancien `%APPDATA%\CAM2027` s'il

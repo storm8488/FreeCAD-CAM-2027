@@ -1461,6 +1461,8 @@ class Project(object):
         self.doc.recompute()
         if indexing.refresh(self):  # positionnements A : dégagements maintenant calculés, brut à jour
             self.doc.recompute()
+        if twosided.is_two_sided(self):
+            twosided.fail_foreign_ops(self)  # géométrie de l'autre face (projet ancien) : en échec, message
         results = []
         for op in self.operations():
             summary = opsmod.toolpath_summary(op)

@@ -724,9 +724,16 @@ class Compute(_Base):
         if b.stopped:
             panels.refresh_project_panel()  # pas de recalcul : il referait ce qui vient d'être arrêté
             return
-        bad = [r["name"] for r in results if not r["valid"] or r["commands"] == 0]
+        from ..project import twosided
+
+        foreign = twosided.foreign_base_ops(proj) if twosided.is_two_sided(proj) else []
+        skip = {top.Label for top, _side, _objs in foreign}
+        bad = [r["name"] for r in results if (not r["valid"] or r["commands"] == 0) and r["name"] not in skip]
+        lines = [tr_msg(twosided.foreign_message(*f)) for f in foreign]
         if bad:
-            _warn(tr("Operations without a valid toolpath: {names}", names=", ".join(bad)))
+            lines.append(tr("Operations without a valid toolpath: {names}", names=", ".join(bad)))
+        if lines:
+            _warn("\n".join(lines))
         _after_change()
 
 

@@ -320,6 +320,47 @@ def guard_base(project, base):
     return out
 
 
+def foreign_base_ops(project):
+    """``[(opération du groupe Operations, face, [objets])]`` des deux faces dont la géométrie n'est ni la pièce
+    ni le brut de leur job (projets faits avant ``guard_base`` : surfaçage de la face B sur la pièce A)."""
+    from .dressups import base_operation
+
+    out = []
+    for side, job in jobs(project).items():
+        allowed = {o.Name for o in job.Model.Group} | ({job.Stock.Name} if job.Stock is not None else set())
+        for top in job.Operations.Group:
+            entries = getattr(base_operation(top), "Base", None)
+            if not isinstance(entries, list):
+                continue
+            bad = [obj for obj, _subs in entries if obj is not None and obj.Name not in allowed]
+            if bad:
+                out.append((top, side, bad))
+    return out
+
+
+def foreign_message(op, side, objs):
+    return Msg("{op}: its geometry ({objects}) is not on the part of side {side}: select the faces again on the part shown on side {side}",
+               op=op.Label, objects=", ".join(o.Label for o in objs), side=side)
+
+
+def fail_foreign_ops(project):
+    """Après le recalcul : parcours vidé (état « échec ») des opérations de ``foreign_base_ops``, habillages
+    compris, pour que ni le contrôle matière ni l'export ne les usinent. Retourne ``foreign_base_ops``."""
+    import Path
+    from .dressups import is_dressup
+
+    bad = foreign_base_ops(project)
+    for top, side, objs in bad:
+        obj = top
+        while obj is not None:
+            if getattr(obj, "Path", None) is not None and obj.Path.Commands:
+                obj.Path = Path.Path()
+            obj.purgeTouched()  # vidé ici, pas « à recalculer » : le recalcul refait le parcours étranger
+            obj = obj.Base if is_dressup(obj) else None
+        FreeCAD.Console.PrintWarning("Fraiz: %s\n" % foreign_message(top, side, objs))
+    return bad
+
+
 def resync(project):
     """Refait les copies retournées de la face B après une modification de la pièce de la face A."""
     cfg = config(project)
@@ -553,6 +594,10 @@ def export(project, path, **kwargs):
     sides = [side for side in ("A", "B") if list(js[side].Operations.Group)]
     if not sides:
         raise UserError("no operation to export")
+    bad = foreign_base_ops(project)
+    if bad:  # jamais exportée : son parcours usine la pièce de l'autre face
+        msg = foreign_message(*bad[0])
+        raise UserError(msg.template, **msg.params)
     try:
         for side in sides:
             set_side(project, side)
