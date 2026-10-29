@@ -2090,5 +2090,12 @@
   "the model size must be greater than zero": "la taille du modèle doit être supérieure à zéro",
   "the project has no stock yet: define the stock first": "le projet n'a pas encore de brut : réglez d'abord le brut",
   "unknown orientation: {name}": "orientation inconnue : {name}",
-  "{file}: no 3D geometry to place in the stock": "{file} : aucune géométrie 3D à placer dans le brut"
+  "{file}: no 3D geometry to place in the stock": "{file} : aucune géométrie 3D à placer dans le brut",
+  "State: {state}": "État : {state}",
+  "Create both sides (side B: the model flipped about X)": "Créer les deux côtés (face B : le modèle retourné autour de X)",
+  "Side B is machined from the model turned over about X, in the same stock. Set the dowels with Two-sided machining.": "La face B usine le modèle retourné autour de X, dans le même brut. Réglez les goujons avec Usinage recto-verso.",
+  "Two-sided project": "Projet double face",
+  "Side B not created: {error}": "Face B non créée : {error}",
+  "G-code exported. Save the project to keep its settings.": "G-code exporté. Enregistrez le projet pour garder ses réglages.",
+  "Save the project": "Enregistrer le projet"
 }
