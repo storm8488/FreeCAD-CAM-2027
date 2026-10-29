@@ -2,6 +2,12 @@
 
 ## Non publié
 
+- **[N4]** **Plantage en longue session corrigé** (tas corrompu, `d5-memory-ops` 2 fois sur 3, T4-6) : le champ
+  « Index A » d'« Ajouter une opération » et de l'éditeur, créé sans parent, n'était posé dans aucune page sans axe
+  rotatif ; il restait une fenêtre cachée que le ramasse-miettes de Python détruisait côté C++ à un moment
+  quelconque, au besoin pendant que PySide parcourait la liste des widgets de l'application. Champ (et nom interne
+  de la bibliothèque d'outils) créés avec leur page pour parent ; listes des widgets de `qtrelease` lues
+  ramasse-miettes suspendu. Scénario `n4-orphan-widgets`.
 - **[C]** Bibliothèque d'outils en **fenêtre libre**, comme Aspire : non modale (la vue 3D et le panneau restent
   utilisables), au-dessus de Fraiz, déplaçable et redimensionnable, sa taille et sa place gardées d'une fois sur
   l'autre ; outils rangés en **arbre par type** (numéro T, Ø, longueur de coupe, dents), recherche, fiche et

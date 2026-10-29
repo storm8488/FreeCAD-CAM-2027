@@ -11,6 +11,8 @@ widget : la page suivante, qui réutilisait la même adresse mémoire, recevait 
 Les enveloppeurs tenus par la page sont donc invalidés dès sa fermeture, avant toute réutilisation d'adresse.
 """
 
+import gc
+
 try:
     import shiboken6 as shiboken
 except ImportError:  # pragma: no cover - FreeCAD 1.0
@@ -26,13 +28,29 @@ MODULES = ("Path", "cam2027")
 DEPTH = 6
 
 
+def widgets(top_level=False):
+    """[N4] ``QApplication.allWidgets()`` (ou ``topLevelWidgets()``), ramasse-miettes suspendu le temps de la
+    conversion : PySide reçoit la liste des pointeurs puis crée un enveloppeur par widget ; ces allocations peuvent
+    lancer le ramasse-miettes, qui peut détruire côté C++ un widget appartenant à Python (sans parent, dans un cycle
+    devenu inaccessible) dont le pointeur est encore dans la liste : l'enveloppeur suivant était créé sur de la
+    mémoire libérée (tas corrompu, plantage T4-6 dans ``held_wrappers`` et la sonde de B3)."""
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        app = QtWidgets.QApplication
+        return list(app.topLevelWidgets() if top_level else app.allWidgets())
+    finally:
+        if enabled:
+            gc.enable()
+
+
 def held_wrappers(root, depth=DEPTH):
     """Enveloppeurs Qt de la page ``root`` : widgets atteints par les attributs des objets des pages (listes,
     tuples, dictionnaires compris), et ce que portent leurs attributs (enfants nommés des formulaires, mises en
     page comprises). Un widget encore vivant et visible (fenêtre principale, vue 3D) n'appartient pas à la page
     fermée : ni pris ni parcouru ; un objet Qt autre qu'un widget n'est pris que porté par un widget pris."""
     live = set()
-    for w in QtWidgets.QApplication.allWidgets():
+    for w in widgets():
         live.add(shiboken.getCppPointer(w)[0])
     seen, found, todo = set(), [], [(root, 0, False)]
     while todo:
@@ -73,7 +91,7 @@ def release_task_panel(panel):
     if shiboken is None:
         return 0
     wrappers = held_wrappers(panel)
-    tops = set(shiboken.getCppPointer(w)[0] for w in QtWidgets.QApplication.topLevelWidgets())
+    tops = set(shiboken.getCppPointer(w)[0] for w in widgets(top_level=True))
     for page in getattr(panel, "featurePages", None) or []:
         form = getattr(getattr(page, "tcEditor", None), "form", None)
         if (isinstance(form, QtWidgets.QDialog) and shiboken.isValid(form) and shiboken.getCppPointer(form)[0] in tops

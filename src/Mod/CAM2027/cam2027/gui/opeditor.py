@@ -212,7 +212,7 @@ class OperationEditor(Page):
         strategy = QtWidgets.QLabel("<b>%s</b>" % tr(info["short"] if info else meta["label"]))
         strategy.setToolTip(tr(meta["label"]) + ((" - " + tr("engine: {name}", name=info["engine"])) if info else ""))
         head.addRow(tr("Strategy"), strategy)
-        self.index = QtWidgets.QDoubleSpinBox()
+        self.index = QtWidgets.QDoubleSpinBox(self)  # [N4] enfant de la page même sans axe A (voir addop.py)
         self.index.setRange(-361.0, 360.0)
         self.index.setDecimals(3)
         self.index.setSuffix(" °")

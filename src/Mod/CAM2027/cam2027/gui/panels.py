@@ -352,7 +352,8 @@ class ToolLibraryPanel(QtWidgets.QWidget):
         self.asm_list.setVisible(False)
         lay.addWidget(self.asm_list)
         form = QtWidgets.QFormLayout()
-        self.a_name = QtWidgets.QLineEdit()  # nom interne, non affiché
+        self.a_name = QtWidgets.QLineEdit(self)  # nom interne, non affiché ; [N4] enfant caché, pas une fenêtre
+        self.a_name.hide()
         self.a_holder = QtWidgets.QComboBox()
         form.addRow(tr("Holder"), self.a_holder)
         self.a_stickout = QtWidgets.QDoubleSpinBox()
