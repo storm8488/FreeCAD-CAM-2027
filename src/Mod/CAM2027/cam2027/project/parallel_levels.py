@@ -107,13 +107,58 @@ def _python():
     return exe if os.path.isfile(exe) else None
 
 
-def compute(model_shape, stock_shape, zs, stop=None):
-    """Régions de chaque niveau de ``zs`` calculées en parallèle : liste de ``(above_model, final_cut,
-    stockface, above)`` dans l'ordre de ``zs``, ou None (calcul parallèle indisponible ou en échec : en série)."""
-    from . import workers
+#: [N2] régions déjà calculées dans la session : (empreinte pièce, empreinte brut, z) -> BREP des 4 formes. Un
+#: recalcul où seuls l'avance, le recouvrement, l'hélice... changent retranchait toute la pièce (15 s sur le
+#: plateau) ; les niveaux ne dépendent que de la pièce, du brut et du Z.
+_CACHE = {}
+_CACHE_MAX = 256
+#: désactive le cache (``0``)
+CACHE_SWITCH = "CAM2027_LEVELS_CACHE"
 
+
+def _digest(shape):
+    import hashlib
+
+    return hashlib.sha1(shape.exportBrepToString().encode()).hexdigest()
+
+
+def compute(model_shape, stock_shape, zs, stop=None):
+    """Régions de chaque niveau de ``zs`` : liste de ``(above_model, final_cut, stockface, above)`` dans l'ordre
+    de ``zs`` (niveaux déjà connus repris du cache de la session, les autres calculés en parallèle), ou None
+    (calcul parallèle indisponible ou en échec : en série)."""
     if os.environ.get(ENV_SWITCH) == "0" or len(zs) < MIN_LEVELS:
         return None
+    if os.environ.get(CACHE_SWITCH) == "0":
+        return _compute(model_shape, stock_shape, zs, stop)
+    try:
+        key = (_digest(model_shape), _digest(stock_shape))
+    except Exception:
+        return _compute(model_shape, stock_shape, zs, stop)
+    missing = [z for z in zs if key + (round(z, 9),) not in _CACHE]
+    if missing:
+        fresh = _compute(model_shape, stock_shape, missing, stop) if len(missing) >= MIN_LEVELS else None
+        if fresh is None:
+            if len(missing) >= MIN_LEVELS:
+                return None  # échec ou arrêt : niveaux en série, comme avant
+            import Path.Op.Adaptive as mod
+            import Part
+            import TechDraw
+            import FreeCAD
+
+            projdir = FreeCAD.Vector(0, 0, 1)
+            outline = [Part.makeFace(TechDraw.findShapeOutline(s, 1, projdir)) for s in model_shape.Solids]
+            fresh = [level_regions(mod, model_shape, stock_shape, outline, z) for z in missing]
+        for z, shapes in zip(missing, fresh):
+            if len(_CACHE) >= _CACHE_MAX:
+                _CACHE.pop(next(iter(_CACHE)))
+            _CACHE[key + (round(z, 9),)] = tuple(_brep(x) for x in shapes)
+    return [tuple(_shape(x) for x in _CACHE[key + (round(z, 9),)]) for z in zs]
+
+
+def _compute(model_shape, stock_shape, zs, stop=None):
+    """Régions des niveaux ``zs`` calculées dans des processus (None : indisponible, arrêté ou en échec)."""
+    from . import workers
+
     exe = _python()
     if exe is None:
         return None
