@@ -2,6 +2,7 @@
 
 ## Non publié
 
+<<<<<<< HEAD
 - **[N1]** **Contour (moteur FreeCAD) sur une pièce de plusieurs corps empilés** : sans sélection, FreeCAD
   contournait chaque solide seul, de la profondeur de départ à la profondeur finale, et le contour du corps du
   dessus descendait à travers celui du dessous (chauffage Vz330 : fraise à 10,9 mm dans le socle, 30,8 mm
@@ -77,6 +78,9 @@
   qui laisse dans FreeCAD 1.1.4 une référence jamais libérée à chaque lecture (80 à 270 octets) ; lecture par
   `getPropertyByName` (`docobjects.prop`). L'éditeur ne lit plus les signaux de chaque widget de la page.
 
+=======
+- **[N3]** Page de réglage du parcours **en blocs à pictogramme**, dans l'ordre d'Aspire : Outil (Choisir… / Modifier…, préréglage, passe axiale, recouvrement), Profondeurs de coupe, **Limite d'usinage** (contour du modèle, contour du brut pour les finitions 3D, géométrie sélectionnée avec la liste et la prise de la sélection 3D, décalage de la limite), Surcote, Stratégie (motif, sens, ordre, angle, profil de finition, « éviter les zones déjà usinées »), Filetage, Descente en rampe, Dégagement Z et position initiale, Nom ; seuls les blocs qui ont un sens pour la stratégie sont montrés, les avances, entrées / sorties / attaches, réglages de calcul et la zone restent dans « Réglages avancés », replié. Bouton **Calculer** (Entrée : calcule et ferme la page) ; **Ctrl+Entrée** applique et reste sur la page (il la fermait aussi). « Ajouter une opération » suit les mêmes blocs. Une valeur fine (déflexion 0,0025 mm) n'est plus arrondie à 3 décimales et réécrite par « Calculer » sans qu'on y ait touché.
+>>>>>>> claude/n3-page-parcours-b5a11f
 - **[C]** Bibliothèque d'outils en **fenêtre libre**, comme Aspire : non modale (la vue 3D et le panneau restent
   utilisables), au-dessus de Fraiz, déplaçable et redimensionnable, sa taille et sa place gardées d'une fois sur
   l'autre ; outils rangés en **arbre par type** (numéro T, Ø, longueur de coupe, dents), recherche, fiche et

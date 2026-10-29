@@ -148,6 +148,15 @@ ICONS.update({
     "visibility-off": (["P:M2 12c2.5-4 6-6 10-6s7.5 2 10 6c-2.5 4-6 6-10 6s-7.5-2-10-6z", '<circle cx="12" cy="12" r="3"/>'],
                        ["P:M4 4l16 16"]),
 })
+# blocs de la page de réglage d'un parcours (profondeurs, limite d'usinage, surcote, rampe, dégagement, nom)
+ICONS.update({
+    "op-depths": (["P:M4 4h16 M4 20h16"], ["P:M12 7v10 M9.5 14.5 12 17l2.5-2.5 M8 10.5h8"]),
+    "op-limit": (['<path d="M3 4h18v16H3z" %s/>' % DASH], ["P:M7 16c0-5 3-8 5-8s5 3 5 8z"]),
+    "op-allowance": (["P:M3 21h18 M6 21V9h12v12"], ['<path d="M8.5 21v-9.5h7V21" %s/>' % DASH]),
+    "op-ramp": (["P:M3 20h18 M3 20V6"], ["P:M5 7l12 10 M13.5 17.5H17v-3.5"]),
+    "op-clearance": (["P:M3 20h18 M7 20v-8h10v8", '<path d="M3 6h18" %s/>' % DASH], ["P:M12 16V8 M9.5 10.5 12 8l2.5 2.5"]),
+    "op-name": (["P:M4 5h16v14H4z"], ["P:M8 9h8 M12 9v7"]),
+})
 # icônes à trait pointillé (zone interdite, copies du motif, axe du miroir)
 ICONS["cmd-keep-out"] = (['<path d="M3 4h18v16H3z" %s/>' % DASH], ['<circle cx="12" cy="12" r="5.5"/>', "P:M8.2 15.8l7.6-7.6"])
 ICONS["cmd-pattern"] = (["P:M3 3h7v7H3z"], ['<path d="M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z" %s/>' % DASH])

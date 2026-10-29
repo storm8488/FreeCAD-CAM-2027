@@ -145,6 +145,13 @@ class ToolField(QtWidgets.QWidget):
         lib = self.proj.library
         return lib.tool(lib.assembly(self._asm_id).tool_id)
 
+    def type_icon(self):
+        """Pictogramme du type de l'outil choisi (fraise plate, boule, V…), celui de la bibliothèque sans outil."""
+        from .panels import TOOL_TYPE_ICONS
+
+        tool = self.tool()
+        return TOOL_TYPE_ICONS.get(tool.tool_type, "endmill-flat") if tool is not None else "cmd-tool-library"
+
     def current_preset_id(self):
         return self.preset_id
 

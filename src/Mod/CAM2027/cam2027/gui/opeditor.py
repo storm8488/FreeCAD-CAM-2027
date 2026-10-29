@@ -1,17 +1,24 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
-"""Éditeur d'opération : une page du panneau contextuel, en sections dépliables dans l'ordre du métier.
+"""Éditeur d'opération : une page du panneau contextuel en blocs à pictogramme, dans l'ordre de la page de
+réglage d'un parcours d'Aspire (``gui/opblocks.py``).
 
-1. géométrie ciblée (résumé, surbrillance dans la vue) ; 2. outil et préréglage ; 3. profondeurs, passes,
-surépaisseur ; 4. avances et vitesses ; 5. entrées, sorties, dégagements, attaches ; 6. réglages spécialisés de
-la stratégie (section repliée) ; 7. filetage ; 8. reprise et zone. Un bandeau garde visibles le diamètre, la
-broche, les avances, la profondeur finale, la passe axiale et les hauteurs de sécurité ; un résumé concret
-précède le calcul (« 2 contours — fraise Ø 6 mm — profondeur 8 mm — passes 2 mm »).
+1. Outil (nom, Choisir… / Modifier…, préréglage, passe axiale et recouvrement) ; 2. profondeurs de coupe ;
+3. limite d'usinage (contour du modèle, contour du brut, géométrie choisie, décalage) ; 4. surcote ;
+5. stratégie (motif, sens, ordre, profil de finition, zones déjà usinées, angle…) ; 6. filetage ; 7. descente en
+rampe ; 8. dégagement Z et position initiale ; 9. nom ; 10. réglages avancés dans une section repliée (avances et
+vitesses, entrées / sorties et attaches, réglages spécialisés, reprise et zone). Seuls les blocs qui ont un sens
+pour la stratégie sont montrés. Un bandeau garde visibles le diamètre, la broche, les avances, la profondeur
+finale, la passe axiale et les hauteurs de sécurité ; un résumé concret précède le calcul.
 
 Travaille toujours sur une opération FreeCAD existante : les genres de propriétés, les énumérations et les
-valeurs courantes sont lus sur l'objet (``operations.param_kind`` / ``read_params``), les libellés, groupes et
-aides viennent de ``project.paramspec``. La même page sert à la création (ouverte juste après « Ajouter une
-opération ») et à la modification. ``tabs`` reste une façade sur les sections (scripts et scénarios).
+valeurs courantes sont lus sur l'objet (``operations.param_kind`` / ``read_params``), les libellés et aides
+viennent de ``project.paramspec``, le bloc de chaque propriété de ``opblocks.block_of``. La même page sert à la
+création (ouverte juste après « Ajouter une opération ») et à la modification. ``tabs`` reste une façade
+« onglets » sur les blocs et les sections avancées (scripts et scénarios) ; ``widgets`` donne le champ de chaque
+propriété, où qu'il soit.
 """
+
+from collections import OrderedDict
 
 import FreeCAD
 import FreeCADGui
@@ -24,7 +31,7 @@ from ..project.operations import STRATEGIES, param_kind, read_params, thread_nam
 from ..project import paramspec, undo
 from ..project import leads as _leads
 from .. import compat26
-from . import state, panels, theme
+from . import opblocks, state, panels, theme
 from .inspector import Page
 
 
@@ -64,14 +71,29 @@ _KEY_PARAMS = (("FinalDepth", "Depth"), ("StepDown", "Step down"), ("SafeHeight"
 
 
 class Section(QtWidgets.QWidget):
-    """Section dépliable : en-tête (flèche + titre) et corps."""
+    """Section dépliable : en-tête (flèche + titre) et corps ; ``owner`` : bloc parent à déplier avant elle."""
 
-    def __init__(self, title, body, expanded=True, parent=None):
+    def __init__(self, title, body, expanded=True, parent=None, icon=None):
         super(Section, self).__init__(parent)
         self.title_text = title
+        self.owner = None
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
+        head = QtWidgets.QWidget()
+        hl = QtWidgets.QHBoxLayout(head)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(0)
+        self.pictogram = None
+        if icon:
+            self.pictogram = QtWidgets.QLabel()
+            self.pictogram.setFixedWidth(36)
+            self.pictogram.setAlignment(QtCore.Qt.AlignCenter)
+            try:
+                self.pictogram.setPixmap(theme.icon(icon).pixmap(24, 24))
+            except FileNotFoundError:
+                pass
+            hl.addWidget(self.pictogram)
         self.header = QtWidgets.QToolButton()
         self.header.setObjectName("sectionHeader")
         self.header.setText(title)
@@ -81,7 +103,8 @@ class Section(QtWidgets.QWidget):
         self.header.setArrowType(QtCore.Qt.DownArrow if expanded else QtCore.Qt.RightArrow)
         self.header.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
         self.header.toggled.connect(self._toggled)
-        lay.addWidget(self.header)
+        hl.addWidget(self.header, 1)
+        lay.addWidget(head)
         self.body = body
         body.setContentsMargins(8, 4, 8, 8)
         body.setVisible(expanded)
@@ -99,19 +122,28 @@ class Section(QtWidgets.QWidget):
 
 
 class _Sections(object):
-    """Façade « onglets » sur les sections : ``count`` / ``tabText`` / ``setCurrentIndex`` / ``currentWidget`` /
-    ``addTab`` comme un ``QTabWidget`` (scripts, scénarios, modules qui ajoutent une section)."""
+    """Façade « onglets » sur les blocs et les sections avancées : ``count`` / ``tabText`` / ``setCurrentIndex`` /
+    ``currentWidget`` / ``addTab`` comme un ``QTabWidget`` (scripts, scénarios, modules qui ajoutent une section).
+    ``addTab`` ajoute une section repliée dans les réglages avancés."""
 
     def __init__(self, editor):
         self.editor = editor
         self.sections = []
         self._current = 0
 
-    def addTab(self, widget, title, expanded=False):
-        section = Section(title, widget, expanded)
-        self.editor.sections_layout.addWidget(section)
+    def add(self, section):
         self.sections.append(section)
         return len(self.sections) - 1
+
+    def addTab(self, widget, title, expanded=False):
+        section = Section(title, widget, expanded)
+        advanced = getattr(self.editor, "advanced", None)
+        if advanced is not None:
+            section.owner = advanced
+            advanced.body_layout.addWidget(section)
+        else:
+            self.editor.sections_layout.addWidget(section)
+        return self.add(section)
 
     def count(self):
         return len(self.sections)
@@ -133,6 +165,9 @@ class _Sections(object):
             return
         self._current = index
         section = self.sections[index]
+        owner = getattr(section, "owner", None)
+        if owner is not None:
+            owner.set_expanded(True)
         section.set_expanded(True)
         area = getattr(self.editor, "scroll_area", None)
         if area is not None:
@@ -143,6 +178,32 @@ class _Sections(object):
 
     def section(self, index):
         return self.sections[index]
+
+
+def fit_width(root):
+    """Rien ne force la largeur de la page : listes déroulantes à leur largeur utile (pas celle du plus long
+    choix, « Préréglage… (ébauche, bois) »), libellés repliés ; le panneau de 360-440 px ne défile jamais en
+    largeur."""
+    for combo in root.findChildren(QtWidgets.QComboBox):
+        combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        combo.setMinimumContentsLength(10)
+        combo.setSizePolicy(QtWidgets.QSizePolicy.Expanding, combo.sizePolicy().verticalPolicy())
+    for label in root.findChildren(QtWidgets.QLabel):
+        if not label.wordWrap() and len(label.text()) > 28:
+            label.setWordWrap(True)
+
+
+def _decimals(value, minimum=3, maximum=6):
+    """Décimales du champ : au moins ``minimum``, assez pour relire la valeur sans l'arrondir (0,0025 mm de
+    déflexion devenait 0,003 et « Calculer » l'écrivait sans qu'on ait rien touché)."""
+    try:
+        v = abs(float(value or 0.0))
+    except (TypeError, ValueError):
+        return minimum
+    n = minimum
+    while n < maximum and abs(round(v, n) - round(v, maximum)) > 10 ** -(maximum + 1):
+        n += 1
+    return n
 
 
 class _VectorWidget(QtWidgets.QWidget):
@@ -180,6 +241,10 @@ class OperationEditor(Page):
         self.kind = self.rec.get("kind", "?")
         self.on_close = on_close
         self.widgets = {}
+        self.blocks = OrderedDict()
+        self.advanced = None
+        self.limit = None
+        self.rest_limit = None
         self._build()
         theme.apply(self)
         self._snapshot = self._current_state()
@@ -195,36 +260,24 @@ class OperationEditor(Page):
         self.name.setFocus()
         self.name.selectAll()
 
+    def first_field(self):
+        return self.name  # le nom, en bas de la page, garde le clavier à l'ouverture
+
+    def handle_key(self, event):
+        """Entrée : Calculer (la page se ferme une fois calculé) ; Ctrl+Entrée : appliquer et rester sur la page
+        (avant : Ctrl+Entrée passait aussi par le bouton principal et fermait la page)."""
+        if event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter) and event.modifiers() & QtCore.Qt.ControlModifier:
+            self.apply()
+            return True
+        return super(OperationEditor, self).handle_key(event)
+
     # -- construction ----------------------------------------------------------
 
     def _build(self):
-        meta = STRATEGIES.get(self.kind, {"label": extra_label(self.kind), "limits": ""})
+        meta = STRATEGIES.get(self.kind, {"label": extra_label(self.kind), "limits": "", "params": ()})
         from ..project import families
 
         info = families.STRATEGY_INFO.get(self.kind)
-        head_w = QtWidgets.QWidget()
-        head_w.setObjectName("editorHead")
-        head = QtWidgets.QFormLayout(head_w)
-        head.setContentsMargins(10, 8, 10, 4)
-        head.setFieldGrowthPolicy(QtWidgets.QFormLayout.ExpandingFieldsGrow)
-        self.name = QtWidgets.QLineEdit(self.op.Label)
-        head.addRow(tr("Name"), self.name)
-        strategy = QtWidgets.QLabel("<b>%s</b>" % tr(info["short"] if info else meta["label"]))
-        strategy.setToolTip(tr(meta["label"]) + ((" - " + tr("engine: {name}", name=info["engine"])) if info else ""))
-        head.addRow(tr("Strategy"), strategy)
-        self.index = QtWidgets.QDoubleSpinBox(self)  # [N4] enfant de la page même sans axe A (voir addop.py)
-        self.index.setRange(-361.0, 360.0)
-        self.index.setDecimals(3)
-        self.index.setSuffix(" °")
-        self.index.setSpecialValueText(tr("(none: 3 axes)"))
-        current = self.rec.get("index_deg")
-        self.index.setValue(self.index.minimum() if current is None else float(current))
-        self.index.setToolTip(tr("Indexed 4th axis: the part is turned to this A angle, then machined in 3 axes. Select the faces or edges on the part as it is shown."))
-        if self.proj.machine.rotary.present or current is not None:
-            head.addRow(tr("A index (deg)"), self.index)
-        else:
-            self.index.setVisible(False)
-        self.outer.addWidget(head_w)
         # bandeau des valeurs clés (toujours visible) et résumé avant calcul
         self.key_strip = QtWidgets.QLabel()
         self.key_strip.setObjectName("keyStrip")
@@ -234,44 +287,37 @@ class OperationEditor(Page):
         self.outer.addWidget(self.key_strip)
         self.summary = QtWidgets.QLabel()
         self.summary.setWordWrap(True)
-        self.summary.setContentsMargins(10, 0, 10, 6)
+        self.summary.setContentsMargins(10, 0, 10, 4)
         theme.set_role(self.summary, "muted")
         self.outer.addWidget(self.summary)
 
         body = self.scrolled_body()
         self.sections_layout = QtWidgets.QVBoxLayout(body)
-        self.sections_layout.setContentsMargins(0, 0, 0, 0)
-        self.sections_layout.setSpacing(2)
+        self.sections_layout.setContentsMargins(8, 6, 8, 6)
+        self.sections_layout.setSpacing(6)
         self.tabs = _Sections(self)
-        # ordre du métier : géométrie, outil, profondeurs et passes, avances, liaisons, spécialisé, filetage
-        self.tabs.addTab(self._geometry_tab(), tr("Geometry"), expanded=True)
-        self.tabs.addTab(self._tool_tab(), tr("Tool"), expanded=True)
-        names = list(meta.get("params", ()))
-        by_group = {}
-        for n in names:
-            if n not in self.op.PropertiesList:
-                continue
-            _label, group, _help = paramspec.spec(n)
-            by_group.setdefault(group, []).append(n)
-        depth_names = by_group.get("heights", []) + by_group.get("passes", [])
-        if depth_names:
-            self.tabs.addTab(self._params_tab(depth_names), tr("Depths and passes"), expanded=True)
-        self.tabs.addTab(self._feeds_tab(), tr("Feeds and speeds"), expanded=False)
-        self.dressup_boxes = {}
-        entry_names = by_group.get("entry", [])
-        if self.kind in _DRESSUP_KINDS or entry_names:
-            self.tabs.addTab(self._dressup_tab(entry_names), tr("Entry, exit and tabs"), expanded=False)
-        if by_group.get("strategy"):
-            self.tabs.addTab(self._params_tab(by_group["strategy"]), tr("Strategy settings"), expanded=False)
-        if by_group.get("thread"):
-            self.tabs.addTab(self._params_tab(by_group["thread"]), tr("Thread"), expanded=True)
-        from . import restlimit
+        names = [n for n in meta.get("params", ()) if n in self.op.PropertiesList]
+        self._kinds = {n: param_kind(self.op, n) for n in names}
+        placed = {n: opblocks.block_of(self.kind, n, self._kinds[n][0]) for n in names}
 
-        self.rest_limit = restlimit.add_tab(self)  # reprise de matière, limiter à une zone
+        def names_in(key):
+            return [n for n in names if placed[n] == key]
+
+        # l'ordre de la page de référence
+        self._tool_block(names_in("tool"))
+        self._param_block("depths", names_in("depths"))
+        self._limit_block(names_in("limit"))
+        self._param_block("allowance", names_in("allowance"))
+        self._strategy_block(names_in("strategy"), info, meta)
+        self._param_block("thread", names_in("thread"))
+        self._ramp_block(names_in("ramp"))
+        self._clearance_block(names_in("clearance"))
+        self._name_block()
+        self._advanced_block(names_in("entry"), names_in("advanced"))
         if meta.get("limits"):
             limits = QtWidgets.QLabel(tr(meta["limits"]))
             limits.setWordWrap(True)
-            limits.setContentsMargins(10, 6, 10, 6)
+            limits.setContentsMargins(2, 4, 2, 4)
             limits.setProperty("role", "muted")
             self.sections_layout.addWidget(limits)
         self.sections_layout.addStretch(1)
@@ -280,14 +326,23 @@ class OperationEditor(Page):
         self.status.setWordWrap(True)
         self.status.setContentsMargins(10, 4, 10, 0)
         self.outer.addWidget(self.status)
-        self.add_buttons(tr("Apply and compute"), tr("Close"), extra=((tr("Discard changes"), self.revert),))
+        self.add_buttons(tr("Compute"), tr("Close"), extra=((tr("Discard changes"), self.revert),))
+        self.primary_button.setToolTip(tr("Apply the settings and compute the toolpaths (Enter)"))
         self.primary_button.clicked.disconnect()
         self.primary_button.clicked.connect(self.apply_and_close)
         self.cancel_button.clicked.disconnect()
         self.cancel_button.clicked.connect(self.close_requested)
         self.revert_button = self.extra_buttons[tr("Discard changes")]
         self.revert_button.setEnabled(False)
+        fit_width(body)
         self._watch_changes()
+
+    def _add_block(self, block):
+        """Pose le bloc dans la page et l'inscrit dans la façade des sections."""
+        self.blocks[block.key] = block
+        self.sections_layout.addWidget(block)
+        self.tabs.add(block)
+        return block
 
     def _watch_changes(self):
         """Chaque champ signale sa modification : bandeau, résumé et bouton « Annuler les modifications »."""
@@ -321,6 +376,8 @@ class OperationEditor(Page):
                         signal.connect(self._on_change)
                     except (TypeError, RuntimeError):
                         pass
+        if self.limit is not None:
+            self.limit.changed.connect(self._on_change)
 
     def _on_change(self, *_a):
         if not hasattr(self, "revert_button") or not hasattr(self, "_snapshot"):
@@ -328,36 +385,30 @@ class OperationEditor(Page):
         self._refresh_key_values()
         self.revert_button.setEnabled(self.has_unsaved_changes())
 
-    def _tool_tab(self):
-        w = QtWidgets.QWidget()
-        form = QtWidgets.QFormLayout(w)
-        form.setFieldGrowthPolicy(QtWidgets.QFormLayout.ExpandingFieldsGrow)
+    # -- bloc Outil ------------------------------------------------------------------
+
+    def _tool_block(self, names):
         from .toolpicker import ToolField
 
+        block = self._add_block(opblocks.Block("tool"))
         # comme Aspire : Choisir… (bibliothèque en fenêtre libre) / Modifier…, outils du document en liste
         self.asm_combo = ToolField(self.proj, self.rec.get("kind"))
         self.asm_combo.target = self.op.Label
         self.asm_combo.on_chosen = self._tool_chosen
         self.asm_combo.reopen = lambda key=self.op_key: _tool_field_of(key)
         self.asm_combo.set_assembly(self.rec.get("assembly_id"))
-        form.addRow(tr("Tool"), self.asm_combo)
-        self.cutter_label = QtWidgets.QLabel()
-        self.cutter_label.setWordWrap(True)
-        form.addRow(tr("Cutter"), self.cutter_label)
+        self.asm_combo.icon.hide()  # un pictogramme par bloc : celui du bloc suit le type de l'outil
+        block.add_widget(self.asm_combo)
+        self.asm_combo.changed.connect(lambda b=block: b.set_icon(self.asm_combo.type_icon()))
+        block.set_icon(self.asm_combo.type_icon())
         self.preset_combo = QtWidgets.QComboBox()
-        form.addRow(tr("Cutting preset"), self.preset_combo)
-        self.values_grid = QtWidgets.QGridLayout()
-        box = QtWidgets.QGroupBox(tr("Values of the cutting preset"))
-        box.setLayout(self.values_grid)
-        form.addRow(box)
-        note = QtWidgets.QLabel(tr("Values are copied at creation time: a later change of the library never alters this operation. Choosing another tool or preset here and applying copies the new values (another cutter replaces the tool controller; strategy settings are kept). Spindle speed and feeds can be changed for this operation only in the Feeds and speeds section."))
-        note.setWordWrap(True)
-        note.setProperty("role", "muted")
-        form.addRow(note)
+        self.preset_combo.setToolTip(tr("Values are copied at creation time: a later change of the library never alters this operation. Choosing another tool or preset here and applying copies the new values (another cutter replaces the tool controller; strategy settings are kept)."))
+        block.add_row(tr("Cutting preset"), self.preset_combo)
+        self._add_params(block, names)
         self.asm_combo.changed.connect(self._fill_presets)
         self.preset_combo.currentIndexChanged.connect(lambda _i: self._show_values())
         self._fill_presets(select=self.rec.get("preset_id"))
-        return w
+        return block
 
     def _tool_chosen(self, preset_id):
         """« Choisir » dans la bibliothèque : outil (déjà posé dans le champ) et préréglage appliqués à
@@ -379,8 +430,6 @@ class OperationEditor(Page):
         asm_id = self.asm_combo.currentData()
         tool = lib.tool(lib.assembly(asm_id).tool_id) if asm_id else None
         if tool is not None:
-            self.cutter_label.setText("%s - %s, D %.3g mm, %d %s" % (
-                tool.name, tr(tool.type_label()), tool.geometry.diameter, tool.flute_count, tr("flutes")))
             for p in tool.presets:
                 self.preset_combo.addItem(preset_label(p), p.id)
             idx = self.preset_combo.findData(select) if select else -1
@@ -393,10 +442,7 @@ class OperationEditor(Page):
         self._show_preset_values()
 
     def _show_preset_values(self):
-        while self.values_grid.count():
-            item = self.values_grid.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+        """Valeurs du préréglage choisi : avances de la section « Avances et vitesses », bandeau."""
         lib = self.proj.library
         asm_id, preset_id = self.asm_combo.currentData(), self.preset_combo.currentData()
         if not asm_id or not preset_id:
@@ -405,19 +451,8 @@ class OperationEditor(Page):
         try:
             values = tool.preset(preset_id).resolve(tool)
         except (KeyError, ValueError) as exc:
-            self.values_grid.addWidget(QtWidgets.QLabel(tr_msg(exc)), 0, 0)
+            self.status.setText(tr_msg(exc))
             return
-        rows = (
-            (tr("Spindle speed"), "%.0f rpm" % values["spindle_rpm"]),
-            (tr("Surface speed"), "%.1f m/min" % values["surface_speed_m_min"]),
-            (tr("Cutting feed"), "%.0f mm/min" % values["feed_mm_min"]),
-            (tr("Feed per tooth"), "%.4f mm" % values["feed_per_tooth_mm"]),
-            (tr("Plunge feed"), "%.0f mm/min" % values["plunge_feed_mm_min"]),
-            (tr("Axial / radial engagement"), "%.2f / %.2f mm" % (values["axial_engagement_mm"], values["radial_engagement_mm"])),
-        )
-        for i, (k, v) in enumerate(rows):
-            self.values_grid.addWidget(QtWidgets.QLabel(k), i, 0)
-            self.values_grid.addWidget(QtWidgets.QLabel("<b>%s</b>" % v), i, 1)
         self._preset_values = values
         self._preset_name = preset_label(tool.preset(preset_id))
         if hasattr(self, "feed_widgets"):
@@ -427,7 +462,7 @@ class OperationEditor(Page):
         if hasattr(self, "key_strip"):
             self._refresh_key_values()
 
-    # -- avances et vitesses ----------------------------------------------------
+    # -- avances et vitesses (section avancée) --------------------------------------
 
     FEEDS = (("spindle_rpm", "Spindle speed", "rpm"), ("feed_mm_min", "Cutting feed", "mm/min"),
              ("plunge_feed_mm_min", "Plunge feed", "mm/min"))
@@ -437,6 +472,7 @@ class OperationEditor(Page):
         w = QtWidgets.QWidget()
         form = QtWidgets.QFormLayout(w)
         form.setFieldGrowthPolicy(QtWidgets.QFormLayout.ExpandingFieldsGrow)
+        form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)
         self.feed_widgets = {}
         for key, label, unit in self.FEEDS:
             spin = QtWidgets.QDoubleSpinBox()
@@ -454,10 +490,14 @@ class OperationEditor(Page):
             form.addRow(tr(label), col)
             self.feed_widgets[key] = (spin, source)
             spin.valueChanged.connect(lambda _v: self._refresh_feed_sources())
+        self.values_grid = QtWidgets.QGridLayout()
+        box = QtWidgets.QGroupBox(tr("Values of the cutting preset"))
+        box.setLayout(self.values_grid)
+        form.addRow(box)
         reset = QtWidgets.QPushButton(tr("Back to the preset values"))
         reset.clicked.connect(lambda: self._load_feeds(getattr(self, "_preset_values", None) or self.rec.get("values") or {}))
         form.addRow(reset)
-        note = QtWidgets.QLabel(tr("Values copied from the cutting preset when the operation was created. A value changed here is kept for this operation only and shown as overridden; choosing another tool or preset puts the preset values back. Engagements (step down, step over) are in the Depths and passes section."))
+        note = QtWidgets.QLabel(tr("Values copied from the cutting preset when the operation was created. A value changed here is kept for this operation only and shown as overridden; choosing another tool or preset puts the preset values back. Engagements (step down, step over) are in the Tool block."))
         note.setWordWrap(True)
         note.setProperty("role", "muted")
         form.addRow(note)
@@ -470,8 +510,32 @@ class OperationEditor(Page):
             spin.setValue(float(values.get(key, spin.value())))
             spin.blockSignals(False)
         self._refresh_feed_sources()
+        self._fill_values_grid()
         if hasattr(self, "key_strip"):
             self._on_change()
+
+    def _fill_values_grid(self):
+        grid = getattr(self, "values_grid", None)
+        if grid is None:
+            return
+        while grid.count():
+            item = grid.takeAt(0)
+            if item.widget() is not None:
+                item.widget().deleteLater()
+        values = getattr(self, "_preset_values", None)
+        if not values:
+            return
+        rows = (
+            (tr("Spindle speed"), "%.0f rpm" % values["spindle_rpm"]),
+            (tr("Surface speed"), "%.1f m/min" % values["surface_speed_m_min"]),
+            (tr("Cutting feed"), "%.0f mm/min" % values["feed_mm_min"]),
+            (tr("Feed per tooth"), "%.4f mm" % values["feed_per_tooth_mm"]),
+            (tr("Plunge feed"), "%.0f mm/min" % values["plunge_feed_mm_min"]),
+            (tr("Axial / radial engagement"), "%.2f / %.2f mm" % (values["axial_engagement_mm"], values["radial_engagement_mm"])),
+        )
+        for i, (k, v) in enumerate(rows):
+            grid.addWidget(QtWidgets.QLabel(k), i, 0)
+            grid.addWidget(QtWidgets.QLabel("<b>%s</b>" % v), i, 1)
 
     def _refresh_feed_sources(self):
         preset = getattr(self, "_preset_values", None) or self.rec.get("values") or {}
@@ -497,111 +561,142 @@ class OperationEditor(Page):
         if asm_id and preset_id and (asm_id, preset_id) != (self.rec.get("assembly_id"), self.rec.get("preset_id")):
             self.rec = self.proj.change_operation_tool(self.op, asm_id, preset_id)
 
-    # -- géométrie -----------------------------------------------------------------
+    # -- bloc Limite d'usinage ------------------------------------------------------
 
-    def _geometry_tab(self):
-        w = QtWidgets.QWidget()
-        lay = QtWidgets.QVBoxLayout(w)
-        hint = QtWidgets.QLabel(tr("Faces, edges or vertices of the model the operation works on. Select them in the 3D view, then use the buttons below. No geometry = whole model."))
-        hint.setWordWrap(True)
-        theme.set_role(hint, "muted")
-        lay.addWidget(hint)
-        self.base_list = QtWidgets.QListWidget()
-        self.base_list.setMaximumHeight(110)
-        self.base_list.setToolTip(tr("Click an item to highlight it in the 3D view"))
-        self.base_list.itemClicked.connect(self._highlight)
-        lay.addWidget(self.base_list)
-        row = QtWidgets.QGridLayout()
-        row.setSpacing(4)
-        b_replace = QtWidgets.QPushButton(tr("Use the 3D selection"))
-        b_add = QtWidgets.QPushButton(tr("Add the 3D selection"))
-        b_clear = QtWidgets.QPushButton(tr("Whole model"))
-        b_replace.clicked.connect(lambda: self._take_selection(replace=True))
-        b_add.clicked.connect(lambda: self._take_selection(replace=False))
-        b_clear.clicked.connect(self._clear_base)
-        row.addWidget(b_replace, 0, 0)
-        row.addWidget(b_add, 0, 1)
-        row.addWidget(b_clear, 1, 0, 1, 2)
-        lay.addLayout(row)
-        if "Base" not in self.op.PropertiesList:
+    def _limit_block(self, names):
+        has_base = "Base" in self.op.PropertiesList
+        base = [(obj, list(subs)) for obj, subs in (self.op.Base or [])] if has_base else None
+        bound_prop = next((n for n in names if n in opblocks.BOUND_PROPS), None)
+        bound_value, choices = None, ()
+        if bound_prop is not None:
+            choices = self._kinds[bound_prop][1]
+            bound_value = read_params(self.op, [bound_prop]).get(bound_prop)
+        self.limit = opblocks.LimitChoice(self.proj.doc.Name, has_base, base, bound_prop, bound_value, choices)
+        if not has_base:
             # opération générée par sa commande (angles vifs du V-carving...) : pas de géométrie à choisir ici
-            self._base = None
-            hint.setText(tr("This operation is generated by its command: it has no geometry to choose here."))
-            for b in (b_replace, b_add, b_clear):
+            self.limit.hint.setText(tr("This operation is generated by its command: it has no geometry to choose here."))
+            self.limit.hint.setVisible(True)
+            self.limit.body_layout.insertWidget(0, self.limit.hint)
+            for b in self.limit.radios.values():
                 b.setEnabled(False)
-            self.base_list.setVisible(False)
-            return w
-        self._base = [(obj, list(subs)) for obj, subs in (self.op.Base or [])]
-        self._refresh_base_list()
-        return w
-
-    def _refresh_base_list(self):
-        self.base_list.clear()
-        if not self._base:
-            self.base_list.addItem(tr("(whole model)"))
-        for obj, subs in self._base:
-            item = QtWidgets.QListWidgetItem("%s: %s" % (obj.Label, " ".join(subs) or tr("whole")))
-            item.setData(QtCore.Qt.UserRole, (obj.Name, list(subs)))
-            self.base_list.addItem(item)
-        if hasattr(self, "key_strip"):
-            self._on_change()
-
-    def _highlight(self, item):
-        """Surbrillance dans la vue 3D de la géométrie cliquée dans la liste."""
-        data = item.data(QtCore.Qt.UserRole)
-        if not data:
-            return
-        name, subs = data
-        try:
-            FreeCADGui.Selection.clearSelection()
-            for sub in subs or [""]:
-                FreeCADGui.Selection.addSelection(self.proj.doc.Name, name, sub)
-        except Exception:
-            pass
-
-    def _take_selection(self, replace):
-        picked = []
-        for s in FreeCADGui.Selection.getSelectionEx():
-            if s.Object.Document.Name == self.proj.doc.Name and getattr(s.Object, "Shape", None):
-                picked.append((s.Object, list(s.SubElementNames)))
-        if not picked:
-            self.status.setText(tr("Nothing selected in the 3D view."))
-            return
-        self._base = picked if replace else self._base + picked
-        self._refresh_base_list()
-        self.status.setText("")
-
-    def _clear_base(self):
-        self._base = []
-        self._refresh_base_list()
+        if self.limit.bound_combo is not None:
+            self.widgets[bound_prop] = ("enum", self.limit.bound_combo)
+        self._add_block(self.limit)
+        self.base_list = self.limit.base_list
+        self._add_params(self.limit, [n for n in names if n not in opblocks.BOUND_PROPS])
+        return self.limit
 
     def geometry_summary(self):
-        """« 2 contours selected » / « whole part » / « 3 faces (Plate) »."""
-        if self._base is None:
-            return tr("generated geometry")
-        if not self._base:
-            return tr("whole part")
-        subs = [s for _o, ss in self._base for s in ss]
-        if not subs:
-            return tr("{n} object(s)", n=len(self._base))
-        kinds = {"Face": tr("face(s)"), "Edge": tr("edge(s)"), "Vertex": tr("vertex/vertices")}
-        counts = {}
-        for s in subs:
-            key = next((k for k in kinds if s.startswith(k)), "?")
-            counts[key] = counts.get(key, 0) + 1
-        return ", ".join("%d %s" % (n, kinds.get(k, k)) for k, n in counts.items())
+        """« 2 face(s) » / « whole part » / « whole stock »."""
+        return self.limit.summary() if self.limit is not None else tr("whole part")
+
+    # -- bloc Stratégie -------------------------------------------------------------
+
+    def _strategy_block(self, names, info, meta):
+        block = self._add_block(opblocks.Block("strategy", icon=opblocks.strategy_icon(self.kind)))
+        label = QtWidgets.QLabel("<b>%s</b>" % tr(info["short"] if info else meta["label"]))
+        label.setWordWrap(True)
+        label.setToolTip(tr(meta["label"]))
+        block.add_widget(label)
+        if info:
+            block.add_widget(opblocks.muted(tr("engine: {name}", name=info["engine"])))
+        self._add_params(block, names)
+        return block
+
+    # -- bloc Descente en rampe -----------------------------------------------------
+
+    def _ramp_block(self, names):
+        self.dressup_boxes = {}
+        with_dressup = self.kind in _DRESSUP_KINDS
+        if not names and not with_dressup:
+            return None
+        block = self._add_block(opblocks.Block("ramp"))
+        if names:
+            self._add_params(block, names)
+        if with_dressup:
+            block.add_widget(self._dressup_box("ramp"))
+        return block
+
+    # -- bloc Dégagement Z et position initiale -------------------------------------
+
+    def _clearance_block(self, names):
+        block = self._add_block(opblocks.Block("clearance"))
+        self._add_params(block, names)
+        block.add_widget(opblocks.muted(self._start_text()))
+        return block
+
+    def _start_text(self):
+        """Position initiale : point de départ de l'opération s'il est imposé, sinon au-dessus de la première coupe."""
+        try:
+            if getattr(self.op, "UseStartPoint", False):
+                p = self.op.StartPoint
+                return tr("Start position: X {x} Y {y} Z {z} mm", x="%.2f" % p.x, y="%.2f" % p.y, z="%.2f" % p.z)
+        except Exception:
+            pass
+        fixtures = []
+        try:
+            fixtures = list(self.proj.job.Fixtures or [])
+        except Exception:
+            pass
+        if fixtures:
+            return tr("Start position: above the first cut, at the clearance height, in the work offset {fixture}.",
+                      fixture=", ".join(fixtures))
+        return tr("Start position: above the first cut, at the clearance height.")
+
+    # -- bloc Nom -------------------------------------------------------------------
+
+    def _name_block(self):
+        block = self._add_block(opblocks.Block("name"))
+        self.name = QtWidgets.QLineEdit(self.op.Label)
+        block.add_row(tr("Name"), self.name)
+        self.index = QtWidgets.QDoubleSpinBox(self)  # [N4] enfant de la page même sans axe A (voir addop.py)
+        self.index.setRange(-361.0, 360.0)
+        self.index.setDecimals(3)
+        self.index.setSuffix(" °")
+        self.index.setSpecialValueText(tr("(none: 3 axes)"))
+        current = self.rec.get("index_deg")
+        self.index.setValue(self.index.minimum() if current is None else float(current))
+        self.index.setToolTip(tr("Indexed 4th axis: the part is turned to this A angle, then machined in 3 axes. Select the faces or edges on the part as it is shown."))
+        if self.proj.machine.rotary.present or current is not None:
+            block.add_row(tr("A index (deg)"), self.index)
+        else:
+            self.index.setVisible(False)
+        return block
+
+    # -- réglages avancés (section repliée) ------------------------------------------
+
+    def _advanced_block(self, entry_names, other_names):
+        body = QtWidgets.QWidget()
+        self.advanced = Section(tr(opblocks.TITLES["advanced"]), body, expanded=False, icon=opblocks.ICONS["advanced"])
+        self.advanced.key = "advanced"
+        self.advanced.body_layout = QtWidgets.QVBoxLayout(body)
+        self.advanced.body_layout.setContentsMargins(0, 2, 0, 2)
+        self.advanced.body_layout.setSpacing(2)
+        self.blocks["advanced"] = self.advanced
+        self.sections_layout.addWidget(self.advanced)
+        self.tabs.addTab(self._feeds_tab(), tr("Feeds and speeds"))
+        if self.kind in _DRESSUP_KINDS or entry_names:
+            self.tabs.addTab(self._dressup_tab(entry_names), tr("Entry, exit and tabs"))
+        if other_names:
+            self.tabs.addTab(self._params_tab(other_names), tr("Strategy settings"))
+        from . import restlimit
+
+        self.rest_limit = restlimit.add_tab(self)  # reprise de matière, limiter à une zone
+        if self.rest_limit is not None and self.rest_limit.rest_box is not None and "strategy" in self.blocks:
+            # « éviter les zones déjà usinées » : la reprise de matière se règle avec la stratégie
+            box = self.rest_limit.rest_box
+            box.setTitle(tr("Avoid the areas already machined (rest machining)"))
+            self.blocks["strategy"].add_widget(box)
+        return self.advanced
 
     # -- paramètres ----------------------------------------------------------------
 
-    def _params_tab(self, names):
-        w = QtWidgets.QWidget()
-        form = QtWidgets.QFormLayout(w)
-        form.setFieldGrowthPolicy(QtWidgets.QFormLayout.ExpandingFieldsGrow)
-        form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)  # libellé au-dessus du champ quand c'est étroit
+    def _add_params(self, block, names):
+        """Un réglage par ligne dans le formulaire du bloc ; chaque champ inscrit dans ``widgets``."""
         current = read_params(self.op, names)
         for n in names:
             label, _group, help_text = paramspec.spec(n)
-            kind, choices = param_kind(self.op, n)
+            kind, choices = self._kinds.get(n) or param_kind(self.op, n)
             widget = self._make_widget(n, kind, choices, current.get(n))
             if widget is None:
                 continue
@@ -609,8 +704,27 @@ class OperationEditor(Page):
                 widget.setToolTip(tr(help_text))
             lbl = QtWidgets.QLabel(tr(label))
             lbl.setToolTip(tr(help_text) if help_text else "")
-            form.addRow(lbl, widget)
+            block.add_row(lbl, widget)
             self.widgets[n] = (kind, widget)
+
+    def _param_block(self, key, names):
+        if not names:
+            return None
+        block = self._add_block(opblocks.Block(key))
+        self._add_params(block, names)
+        return block
+
+    def _params_tab(self, names):
+        w = QtWidgets.QWidget()
+        form = QtWidgets.QFormLayout(w)
+        form.setFieldGrowthPolicy(QtWidgets.QFormLayout.ExpandingFieldsGrow)
+        form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)  # libellé au-dessus du champ quand c'est étroit
+
+        class _Form(object):
+            def add_row(self_, label, widget):
+                form.addRow(label, widget)
+
+        self._add_params(_Form(), names)
         return w
 
     def _make_widget(self, name, kind, choices, value):
@@ -626,7 +740,7 @@ class OperationEditor(Page):
         if kind in ("length", "angle", "float"):
             w = QtWidgets.QDoubleSpinBox()
             w.setRange(-100000, 100000)
-            w.setDecimals(3 if kind != "float" else 4)
+            w.setDecimals(_decimals(value, 3 if kind != "float" else 4))
             w.setSuffix(" mm" if kind == "length" else (" °" if kind == "angle" else ""))
             w.setValue(float(value or 0.0))
             return w
@@ -658,9 +772,56 @@ class OperationEditor(Page):
             return _VectorWidget(value)
         return None
 
-    def _dressup_tab(self, entry_names=()):
+    # -- habillages ------------------------------------------------------------------
+
+    def _dressup_box(self, key):
+        """Boîte cochable d'un habillage (attaches, rampe, dogbones, arcs) ; None s'il n'a pas de sens ici."""
         from ..project import dressups as dressupmod
 
+        if self.kind not in _DRESSUP_KINDS:
+            return None
+        if key == "tags" and self.kind != "profile":
+            return None
+        if key == "leads" and self.kind not in ("profile", "slot"):
+            return None
+        if key == "dogbone" and (self.kind not in ("profile", "pocket", "adaptive") or not dressupmod.dogbone_possible(self.op)):
+            return None
+        existing = {dressupmod.dressup_kind(d): d for d in self.proj.dressups(self.op)}
+        meta = dressupmod.DRESSUPS[key]
+        box = QtWidgets.QGroupBox(tr(meta["label"]))
+        box.setCheckable(True)
+        box.setChecked(key in existing)
+        form = QtWidgets.QFormLayout(box)
+        form.setFieldGrowthPolicy(QtWidgets.QFormLayout.ExpandingFieldsGrow)
+        form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)
+        limits = QtWidgets.QLabel(tr(meta["limits"]))
+        limits.setWordWrap(True)
+        limits.setProperty("role", "muted")
+        form.addRow(limits)
+        widgets = {}
+        values = dressupmod.dressup_params(existing[key]) if key in existing else {}
+        if key == "tags":
+            count = QtWidgets.QSpinBox()
+            count.setRange(0, 50)
+            count.setValue(int(values.get("Count", 4)))
+            form.addRow(tr("Number of tags"), count)
+            widgets["Count"] = ("int", count)
+        for name, pkind in meta["params"]:
+            widget = self._make_widget(name, pkind, _DRESSUP_CHOICES.get(name, ()), values.get(name))
+            if widget is None:
+                continue
+            if pkind in ("length", "angle"):
+                widget.setRange(0, 10000)
+                widget.setSpecialValueText(tr("(automatic)"))
+                widget.setValue(float(values.get(name) or 0.0))
+            form.addRow(tr(_DRESSUP_LABELS.get(name, name)), widget)
+            widgets[name] = (pkind, widget)
+        self.dressup_boxes[key] = (box, widgets)
+        return box
+
+    def _dressup_tab(self, entry_names=()):
+        """Section « Entrée, sortie et attaches » : paramètres d'entrée de la stratégie, attaches, dogbones, arcs
+        (la rampe est dans son bloc)."""
         w = QtWidgets.QWidget()
         lay = QtWidgets.QVBoxLayout(w)
         if entry_names:
@@ -670,47 +831,10 @@ class OperationEditor(Page):
             info.setWordWrap(True)
             theme.set_role(info, "muted")
             lay.addWidget(info)
-        existing = {dressupmod.dressup_kind(d): d for d in self.proj.dressups(self.op)}
-        for key in ("tags", "ramp", "dogbone", "leads"):
-            if self.kind not in _DRESSUP_KINDS:
-                break
-            if key == "tags" and self.kind != "profile":
-                continue
-            if key == "leads" and self.kind not in ("profile", "slot"):
-                continue
-            if key == "dogbone" and (self.kind not in ("profile", "pocket", "adaptive")
-                                     or not dressupmod.dogbone_possible(self.op)):
-                continue
-            meta = dressupmod.DRESSUPS[key]
-            box = QtWidgets.QGroupBox(tr(meta["label"]))
-            box.setCheckable(True)
-            box.setChecked(key in existing)
-            form = QtWidgets.QFormLayout(box)
-            form.setFieldGrowthPolicy(QtWidgets.QFormLayout.ExpandingFieldsGrow)
-            limits = QtWidgets.QLabel(tr(meta["limits"]))
-            limits.setWordWrap(True)
-            limits.setProperty("role", "muted")
-            form.addRow(limits)
-            widgets = {}
-            values = dressupmod.dressup_params(existing[key]) if key in existing else {}
-            if key == "tags":
-                count = QtWidgets.QSpinBox()
-                count.setRange(0, 50)
-                count.setValue(int(values.get("Count", 4)))
-                form.addRow(tr("Number of tags"), count)
-                widgets["Count"] = ("int", count)
-            for name, pkind in meta["params"]:
-                widget = self._make_widget(name, pkind, _DRESSUP_CHOICES.get(name, ()), values.get(name))
-                if widget is None:
-                    continue
-                if pkind in ("length", "angle"):
-                    widget.setRange(0, 10000)
-                    widget.setSpecialValueText(tr("(automatic)"))
-                    widget.setValue(float(values.get(name) or 0.0))
-                form.addRow(tr(_DRESSUP_LABELS.get(name, name)), widget)
-                widgets[name] = (pkind, widget)
-            lay.addWidget(box)
-            self.dressup_boxes[key] = (box, widgets)
+        for key in ("tags", "dogbone", "leads"):
+            box = self._dressup_box(key)
+            if box is not None:
+                lay.addWidget(box)
         return w
 
     def _apply_dressups(self):
@@ -792,16 +916,17 @@ class OperationEditor(Page):
             label = self.name.text().strip()
             if label:
                 self.op.Label = label
-            if self._base is not None:
-                self.proj.set_operation_base(self.op, self._base)
+            base = self.limit.base() if self.limit is not None else None
+            if base is not None:
+                self.proj.set_operation_base(self.op, base)
             self._apply_tool()
             self.rec = self.proj.set_operation_feeds(self.op, self._feed_overrides())
             wanted = self.index.value() if self.index.value() > self.index.minimum() else None
             if wanted != self.rec.get("index_deg"):
                 self.proj.set_operation_index(self.op, wanted)
                 self.rec = self.proj.registry.get(self.op.Name, self.rec)
-                self._base = [(o, list(subs)) for o, subs in (self.op.Base or [])]
-                self._refresh_base_list()
+                if self.limit is not None and self.limit.has_base:
+                    self.limit.set_base([(o, list(subs)) for o, subs in (self.op.Base or [])])
             ignored = self.proj.update_operation(self.op, self.params())
             self._apply_dressups()
             if self.rest_limit is not None:
@@ -834,13 +959,13 @@ class OperationEditor(Page):
         return True
 
     def _current_state(self):
-        """Valeurs affichées (nom, outil, géométrie, paramètres, habillages) pour détecter une modification non appliquée."""
+        """Valeurs affichées (nom, outil, limite, paramètres, habillages) pour détecter une modification non appliquée."""
         dressups = {}
         for key, (box, widgets) in getattr(self, "dressup_boxes", {}).items():
             dressups[key] = (box.isChecked(), tuple(sorted(self._widget_values(widgets).items())))
         return (self.name.text(), self.index.value(), self.asm_combo.currentData(), self.preset_combo.currentData(),
                 tuple(sorted(self._feed_overrides().items())) if hasattr(self, "feed_widgets") else (),
-                tuple((o.Name, tuple(subs)) for o, subs in (self._base or ())),
+                self.limit.state() if self.limit is not None else None,
                 tuple(sorted((k, repr(v)) for k, v in self.params().items())), tuple(sorted(dressups.items())),
                 self.rest_limit.state() if getattr(self, "rest_limit", None) is not None else None)
 
@@ -855,8 +980,8 @@ class OperationEditor(Page):
         return ok
 
     def apply_and_close(self):
-        """Bouton « Appliquer et calculer » : la page se ferme quand le parcours est calculé ; elle reste ouverte
-        sur l'erreur ou sur « aucun parcours valide » pour qu'on corrige."""
+        """Bouton « Calculer » : la page se ferme quand le parcours est calculé ; elle reste ouverte sur l'erreur
+        ou sur « aucun parcours valide » pour qu'on corrige."""
         if not self.apply():
             return False
         from ..project import dressups as dressupmod

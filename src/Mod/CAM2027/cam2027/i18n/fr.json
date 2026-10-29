@@ -2091,6 +2091,7 @@
   "the project has no stock yet: define the stock first": "le projet n'a pas encore de brut : réglez d'abord le brut",
   "unknown orientation: {name}": "orientation inconnue : {name}",
   "{file}: no 3D geometry to place in the stock": "{file} : aucune géométrie 3D à placer dans le brut",
+<<<<<<< HEAD
   "{what}: the start radius ({r} mm) is larger than the stock ({s} mm)": "{what} : le rayon de départ ({r} mm) dépasse la taille du brut ({s} mm)",
   "Profile of the whole part: the outlines of the {n} bodies could not be merged ({error}): select the faces or edges to contour": "Contour de toute la pièce : les silhouettes des {n} corps n'ont pas pu être réunies ({error}) : sélectionnez les faces ou les arêtes à contourner",
   "Profile of the whole part: the outlines of the {n} bodies could not be merged: select the faces or edges to contour": "Contour de toute la pièce : les silhouettes des {n} corps n'ont pas pu être réunies : sélectionnez les faces ou les arêtes à contourner",
@@ -2106,4 +2107,28 @@
   "two-sided: side {side} has no operation, not exported": "recto-verso : la face {side} n'a aucune opération, elle n'est pas exportée",
   "Trace an image": "Vectoriser",
   "Image relief": "Relief d'image"
+=======
+  "Cutting depths": "Profondeurs de coupe",
+  "Machining limit": "Limite d'usinage",
+  "Machining allowance": "Surcote d'usinage",
+  "Z clearance and start position": "Dégagement Z et position initiale",
+  "Advanced settings": "Réglages avancés",
+  "Apply the settings and compute the toolpaths (Enter)": "Appliquer les réglages et calculer les parcours (Entrée)",
+  "Avoid the areas already machined (rest machining)": "Éviter les zones déjà usinées (reprise de matière)",
+  "Compute": "Calculer",
+  "Depths, machining limit, allowance, strategy, ramp and clearance are set next, in this panel, with values prefilled from the cutting preset.": "Profondeurs, limite d'usinage, surcote, stratégie, rampe et dégagement se règlent ensuite dans ce panneau, préremplis d'après le préréglage de coupe.",
+  "Faces, edges or drawing vectors chosen in the 3D view.": "Faces, arêtes ou vecteurs du dessin choisis dans la vue 3D.",
+  "Model boundary": "Contour du modèle",
+  "Select faces, edges or drawing vectors in the 3D view, then take the selection.": "Sélectionnez des faces, des arêtes ou des vecteurs du dessin dans la vue 3D, puis prenez la sélection.",
+  "Selected geometry": "Géométrie sélectionnée",
+  "Start position: X {x} Y {y} Z {z} mm": "Position initiale : X {x} Y {y} Z {z} mm",
+  "Start position: above the first cut, at the clearance height, in the work offset {fixture}.": "Position initiale : au-dessus de la première coupe, à la hauteur de dégagement, dans le repère {fixture}.",
+  "Start position: above the first cut, at the clearance height.": "Position initiale : au-dessus de la première coupe, à la hauteur de dégagement.",
+  "Stock boundary": "Contour du brut",
+  "The whole part: everything the strategy finds on the model.": "Toute la pièce : tout ce que la stratégie trouve sur le modèle.",
+  "The whole stock: the passes cover the stock, not only the model.": "Tout le brut : les passes couvrent le brut, pas seulement le modèle.",
+  "Values are copied at creation time: a later change of the library never alters this operation. Choosing another tool or preset here and applying copies the new values (another cutter replaces the tool controller; strategy settings are kept).": "Les valeurs sont copiées à la création : une modification ultérieure de la bibliothèque ne change jamais cette opération. Choisir ici un autre outil ou préréglage puis appliquer copie les nouvelles valeurs (un autre coupant remplace le contrôleur d'outil ; les réglages de stratégie sont gardés).",
+  "Values copied from the cutting preset when the operation was created. A value changed here is kept for this operation only and shown as overridden; choosing another tool or preset puts the preset values back. Engagements (step down, step over) are in the Tool block.": "Valeurs copiées du préréglage de coupe à la création de l'opération. Une valeur changée ici n'est gardée que pour cette opération et signalée comme modifiée ; choisir un autre outil ou préréglage remet les valeurs du préréglage. Les engagements (passe axiale, recouvrement) sont dans le bloc Outil.",
+  "whole stock": "tout le brut"
+>>>>>>> claude/n3-page-parcours-b5a11f
 }
