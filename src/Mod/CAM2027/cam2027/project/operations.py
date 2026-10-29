@@ -545,6 +545,33 @@ _STEP_OVER_REQUIRED = ("adaptive", "rough3d", "helix")
 #: passes de la surface 3D), refus
 _SAMPLED = ("surface3d", "waterline")
 MAX_SAMPLES = 25000000
+#: [N1] T3-15 : ébauche sur brut, travail des disques de fraise sur la grille (cellules x cellules du disque) ;
+#: mesuré sur 86 x 66 mm, fraise 3 mm : 0,15 mm = 9e7 (8 s), 0,1 mm = 4,4e8 (27 s), 0,06 mm = 3,3e9 (219 s),
+#: 0,01 mm (ramené à 0,056 par la grille de 2 millions de cellules) : plus de 25 min. Au-delà, refus
+MAX_ROUGH_WORK = 1.0e9
+#: [N1] T3-15 : finition des plats, passes de décalage estimées par zone (demi-largeur du brut / pas) ; 1 % d'une
+#: fraise de 3 mm sur 86 x 66 mm = 1 100 passes, 144 s ; 2 % = 550 passes, 71 s
+MAX_FLAT_PASSES = 600
+
+
+def _rough_work(area, resolution, radius):
+    """Travail estimé de l'ébauche sur brut (``stockrough.plan``) : cellules de la grille x cellules du disque."""
+    from . import sim
+
+    res = max(resolution, math.sqrt(area / (sim.MAX_CELLS * 0.9)))
+    return (area / (res * res)) * math.pi * (radius / res + 0.75) ** 2
+
+
+def finest_rough_resolution(area, radius):
+    """Plus petite résolution (mm, arrondie au centième au-dessus) dont le travail reste sous ``MAX_ROUGH_WORK``."""
+    lo, hi = 1e-3, 10.0
+    for _i in range(60):
+        mid = (lo + hi) / 2.0
+        if _rough_work(area, mid, radius) > MAX_ROUGH_WORK:
+            lo = mid
+        else:
+            hi = mid
+    return math.ceil(hi * 100.0 - 1e-9) / 100.0
 
 
 def check_params(kind, params, op=None, bounds=None, tool_diameter=None):
@@ -589,10 +616,31 @@ def check_params(kind, params, op=None, bounds=None, tool_diameter=None):
         if width is not None and width > tool_diameter / 2.0 + 1e-6:  # 10 000 mm : coupe à Z -17 301 (T3)
             raise UserError("{what}: the chamfer width ({w} mm) is larger than the tool radius ({r} mm)",
                             what=Msg(name), w="%g" % width, r="%g" % (tool_diameter / 2.0))
+    if kind == "helix" and bounds and "StartRadius" in (params or {}):
+        radius = value("StartRadius")
+        size = max(bounds["length"], bounds["width"], bounds["height"])
+        if radius is not None and radius > size:  # [N1] T3-14 : 1 000 000 mm accepté, parcours à X 1 000 006
+            raise UserError("{what}: the start radius ({r} mm) is larger than the stock ({s} mm)",
+                            what=Msg(name), r="%g" % radius, s="%g" % size)
     if kind == "stockrough" and "Resolution" in (params or {}):
         res = value("Resolution")
         if res is not None and res <= 0:  # 0 : la plus fine grille admise, plus de 150 s sur une petite pièce
             raise UserError("{what}: the resolution must be above 0 (now {s} mm)", what=Msg(name), s="%g" % res)
+        if res is not None and res > 0 and bounds and tool_diameter:
+            area = max(bounds["length"] * bounds["width"], 1e-6)
+            if _rough_work(area, res, tool_diameter / 2.0) > MAX_ROUGH_WORK:
+                raise UserError("{what}: a {s} mm resolution is too fine for this stock and a {d} mm tool (the computation would take many minutes): use at least {m} mm",
+                                what=Msg(name), s="%g" % res, d="%g" % tool_diameter,
+                                m="%g" % finest_rough_resolution(area, tool_diameter / 2.0))
+    if kind == "flat3d" and "StepOver" in (params or {}) and bounds and tool_diameter:
+        over = value("StepOver")
+        if over is not None and over > 0:
+            step = tool_diameter * min(over, 100.0) / 100.0
+            passes = min(bounds["length"], bounds["width"]) / 2.0 / step
+            if passes > MAX_FLAT_PASSES:
+                least = math.ceil(100.0 * min(bounds["length"], bounds["width"]) / 2.0 / MAX_FLAT_PASSES / tool_diameter)
+                raise UserError("{what}: a {o} % step over gives about {n} passes per flat area with a {d} mm tool (the computation would take minutes): use at least {m} %",
+                                what=Msg(name), o="%g" % over, n="%d" % passes, d="%g" % tool_diameter, m="%d" % least)
     if kind in _SAMPLED and ("SampleInterval" in (params or {}) or "BoundaryAdjustment" in (params or {})):
         si = value("SampleInterval")
         if si is not None and si <= 0:
@@ -675,6 +723,8 @@ def strategy_module(kind):
         patch_pocket2d(mod)
     if kind == "vcarve":
         patch_vcarve(mod)
+    if kind == "profile":
+        patch_profile_models(mod)
     return mod
 
 
@@ -1354,6 +1404,53 @@ def patch_combine_faces():
     geom.combineHorizontalFaces = combine
 
 
+#: empreinte SHA-1 de ``ObjectProfile._processEachModel`` (FreeCAD 1.1.4)
+PROFILE_EACH_MODEL_SHA1 = "73daf6a61e7ef8c498834ff1c7a6d6462724ba65"
+
+
+def patch_profile_models(mod=None):
+    """[N1] Contour FreeCAD sans sélection sur une pièce de plusieurs corps (ou un corps composé de plusieurs
+    solides) : FreeCAD (``_processEachModel``) contourne chaque solide seul, de la profondeur de départ à la
+    profondeur finale de l'opération ; le contour d'un corps posé sur un autre descend à travers celui du dessous
+    (chauffage Vz330 : fraise à 10,9 mm dans le socle, 30,8 mm d'entaille au contrôle matière, en 0.1.6 aussi).
+    Les enveloppes des solides sont réunies en une seule : contour de la silhouette de la pièce entière, comme
+    ``contour2027`` depuis T1. Un corps seul : code et parcours inchangés. Installé seulement sur le code FreeCAD
+    attendu (1.1.4) ; sinon signalé dans la console."""
+    import FreeCAD
+
+    if mod is None:
+        mod = importlib.import_module("Path.Op.Profile")
+    cls = getattr(mod, "ObjectProfile", None)
+    original = getattr(cls, "_processEachModel", None)
+    if original is None or getattr(original, "cam2027_patched", False):
+        return
+    if _sha1(original) != PROFILE_EACH_MODEL_SHA1:
+        FreeCAD.Console.PrintWarning("CAM2027: Profile._processEachModel differs from FreeCAD 1.1.4: the whole-part "
+                                     "outline of stacked bodies is not merged (each body is contoured alone)\n")
+        return
+
+    def each_model(self, obj):
+        tups = original(self, obj)
+        if len(tups) < 2:
+            return tups
+        envelopes = [env for env, _hole in tups]
+        try:
+            merged = envelopes[0].fuse(envelopes[1:]).removeSplitter()
+        except Exception as exc:
+            raise UserError("Profile of the whole part: the outlines of the {n} bodies could not be merged ({error}): select the faces or edges to contour",
+                            n=len(envelopes), error=exc)
+        if merged.isNull() or not merged.Solids:
+            raise UserError("Profile of the whole part: the outlines of the {n} bodies could not be merged: select the faces or edges to contour",
+                            n=len(envelopes))
+        if len(merged.Solids) > 1:  # corps disjoints vus de dessus : chacun son contour, sans matière entre eux
+            return [(s, False) for s in merged.Solids]
+        return [(merged, False)]
+
+    each_model.cam2027_patched = True
+    each_model.cam2027_original = original  # tests : comportement FreeCAD d'origine
+    cls._processEachModel = each_model
+
+
 #: empreinte SHA-1 de ``ObjectVcarve.buildMedialWires`` (FreeCAD 1.1.4)
 VCARVE_MEDIAL_SHA1 = "683dd0b61d57a4f77e67c38515bec448c2c30180"
 #: empreinte SHA-1 de ``Path.Op.Vcarve._getPartEdges`` (FreeCAD 1.1.4)
@@ -1618,11 +1715,58 @@ def patch_pocket2d(mod=None):
         return shapes
 
     def build_path_area(self, obj, baseobject, isHole, start, getsim):
-        return parallel_pocket.build_face_path_area(area_mod, build, self, obj, baseobject, isHole, start, getsim)
+        import Path
+
+        shipped = Path.fromShapes
+
+        def from_shapes(**kw):  # [N1] T3-4 : contours à égalité dans un ordre stable
+            kw["shapes"] = [stable_wire_order(sh) for sh in kw.get("shapes") or []]
+            return shipped(**kw)
+
+        Path.fromShapes = from_shapes
+        try:
+            return parallel_pocket.build_face_path_area(area_mod, build, self, obj, baseobject, isHole, start, getsim)
+        finally:
+            Path.fromShapes = shipped
 
     area_op_shapes.cam2027_patched = True
     cls.areaOpShapes = area_op_shapes
     cls._buildPathArea = build_path_area
+
+
+def stable_wire_order(shape):
+    """[N1] T3-4 : la découpe en niveaux de FreeCAD (``Path.Area``) rend les contours de même forme (restes des
+    quatre angles d'une poche, contours symétriques autour d'un îlot) dans un ordre qui change d'un calcul à
+    l'autre ; avec le tri des chemins désactivé (motif « Offset »), la poche démarrait à un autre angle à chaque
+    recalcul (X32 Y21, X14 Y14, X14 Y21). Les contours consécutifs d'un même niveau (même nombre d'arêtes, boîtes
+    disjointes : les restes des angles n'ont pas exactement la même aire) sont rangés par position ; deux niveaux
+    d'une même poche sont emboîtés et gardent leur ordre. Une forme qui n'est pas un composé de contours est rendue
+    telle quelle."""
+    if shape.isNull() or shape.Faces or len(shape.Wires) < 2 or len(shape.Edges) != sum(len(w.Edges) for w in shape.Wires):
+        return shape
+    import Part
+
+    def apart(a, b, eps=1e-6):
+        return (a.XMax < b.XMin - eps or b.XMax < a.XMin - eps or a.YMax < b.YMin - eps or b.YMax < a.YMin - eps)
+
+    def place(w):
+        bb = w.BoundBox
+        return (round(bb.XMin, 4), round(bb.YMin, 4), round(bb.XMax, 4), round(bb.YMax, 4))
+
+    wires, out = list(shape.Wires), []
+    i = 0
+    while i < len(wires):
+        group = [wires[i]]
+        j = i + 1
+        while (j < len(wires) and len(wires[j].Edges) == len(wires[i].Edges)
+               and all(apart(wires[j].BoundBox, g.BoundBox) for g in group)):
+            group.append(wires[j])
+            j += 1
+        out.extend(sorted(group, key=place) if len(group) > 1 else group)
+        i = j
+    if all(a.isSame(b) for a, b in zip(out, wires)):
+        return shape
+    return Part.makeCompound(out)
 
 
 def create_operation(job, kind, name, tool_controller, base=None, params=None):

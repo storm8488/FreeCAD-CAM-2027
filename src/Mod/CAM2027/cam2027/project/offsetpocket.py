@@ -64,6 +64,15 @@ def helix_centre(region, radius, leave, limit):
     return None, None
 
 
+def segment_inside(allowed, a, b, z, spacing):
+    """[N1] Le trajet droit de ``a`` à ``b`` (centre de la fraise) reste dans la zone permise : points tous les
+    ``spacing`` au plus, extrémités comprises. Ne tester que le milieu et la fin laissait passer une liaison de
+    207 mm à travers un îlot (chauffage Vz330 : 1,62 mm d'entaille, en 0.1.6 aussi)."""
+    n = max(1, int(math.ceil(math.hypot(b[0] - a[0], b[1] - a[1]) / max(spacing, 1e-3))))
+    return flatfinish._inside(allowed, [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n, z)
+                                        for k in range(n + 1)])
+
+
 def pocket_moves(region, floor, start, final, step_down, radius, step, leave, helix_angle, helix_limit):
     """Mouvements d'une zone : ``(genre, x, y, z)`` ou ``("arc", x, y, z, i, j)`` ; retourne
     ``(mouvements, statistiques)`` (``helix`` / ``plunges`` entrées, ``narrow`` 1 si la fraise ne tient pas)."""
@@ -90,8 +99,7 @@ def pocket_moves(region, floor, start, final, step_down, radius, step, leave, he
         loops = [(k, [(x, y, z) for x, y, _z in pts]) for k, pts in loops0]
         first = flatfinish._closest_start(loops[0][1], centre)[0] if centre else loops[0][1][0]
         # entrée : hélice au centre de la zone la plus large, depuis le niveau précédent
-        if hr is not None and allowed is not None and flatfinish._inside(
-                allowed, [((centre[0] + first[0]) / 2.0, (centre[1] + first[1]) / 2.0, zr)]):
+        if hr is not None and allowed is not None and segment_inside(allowed, centre, first, zr, radius / 2.0):
             pts, arcs = _helix(centre, hr, z_prev + 0.2 if z_prev < start else start, z, helix_angle)
             moves.append(("link", pts[0][0], pts[0][1], z))
             moves.append(("plunge", pts[0][0], pts[0][1], pts[0][2]))
@@ -104,12 +112,8 @@ def pocket_moves(region, floor, start, final, step_down, radius, step, leave, he
         for _k, pts in loops:
             pts = flatfinish._closest_start(pts, pos)
             s = pts[0]
-            direct = (pos is not None and allowed is not None
-                      and math.hypot(s[0] - pos[0], s[1] - pos[1]) <= 2.0 * step + 1e-6
-                      and flatfinish._inside(allowed, [((pos[0] + s[0]) / 2.0, (pos[1] + s[1]) / 2.0, zr)]))
-            if pos is not None and not direct and allowed is not None and flatfinish._inside(
-                    allowed, [((pos[0] + s[0]) / 2.0, (pos[1] + s[1]) / 2.0, zr), (s[0], s[1], zr)]):
-                direct = True  # liaison plus longue mais entièrement dans la zone permise (milieu et fin)
+            # liaison en coupe seulement si tout le trajet droit reste dans la zone permise
+            direct = pos is not None and allowed is not None and segment_inside(allowed, pos, s, zr, radius / 2.0)
             if direct:
                 moves.append(("cut", s[0], s[1], z))
             else:
