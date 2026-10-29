@@ -482,6 +482,39 @@ def scenario_doc_cycles(scenario, files):
     FreeCADGui.updateGui()
 
 
+def scenario_stats_spy(scenario, files):
+    """Diagnostic : clés de ``path_stats`` demandées pendant « Ajouter une opération » (adaptative puis poche) et
+    nombre de recalculs de l'opération ; une clé neuve après le calcul = parcours relu en entier hors fenêtre de
+    progression."""
+    import traceback
+
+    from cam2027.project import operations as opsmod
+
+    b3 = _b3()
+    proj = b3._tray_project(scenario, files, "N4 spy")
+    if proj is None:
+        return
+    real = opsmod.path_stats
+    seen = []
+
+    def spy(path, owner=None):
+        n = len(opsmod._PATH_STATS)
+        out = real(path, owner)
+        where = " <- ".join("%s:%d" % (os.path.basename(f.filename), f.lineno) for f in traceback.extract_stack()[-4:-1])
+        seen.append((getattr(owner, "Name", None), path.Size, "miss" if len(opsmod._PATH_STATS) > n else "hit", where))
+        return out
+
+    opsmod.path_stats = spy
+    try:
+        for kind in ("adaptive", "pocket"):
+            del seen[:]
+            b3._add(scenario, kind)
+            G.log("  N4 stats spy %s: %s" % (kind, [s for s in seen if s[2] == "miss" or "addop" in s[3]][:12]))
+    finally:
+        opsmod.path_stats = real
+    FreeCAD.closeDocument(proj.doc.Name)
+
+
 def scenarios(gs, files, tmp):
     global G
     G = sys.modules[gs["__name__"]] if isinstance(gs, dict) else gs
@@ -489,4 +522,5 @@ def scenarios(gs, files, tmp):
             ("n4-crash-repro", lambda: scenario_crash_repro("n4-crash-repro", files)),
             ("n4-orphan-widgets", lambda: scenario_orphan_widgets("n4-orphan-widgets", files)),
             ("n4-widget-growth", lambda: scenario_widget_growth("n4-widget-growth", files, tmp)),
-            ("n4-doc-cycles", lambda: scenario_doc_cycles("n4-doc-cycles", files)))
+            ("n4-doc-cycles", lambda: scenario_doc_cycles("n4-doc-cycles", files)),
+            ("n4-stats-spy", lambda: scenario_stats_spy("n4-stats-spy", files)))
