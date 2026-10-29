@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+"""Recto-verso utilisable de bout en bout : sur la face B, ce que l'on voit, clique, calcule et exporte est la
+pièce retournée, jamais celle de la face A (surfaçage de la face B parti à -30 mm sur le bitTray)."""
+
+import os
+import tempfile
+import unittest
+
+import FreeCAD
+import Part
+
+from cam2027.tools.library import starter_library
+from cam2027.project.project import Project
+from cam2027.project.machine import MachineProfile
+from cam2027.project import twosided
+
+
+def make_tray(path):
+    """Plateau 200 x 210 x 30 (dessus Z 0, dessous Z -30) avec une alvéole de 40 x 40 x 20 au centre : dans un
+    brut 240 x 250 x 32 dessus Z 0, il reste 2 mm de brut sous la pièce (comme le bitTray de l'utilisateur)."""
+    V = FreeCAD.Vector
+    tray = Part.makeBox(200, 210, 30, V(-100, -105, -30)).cut(Part.makeBox(40, 40, 20, V(-20, -20, -20)))
+    tray.exportStep(path)
+    return tray
+
+
+def machine():
+    return MachineProfile("test", controller="grbl", post_processor="grbl",
+                          post_processor_args="--no-show-editor --precision=3")
+
+
+def close(doc_name):
+    if doc_name in FreeCAD.listDocuments():
+        FreeCAD.closeDocument(doc_name)
+
+
+def names(objs):
+    return sorted(o.Name for o in objs)
+
+
+class TestRectoVerso(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="cam2027-rv-")
+        cls.step = os.path.join(cls.tmp, "tray.step")
+        make_tray(cls.step)
+        FreeCAD.ConfigSet("SuppressRecomputeRequiredDialog", "True")
+
+    def _project(self, name):
+        lib = starter_library()
+        proj = Project.create(name, lib, machine())
+        part = proj.import_model(self.step, label="Tray").objects[0]
+        proj.create_job([part], stock={"kind": "box", "length": 240.0, "width": 250.0, "height": 32.0,
+                                       "origin": [-120.0, -125.0, -32.0]})
+        twosided.enable(proj, "X")
+        self.addCleanup(close, proj.doc.Name)
+        return proj, lib, part
+
+    def _tool(self, lib):
+        endmill = lib.search("6 mm flat end mill")[0]
+        return lib.assemblies_for_tool(endmill.id)[0], endmill.presets[0].id
+
+    # -- 1. affichage par face ---------------------------------------------------------------------------
+
+    def test_display_plan_per_side(self):
+        """Face A : objets importés visibles, clones et pièce retournée masqués ; face B : clone de la pièce
+        retournée visible, pièce A (objet importé et clone), son brut et ses opérations masqués."""
+        proj, lib, part = self._project("RV display")
+        js = twosided.jobs(proj)
+        clone_a, clone_b = js["A"].Model.Group[0], js["B"].Model.Group[0]
+        flip = proj.doc.getObject(part.Name + twosided.FLIP_SUFFIX)
+        asm, preset = self._tool(lib)
+        op_a, _r = proj.add_operation("millface", "Facing A", asm.id, preset)
+        plan = twosided.display_plan(proj)
+        self.assertEqual(names(plan["part"]), [part.Name])
+        self.assertIn(op_a.Name, names(plan["show"]))
+        for o in (clone_a, clone_b, flip, js["B"].Stock):
+            self.assertIn(o.Name, names(plan["hide"]))
+        twosided.set_side(proj, "B")
+        plan = twosided.display_plan(proj)
+        self.assertEqual(names(plan["part"]), [clone_b.Name])
+        for o in (part, clone_a, flip, js["A"].Stock, op_a):
+            self.assertIn(o.Name, names(plan["hide"]))
+        self.assertNotIn(js["B"].Stock.Name, names(plan["hide"]))
+        # la face explicitement demandée, quelle que soit la face courante
+        self.assertEqual(names(twosided.display_plan(proj, "A")["part"]), [part.Name])
+
+    def test_display_follows_reopen_and_undo(self):
+        """Le plan suit la face courante du document : après réouverture d'un projet enregistré sur la face B,
+        et après Ctrl+Z de la bascule (le panneau rappelle ``sync_display``)."""
+        proj, _lib, part = self._project("RV reopen")
+        part, clone_b = part.Name, twosided.jobs(proj)["B"].Model.Group[0].Name  # objets détruits à la fermeture
+        twosided.set_side(proj, "B")
+        path = os.path.join(self.tmp, "rv-reopen.FCStd")
+        proj.save(path)
+        proj.close()
+        proj = Project.open(path)
+        self.addCleanup(close, proj.doc.Name)
+        self.assertEqual(twosided.current_side(proj), "B")
+        self.assertEqual(names(twosided.display_plan(proj)["part"]), [clone_b])
+        self.assertIn(part, names(twosided.display_plan(proj)["hide"]))
+        from cam2027.project import undo
+
+        doc = proj.doc
+        doc.UndoMode = 1  # FreeCADCmd : annulation désactivée par défaut
+        with undo.transaction(doc, "Side A"):
+            twosided.set_side(proj, "A")
+        self.assertEqual(names(twosided.display_plan(proj)["part"]), [part])
+        doc.undo()
+        self.assertEqual(twosided.current_side(proj), "B")
+        self.assertEqual(names(twosided.display_plan(proj)["part"]), [clone_b])
+        self.assertFalse(twosided.display_mismatch(proj))  # sans interface : rien d'affiché à comparer
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,6 +2,14 @@
 
 ## 0.2.0 — 2026-10-29 (non publiée)
 
+- **[RV]** **Recto-verso : chaque face n'affiche que sa pièce.** Sur la face B, la pièce importée de la face A
+  restait affichée (et cliquable) par-dessus la pièce retournée, décalée de 2 mm : un surfaçage de la face B fait
+  sur la face cliquée partait à -30 mm (bitTray, toute l'empreinte creusée). Face A : objets importés visibles,
+  clones et pièce retournée masqués ; face B : pièce retournée (clone du job B) seule, pièce A, son brut et ses
+  opérations masqués (`twosided.display_plan` / `apply_display`). Le panneau Projet remet l'affichage de la face
+  courante après Ctrl+Z d'une bascule et à la réouverture (`sync_display`) ; une opération masquée par
+  l'utilisateur le reste au retour sur sa face. Tests `test_recto_verso`.
+
 - **Identifiant interne Fraiz** : `ExeName` / `ExeVendor` de `branding.xml` passent de CAM2027 à Fraiz ; le dossier
   de réglages devient `%APPDATA%\Fraiz`. `scripts/install-shortcut.ps1` y copie l'ancien `%APPDATA%\CAM2027` s'il
   n'existe pas encore (réglages, profil machine, bibliothèque d'outils ; ancien dossier gardé, jamais écrasé) ;

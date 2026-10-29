@@ -492,6 +492,10 @@ class Navigator(QtWidgets.QWidget):
             self.machine_note.setText("")
             return
         self.side_bar.refresh(proj)
+        if proj.has_job:
+            from ..project import twosided as ts
+
+            ts.sync_display(proj)  # recto-verso : la vue montre la face courante seule (Ctrl+Z, réouverture)
         from ..project.operations import toolpath_summary, STRATEGIES, COMPUTE_STATES, compute_state, path_stats
         from ..project.docobjects import prop
         from ..project import indexing, sheet as sheetmod
