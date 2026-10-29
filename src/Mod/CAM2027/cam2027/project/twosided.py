@@ -362,12 +362,22 @@ def fail_foreign_ops(project):
 
 
 def resync(project):
-    """Refait les copies retournées de la face B après une modification de la pièce de la face A."""
+    """Refait les copies retournées de la face B après une modification de la pièce de la face A ; une pièce
+    ajoutée à la face A (import dans un projet déjà recto-verso) entre aussi dans la pièce de la face B."""
+    from .operations import model_clone
+
     cfg = config(project)
     js = jobs(project)
-    for s in _sources(js["A"]):
-        _flipped_copy(project.doc, s, cfg["axis"], cfg["center"])
+    copies = [_flipped_copy(project.doc, s, cfg["axis"], cfg["center"]) for s in _sources(js["A"])]
     project.doc.recompute()
+    missing = [c for c in copies if model_clone(js["B"], c) is c]
+    if missing:
+        current = project.info.Job
+        project.info.Job = js["B"]
+        try:
+            project.add_models_to_job(missing)
+        finally:
+            project.info.Job = current
     apply_display(project)
 
 

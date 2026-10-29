@@ -196,6 +196,39 @@ class TestRectoVerso(unittest.TestCase):
         self.assertIn(proj.operation_state(op), ("computed", "warning"))
         self.assertGreaterEqual(self._zmin(op), -2.0 - 1e-6)
 
+    # -- 4. import dans un projet recto-verso ------------------------------------------------------------
+
+    def test_resync_adds_new_part_to_side_b(self):
+        """Pièce importée en plus sur la face A d'un projet déjà recto-verso (« Créer les deux faces » coché) :
+        ``resync`` la retourne et l'ajoute à la pièce de la face B ; le plan d'affichage de la face B la montre."""
+        proj, _lib, _part = self._project("RV resync")
+        V = FreeCAD.Vector
+        extra = proj.doc.addObject("Part::Feature", "Extra")
+        extra.Shape = Part.makeBox(10, 10, 5, V(105, 110, -5))  # dans la marge du brut, dessus Z 0
+        proj.doc.recompute()
+        proj.add_models_to_job([extra])
+        twosided.resync(proj)
+        clones_b = twosided.jobs(proj)["B"].Model.Group
+        self.assertEqual(len(clones_b), 2)
+        flipped = [c for c in clones_b if abs(c.Shape.BoundBox.XMin - 105) < 1e-6][0]
+        bb = flipped.Shape.BoundBox
+        # retournement autour de X par le centre du brut (Y 0, Z -16) : Y 110..120 -> -120..-110, Z -5..0 -> -32..-27
+        self.assertAlmostEqual(bb.YMin, -120.0, places=6)
+        self.assertAlmostEqual(bb.ZMin, -32.0, places=6)
+        self.assertAlmostEqual(bb.ZMax, -27.0, places=6)
+        self.assertIn(flipped.Name, names(twosided.display_plan(proj, "B")["part"]))
+        twosided.resync(proj)  # rien de plus au second passage
+        self.assertEqual(len(twosided.jobs(proj)["B"].Model.Group), 2)
+
+    def test_import_page_does_not_depend_on_visibility(self):
+        """« Créer les deux faces » : proposé et coché suffit, quelle que soit l'étape affichée (la case n'est
+        visible qu'à l'étape Position ; le rejeu de l'audit cochait la case depuis l'étape Taille)."""
+        here = os.path.dirname(os.path.abspath(__file__))
+        src = open(os.path.join(here, "..", "cam2027", "gui", "importpage.py"), encoding="utf-8").read()
+        apply_src = src.split("    def apply(self):", 1)[1].split("\n    def ", 1)[0]
+        self.assertNotIn("isVisible()", apply_src)
+        self.assertIn("self._two_sided_offered() and self.both_sides.isChecked()", apply_src)
+
 
 if __name__ == "__main__":
     unittest.main()

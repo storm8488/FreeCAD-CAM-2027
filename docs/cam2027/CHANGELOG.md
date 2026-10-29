@@ -20,6 +20,11 @@
   le message « sa géométrie (…) n'est pas sur la pièce de la face B : refaites la sélection des faces sur la pièce
   affichée sur la face B » dans la liste des problèmes et après « Recalculer » ; l'export recto-verso est refusé
   tant qu'il en reste une (`twosided.foreign_base_ops` / `fail_foreign_ops`).
+- **[RV]** **Import « Créer les deux faces » fiable** : la face B est créée dès que l'option est proposée (projet
+  double face réglé dans « Dimensions du brut », brut boîte) et cochée, quelle que soit l'étape affichée de la page
+  d'import (le test `isVisible()` de la case la faisait sauter quand l'import partait de l'étape Taille). Une pièce
+  importée en plus dans un projet déjà recto-verso entre aussi dans la pièce de la face B (`twosided.resync` ne
+  refaisait que les copies retournées).
 
 - **Identifiant interne Fraiz** : `ExeName` / `ExeVendor` de `branding.xml` passent de CAM2027 à Fraiz ; le dossier
   de réglages devient `%APPDATA%\Fraiz`. `scripts/install-shortcut.ps1` y copie l'ancien `%APPDATA%\CAM2027` s'il
