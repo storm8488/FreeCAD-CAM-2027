@@ -19,6 +19,11 @@
   l'ébauche sur brut trop fine pour le brut et l'outil (0,01 mm : plus de 25 min ; 0,06 mm : 219 s ; admis : 0,1 mm,
   27 s, sur 86 x 66 mm avec une fraise de 3 mm) ; recouvrement de la finition des plats donnant plus de 600 passes
   par zone (1 % d'une fraise de 3 mm : 144 s, T3-15).
+- **[N1]** **Poche dans un dessin reproductible** (T3-4, en 0.1.6 aussi) : la découpe en niveaux de FreeCAD rend les
+  contours d'un même niveau (restes des angles, contours de part et d'autre d'un îlot) dans un ordre qui change à
+  chaque calcul ; la poche partait d'un autre angle à chaque recalcul (X32 Y21, X14 Y14, X14 Y21). Ces contours
+  (même nombre d'arêtes, disjoints) sont rangés par position (`operations.stable_wire_order`) : même G-code d'un
+  recalcul à l'autre, ordre des niveaux inchangé.
 - **[C]** Bibliothèque d'outils en **fenêtre libre**, comme Aspire : non modale (la vue 3D et le panneau restent
   utilisables), au-dessus de Fraiz, déplaçable et redimensionnable, sa taille et sa place gardées d'une fois sur
   l'autre ; outils rangés en **arbre par type** (numéro T, Ø, longueur de coupe, dents), recherche, fiche et

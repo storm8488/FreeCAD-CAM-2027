@@ -279,5 +279,37 @@ class TestOffsetPocketLinks(unittest.TestCase):
         self.assertEqual(report["rapid_hits"], 0)
 
 
+
+class TestStableWireOrder(unittest.TestCase):
+    """[N1] T3-4 : ordre des contours d'une section de poche de dessin indépendant de l'ordre rendu par FreeCAD."""
+
+    @staticmethod
+    def square(x, y, d):
+        return Part.makePolygon([V(x, y, 0), V(x + d, y, 0), V(x + d, y + d, 0), V(x, y + d, 0), V(x, y, 0)])
+
+    def test_same_level_contours_sorted_nested_levels_kept(self):
+        def tri(x, y, d):  # restes d'angle : triangles d'aires voisines mais pas égales
+            return Part.makePolygon([V(x, y, 0), V(x + d, y, 0), V(x, y + d, 0), V(x, y, 0)])
+
+        corners = [tri(x, y, 0.2 + 0.01 * k) for k, (x, y) in enumerate(((30, 0), (0, 30), (30, 30), (0, 0)))]
+        rings = [self.square(5, 5, 20), self.square(2, 2, 26)]  # deux niveaux emboîtés : ordre gardé
+        orders = []
+        for perm in ((0, 1, 2, 3), (3, 2, 1, 0), (2, 0, 3, 1)):
+            shape = Part.makeCompound([corners[k] for k in perm] + rings)
+            out = opsmod.stable_wire_order(shape)
+            orders.append([(round(w.BoundBox.XMin, 3), round(w.BoundBox.YMin, 3), round(w.BoundBox.XLength, 3))
+                           for w in out.Wires])
+        self.assertEqual(orders[0], orders[1])
+        self.assertEqual(orders[0], orders[2])
+        self.assertEqual([o[:2] for o in orders[0][:4]], [(0, 0), (0, 30), (30, 0), (30, 30)])
+        self.assertEqual([o[2] for o in orders[0][4:]], [20.0, 26.0])
+
+    def test_already_ordered_or_not_wires_unchanged(self):
+        shape = Part.makeCompound([self.square(0, 0, 1), self.square(5, 0, 1)])
+        self.assertTrue(opsmod.stable_wire_order(shape).isSame(shape))
+        box = Part.makeBox(1, 1, 1)
+        self.assertTrue(opsmod.stable_wire_order(box).isSame(box))
+
+
 if __name__ == "__main__":
     unittest.main()

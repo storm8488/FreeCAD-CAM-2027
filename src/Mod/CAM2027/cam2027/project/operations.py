@@ -1715,11 +1715,58 @@ def patch_pocket2d(mod=None):
         return shapes
 
     def build_path_area(self, obj, baseobject, isHole, start, getsim):
-        return parallel_pocket.build_face_path_area(area_mod, build, self, obj, baseobject, isHole, start, getsim)
+        import Path
+
+        shipped = Path.fromShapes
+
+        def from_shapes(**kw):  # [N1] T3-4 : contours à égalité dans un ordre stable
+            kw["shapes"] = [stable_wire_order(sh) for sh in kw.get("shapes") or []]
+            return shipped(**kw)
+
+        Path.fromShapes = from_shapes
+        try:
+            return parallel_pocket.build_face_path_area(area_mod, build, self, obj, baseobject, isHole, start, getsim)
+        finally:
+            Path.fromShapes = shipped
 
     area_op_shapes.cam2027_patched = True
     cls.areaOpShapes = area_op_shapes
     cls._buildPathArea = build_path_area
+
+
+def stable_wire_order(shape):
+    """[N1] T3-4 : la découpe en niveaux de FreeCAD (``Path.Area``) rend les contours de même forme (restes des
+    quatre angles d'une poche, contours symétriques autour d'un îlot) dans un ordre qui change d'un calcul à
+    l'autre ; avec le tri des chemins désactivé (motif « Offset »), la poche démarrait à un autre angle à chaque
+    recalcul (X32 Y21, X14 Y14, X14 Y21). Les contours consécutifs d'un même niveau (même nombre d'arêtes, boîtes
+    disjointes : les restes des angles n'ont pas exactement la même aire) sont rangés par position ; deux niveaux
+    d'une même poche sont emboîtés et gardent leur ordre. Une forme qui n'est pas un composé de contours est rendue
+    telle quelle."""
+    if shape.isNull() or shape.Faces or len(shape.Wires) < 2 or len(shape.Edges) != sum(len(w.Edges) for w in shape.Wires):
+        return shape
+    import Part
+
+    def apart(a, b, eps=1e-6):
+        return (a.XMax < b.XMin - eps or b.XMax < a.XMin - eps or a.YMax < b.YMin - eps or b.YMax < a.YMin - eps)
+
+    def place(w):
+        bb = w.BoundBox
+        return (round(bb.XMin, 4), round(bb.YMin, 4), round(bb.XMax, 4), round(bb.YMax, 4))
+
+    wires, out = list(shape.Wires), []
+    i = 0
+    while i < len(wires):
+        group = [wires[i]]
+        j = i + 1
+        while (j < len(wires) and len(wires[j].Edges) == len(wires[i].Edges)
+               and all(apart(wires[j].BoundBox, g.BoundBox) for g in group)):
+            group.append(wires[j])
+            j += 1
+        out.extend(sorted(group, key=place) if len(group) > 1 else group)
+        i = j
+    if all(a.isSame(b) for a, b in zip(out, wires)):
+        return shape
+    return Part.makeCompound(out)
 
 
 def create_operation(job, kind, name, tool_controller, base=None, params=None):

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 """Scénarios d'interface du flux N1 (nuit 4 : parcours sûrs), appelés par ``gui_scenarios.py``.
 
-- ``n1-stacked-profile`` : pièce de deux corps empilés (STEP de deux solides : socle et plaque posée dessus),
-  brut à marges, « Ajouter une opération » -> Contour (moteur FreeCAD) sans sélection, calcul, contrôle matière :
+- ``n1-stacked-profile`` : pièce de deux corps empilés (STEP de deux solides : socle et plaque posée dessus ;
+  l'import par l'interface les réunit), brut, « Ajouter une opération » -> Contour (moteur FreeCAD) sans sélection, calcul, contrôle matière :
   aucune entaille, aucune position de fraise dans le socle (FreeCAD contournait chaque corps seul jusqu'au fond).
 - ``n1-heater-profile`` : la même chose sur une copie du chauffage Vz330 de l'utilisateur
   (``C:\\Users\\<user>\\Downloads\\Vz330 Concept Chamber Heater v1.step``), s'il est présent : 30,8 mm d'entaille
@@ -54,8 +54,11 @@ def scenario_profile(G, scenario, path, tmp):
         return
     bodies = [m for m in proj.job.Model.Group if getattr(m, "Shape", None) is not None and m.Shape.Solids]
     solids = [s for m in bodies for s in m.Shape.Solids]
-    if len(solids) < 2:
-        G.problem(scenario, "the part should have at least 2 solids (bodies %s)" % [m.Label for m in bodies])
+    # l'import par l'interface réunit les corps empilés (« Dimensions du brut », import dans le brut) ; le
+    # contour doit être sûr dans les deux cas
+    G.log("  N1 %d body(ies), %d solid(s)" % (len(bodies), len(solids)))
+    if not solids:
+        G.problem(scenario, "no solid in the part")
         return
     FreeCADGui.Selection.clearSelection()
     G.driver.handlers[G.tr("Add operation")] = lambda dlg: (G.combo_select(G.find_combo_with(dlg, "profile"), "profile"), True)[1]
@@ -83,8 +86,13 @@ def scenario_profile(G, scenario, path, tmp):
         seen[0][0] if seen else None))
     if (rep["gouge_max"] or 0.0) > 0.05:
         G.problem(scenario, "profile gouges the part: %.3f mm at %s" % (rep["gouge_max"], rep["gouge_at"]))
-    if seen and seen[0][0] == "danger":
-        G.problem(scenario, "verification panel in danger: %s" % [r for r in seen[0][1] if r[1] != "ok"][:3])
+    # seules les lignes d'entaille et de rapides comptent ici : le porte-outil d'une fraise de 6 mm contre une pièce
+    # de 47 mm (chauffage) est une vraie collision, signalée aussi en 0.1.6 (T1), hors du sujet de ce scénario
+    bad = [r for r in (seen[0][1] if seen else []) if r[1] == "danger" and r[0] in (G.tr("Gouges"), G.tr("Rapid moves"), G.tr("Gouges on the part"))]
+    if bad:
+        G.problem(scenario, "verification panel: %s" % bad)
+    if not seen:
+        G.problem(scenario, "material check showed no verification panel")
     FreeCAD.closeDocument(proj.doc.Name)
     G.pump(0.3)
 

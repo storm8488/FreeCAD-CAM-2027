@@ -426,11 +426,10 @@ class TestSaveReopen(_Robust):
         self.assertTrue(res["patched"], "V-carving patch not installed after Project.open in a new session")
         self.assertEqual(res["n"], before)
 
-    @unittest.expectedFailure
     def test_pocket2d_recompute_is_deterministic(self):
-        """[T3-4] MINEUR, ouvert, déjà en 0.1.6 (``3aa90b08``) : la poche dans un dessin (``Path.Op.PocketShape``)
-        sur trois fonds part d'un autre coin à chaque recalcul (X32 Y21, X14 Y14, X14 Y21...) : même nombre de
-        commandes, G-code différent d'un calcul à l'autre."""
+        """[T3-4] MINEUR, déjà en 0.1.6 (``3aa90b08``) : la poche dans un dessin (``Path.Op.PocketShape``)
+        sur trois fonds partait d'un autre coin à chaque recalcul (X32 Y21, X14 Y14, X14 Y21...) : même nombre de
+        commandes, G-code différent d'un calcul à l'autre. Corrigé par N1 (``operations.stable_wire_order``)."""
         proj = all_ops_project("T3 pocket2d", kinds=("pocket2d",))
         first = gcode_of(proj)
         for _i in range(3):
