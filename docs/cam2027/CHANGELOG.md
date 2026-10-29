@@ -24,6 +24,15 @@
   chaque calcul ; la poche partait d'un autre angle à chaque recalcul (X32 Y21, X14 Y14, X14 Y21). Ces contours
   (même nombre d'arêtes, disjoints) sont rangés par position (`operations.stable_wire_order`) : même G-code d'un
   recalcul à l'autre, ordre des niveaux inchangé.
+- **[N2]** Ébauche adaptative 3D (et adaptative 2D) : les passes sont reprises au **plus proche voisin**, une
+  alvéole vidée niveau après niveau au lieu de traverser toute la pièce à chaque niveau ; deux passes dont les
+  disques de fraise se touchent (ou dont la queue / le porte-outil de l'assemblage passerait dans la matière de
+  l'autre) gardent leur ordre, donc la matière enlevée est la même. Les **descentes en avance de plongée** dans le
+  vide (depuis la hauteur de sécurité, après chaque liaison) se font en rapide jusqu'à 1 mm au-dessus de la
+  matière simulée. Plateau de l'utilisateur : sauts de plus de 30 mm 769 → 7, rapides 129 → 81 m, coupe en avance
+  de plongée 62 → 44 m, temps estimé de l'ébauche 3 h 27 → 2 h 49 ; carte du contrôle matière identique, aucune
+  entaille, aucun rapide dans la matière. Les régions de chaque niveau sont gardées pour la session : un recalcul
+  sans changement de pièce, de brut ni de niveaux prend 6 s au lieu de 12 s.
 - **[C]** Bibliothèque d'outils en **fenêtre libre**, comme Aspire : non modale (la vue 3D et le panneau restent
   utilisables), au-dessus de Fraiz, déplaçable et redimensionnable, sa taille et sa place gardées d'une fois sur
   l'autre ; outils rangés en **arbre par type** (numéro T, Ø, longueur de coupe, dents), recherche, fiche et
