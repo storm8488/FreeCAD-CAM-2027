@@ -220,6 +220,24 @@ class TestRectoVerso(unittest.TestCase):
         twosided.resync(proj)  # rien de plus au second passage
         self.assertEqual(len(twosided.jobs(proj)["B"].Model.Group), 2)
 
+    def test_face_mill_shared_by_two_facings(self):
+        """Surfaçage de la face A puis de la face B avec la même fraise à surfacer : le deuxième ajout réutilise
+        le ToolBit (sa cote « FlatRadius » est une chaîne, '12.0000 mm' : « could not convert string to float »,
+        opération refusée, vu dans la passe complète des scénarios)."""
+        from cam2027.tools import bridge
+        from cam2027.tools.library import ToolDefinition
+
+        doc = FreeCAD.newDocument("RVFaceMill")
+        self.addCleanup(close, doc.Name)
+        face = ToolDefinition("Surfaceuse 24", "facemill", dict(diameter=24, shank_diameter=6.35, overall_length=50,
+                                                               flute_length=8, taper_half_angle_deg=0, corner_radius=0))
+        first, _w = bridge.create_toolbit(doc, face)
+        second, _w = bridge.create_toolbit(doc, face)
+        self.assertIs(second, first)
+        other = ToolDefinition("Surfaceuse 24", "facemill", dict(diameter=30, shank_diameter=6.35, overall_length=50,
+                                                                flute_length=8, taper_half_angle_deg=0, corner_radius=0))
+        self.assertIsNot(bridge.create_toolbit(doc, other)[0], first)  # autre diamètre : son propre ToolBit
+
     def test_import_page_does_not_depend_on_visibility(self):
         """« Créer les deux faces » : proposé et coché suffit, quelle que soit l'étape affichée (la case n'est
         visible qu'à l'étape Position ; le rejeu de l'audit cochait la case depuis l'étape Taille)."""

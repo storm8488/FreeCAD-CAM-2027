@@ -146,6 +146,11 @@ def scenario_rv_bittray(scenario, tmp):
         page.height.setValue(32.0)
         page.datum_buttons["center"].click()
         page.z_buttons["top"].click()
+        # réglages repris du projet précédent (passe complète : décalage 12,7, G55, résolution fine laissés par
+        # d'autres scénarios) : ceux d'un premier projet
+        page.use_offset.setChecked(False)
+        page.fixture.setCurrentText("G54")
+        page.resolution.setCurrentIndex(max(0, page.resolution.findData("standard")))
         return True
 
     G.driver.handlers[G.tr("Stock dimensions")] = dims
@@ -235,7 +240,8 @@ def scenario_rv_bittray(scenario, tmp):
     from cam2027.gui import commands
 
     sim = commands._simulation
-    note = sim.taskForm.form.findChild(__import__("PySide").QtWidgets.QLabel, "Fraiz_SideBNote") if sim is not None else None
+    form = getattr(getattr(sim, "taskForm", None), "form", None)
+    note = form.findChild(__import__("PySide").QtWidgets.QLabel, "Fraiz_SideBNote") if form is not None else None
     G.log("  RV simulator note: %s" % (note.text() if note is not None and note.isVisible() else None))
     if note is None or not note.isVisible():
         G.problem(scenario, "the simulator of side B does not say it starts from a full stock")

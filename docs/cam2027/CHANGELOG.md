@@ -32,6 +32,10 @@
   contrôle matière usine la face A, puis la face B sur ce que la face A a laissé. »
 - **[RV]** Le corps de l'outil créé avec une opération (« Revolution », fraise de 50 mm de haut) ne reste plus
   affiché à l'origine : tout le corps de la forme d'outil est masqué (`bridge.hide_bit_body`).
+- **[RV]** **Deuxième opération avec une fraise à surfacer refusée** (« could not convert string to float:
+  '12.0000 mm' ») : le partage du ToolBit ([N4]) lisait sa cote « FlatRadius », une chaîne, avec `float()`.
+  Surfaçage de la face A puis de la face B avec la même fraise : la face B n'avait pas de surfaçage (vu dans la
+  passe complète des scénarios, aussi dans `c3-memory-cycles`, `d5-memory-ops`, `n4-crash-repro`, `t3-undo-burst`).
 - **[RV]** Scénario `rv-bittray` (comme l'utilisateur : projet recto-verso 240 x 250 x 32, copie du bitTray, « Créer
   les deux faces », surfaçage + ébauche adaptative 3D en face A, bouton « Face B », clic souris réel sur la pièce
   affichée, simulateur, contrôle matière enchaîné, export, réouverture, Ctrl+Z de la bascule) : face B surfacée à

@@ -162,7 +162,15 @@ def _same_toolbit(bit, shape, params, attributes, label):
         return False
     for key, value in params.items():
         have = prop(bit, key)
-        if have is None or abs(float(getattr(have, "Value", have)) - _quantity_value(value)) > 1e-9:
+        if have is None:
+            return False
+        # cote en chaîne sur certaines formes (« FlatRadius » de la fraise à surfacer : '12.0000 mm') : float()
+        # la refusait et le deuxième ajout d'opération avec cet outil échouait (surfaçage de la face B)
+        a, b = _quantity_value(getattr(have, "Value", have)), _quantity_value(value)
+        if not isinstance(a, float) or not isinstance(b, float):
+            if str(a) != str(b):
+                return False
+        elif abs(a - b) > 1e-9:
             return False
     return all(prop(bit, key) == value for key, value in attributes.items())
 
