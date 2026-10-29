@@ -106,5 +106,95 @@ class TestDxfOneUndoStep(unittest.TestCase):
         self.assertEqual([o.Name for o in self.doc.Objects], [])
 
 
+def _cyl(base, axis_rotation, radius, height):
+    """Brut « cylindre » de FreeCAD vu par ``modelplace.round_stock`` (mêmes propriétés)."""
+    return types.SimpleNamespace(Radius=radius, Height=height, Placement=FreeCAD.Placement(base, axis_rotation))
+
+
+class TestRoundStockOverflow(unittest.TestCase):
+    """Import dans un brut rond : la boîte englobante ne dit rien des coins hors du cylindre (vu en échec dans
+    ``n5-import-round-stock`` : « le modèle tient dans le brut » pour une plaque de 50 × 50 dans un Ø 60)."""
+
+    def setUp(self):
+        from cam2027.project import modelplace
+
+        self.mp = modelplace
+        V = FreeCAD.Vector
+        self.cyl = modelplace.round_stock(_cyl(V(0, 0, -30), FreeCAD.Rotation(), 30.0, 30.0))
+        # brut du 4e axe : cylindre d'axe X (Z du cylindre tourné vers +X), centre de l'axe A en (Y 0, Z 0)
+        self.cyl_x = modelplace.round_stock(_cyl(V(-50, 0, 0), FreeCAD.Rotation(V(0, 1, 0), 90), 20.0, 100.0))
+
+    def test_exact_bounds(self):
+        b = self.mp.round_stock_bounds(self.cyl)
+        self.assertEqual(tuple(round(b[k], 9) for k in ("xmin", "xmax", "ymin", "ymax", "zmin", "zmax")),
+                         (-30, 30, -30, 30, -30, 0))
+        b = self.mp.round_stock_bounds(self.cyl_x)
+        self.assertEqual(tuple(round(b[k], 9) for k in ("xmin", "xmax", "ymin", "ymax", "zmin", "zmax")),
+                         (-50, 50, -20, 20, -20, 20))
+
+    def test_square_plate_corners(self):
+        import Part
+
+        V = FreeCAD.Vector
+        plate = Part.makeBox(50, 50, 10, V(-25, -25, -10))
+        pts = [v.Point for v in plate.Vertexes]
+        over = self.mp.overflow_round(plate.BoundBox, pts, self.cyl)
+        self.assertAlmostEqual(over["r"], 25 * 2 ** 0.5 - 30, places=9)  # 5,355 mm dans chaque coin
+        self.assertEqual([k for k, v in over.items() if v], ["r"])
+        small = Part.makeBox(40, 40, 10, V(-20, -20, -10))  # coins à 28,28 mm : dedans
+        self.assertEqual(self.mp.overflow_round(small.BoundBox, [v.Point for v in small.Vertexes], self.cyl)["r"], 0.0)
+        high = Part.makeBox(10, 10, 10, V(-5, -5, -7))  # 3 mm au-dessus du dessus
+        over = self.mp.overflow_round(high.BoundBox, [v.Point for v in high.Vertexes], self.cyl)
+        self.assertAlmostEqual(over["z+"], 3.0, places=9)
+        self.assertEqual(over["r"], 0.0)
+
+    def test_rotary_bar(self):
+        import Part
+
+        V = FreeCAD.Vector
+        bar = Part.makeBox(120, 30, 30, V(-60, -15, -15))  # 10 mm de trop à chaque bout, coins à 21,2 mm de l'axe
+        over = self.mp.overflow_round(bar.BoundBox, [v.Point for v in bar.Vertexes], self.cyl_x)
+        self.assertAlmostEqual(over["x-"], 10.0, places=9)
+        self.assertAlmostEqual(over["x+"], 10.0, places=9)
+        self.assertAlmostEqual(over["r"], 15 * 2 ** 0.5 - 20, places=9)
+
+    def test_red_triangles(self):
+        import Mesh
+        import Part
+
+        V = FreeCAD.Vector
+        plate = Part.makeBox(50, 50, 10, V(-25, -25, -10))
+        mesh = Mesh.Mesh([[V(*p) for p in tri] for tri in
+                          [[pts[a], pts[b], pts[c]] for pts, tris in [plate.tessellate(0.1)] for a, b, c in tris]])
+        red = self.mp.overflow_mesh_round(mesh, self.cyl)
+        self.assertGreater(red.CountFacets, 0)
+        # seulement les coins : aire du dessus hors du disque = 2500 - aire de (carré ∩ disque R30), ~ 140 mm² ;
+        # vu en échec : tout le dessus (2 triangles à cheval) était rouge, 2500 mm²
+        top = sum(f.Area for f in red.Facets if abs(f.Normal.z) > 0.99 and f.Points[0][2] > -1e-6)
+        import math
+
+        segment = 900 * math.acos(25 / 30.0) - 25 * math.sqrt(900 - 625)  # disque au-delà de x = 25
+        inside = math.pi * 900 - 4 * segment  # carré ∩ disque (les 4 segments ne se recouvrent pas)
+        self.assertAlmostEqual(top, 2500 - inside, delta=0.05 * (2500 - inside))
+        inside = Mesh.Mesh([[V(-1, -1, -5), V(1, -1, -5), V(0, 1, -5)]])
+        self.assertEqual(self.mp.overflow_mesh_round(inside, self.cyl).CountFacets, 0)
+
+    def test_placement_centred_on_the_axis(self):
+        """Centrage sur l'axe exact, pas sur la boîte d'OpenCascade (décalée de 0,05 mm, vu dans le scénario)."""
+        import Part
+
+        V = FreeCAD.Vector
+        box = Part.makeBox(20, 20, 5).BoundBox
+        loose = {"xmin": 0.05, "xmax": 60.0, "ymin": 0.01, "ymax": 59.99, "zmin": -30.0, "zmax": 0.0}
+        cyl = self.mp.round_stock(_cyl(V(30, 30, -30), FreeCAD.Rotation(), 30.0, 30.0))
+        spec = {"center": True, "stock_bounds": self.mp.round_stock_bounds(cyl)}
+        _m, info = self.mp.placement_matrix(box, spec, loose)
+        self.assertAlmostEqual((info["box"].XMin + info["box"].XMax) / 2, 30.0, places=9)
+        self.assertAlmostEqual((info["box"].YMin + info["box"].YMax) / 2, 30.0, places=9)
+
+    def test_not_round(self):
+        self.assertIsNone(self.mp.round_stock(types.SimpleNamespace(Placement=FreeCAD.Placement())))
+
+
 if __name__ == "__main__":
     unittest.main()

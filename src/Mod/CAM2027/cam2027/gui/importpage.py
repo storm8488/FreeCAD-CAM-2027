@@ -117,6 +117,11 @@ class _Preview(object):
     def set_overflow(self, mesh):
         self.over.removeAllChildren()
         if mesh is not None and mesh.CountFacets:
+            # [N5] mêmes triangles que le modèle (dans le même plan) : sans décalage, le bleu cachait le rouge
+            offset = self.coin.SoPolygonOffset()
+            offset.factor.setValue(-1.0)
+            offset.units.setValue(-2.0)
+            self.over.addChild(offset)
             self.over.addChild(self._faces(mesh, (0.92, 0.20, 0.18), 0.0))
 
     def remove(self):
@@ -162,6 +167,11 @@ class ImportPage(Page):
         super(ImportPage, self).__init__(tr("Import a 3D model"), parent)
         self.proj, self.path, self.box, self.mesh = proj, path, box, mesh
         self.stock = proj.stock_bounds()
+        # [N5] brut rond : bornes exactes (celles d'OpenCascade sont larges) et dépassement autour de l'axe
+        self.round = modelplace.round_stock(proj.job.Stock) if proj.has_job else None
+        if self.round is not None:
+            self.stock = modelplace.round_stock_bounds(self.round)
+        self._points = None  # sommets du maillage d'aperçu (numpy), lus une fois
         self.orientation = "top"
         self.rotate_z = 0
         self.scale = (1.0, 1.0, 1.0)
@@ -320,10 +330,33 @@ class ImportPage(Page):
         self.overflow_label = QtWidgets.QLabel()
         self.overflow_label.setWordWrap(True)
         lay.addWidget(self.overflow_label)
+
+        # [N5] « Créer les deux côtés » (Aspire) : projet double face, brut boîte. La face B usine le modèle
+        # retourné autour de X (même brut, même repère) : « Usinage recto-verso » la règle ensuite.
+        self.both_sides = QtWidgets.QCheckBox(tr("Create both sides (side B: the model flipped about X)"))
+        self.both_sides_note = _muted(tr("Side B is machined from the model turned over about X, in the same stock. Set the dowels with Two-sided machining."))
+        offered = self._two_sided_offered()
+        self.both_sides.setChecked(offered)
+        self.both_sides_box = _section(tr("Two-sided project"), "cmd-two-sided")
+        for w in (self.both_sides_box, self.both_sides, self.both_sides_note):
+            w.setVisible(offered)
+            lay.addWidget(w)
         self.position_info = _muted("")
         lay.addWidget(self.position_info)
         lay.addStretch(1)
         return area
+
+    def _two_sided_offered(self):
+        """Projet réglé en double face (« Dimensions du brut ») ou déjà recto-verso, brut boîte."""
+        from ..project import jobsetup, twosided
+
+        if self.round is not None or not self.proj.has_job:
+            return False
+        try:
+            setup = jobsetup.read(self.proj) or {}
+        except Exception:
+            setup = {}
+        return setup.get("project_type") == "double" or twosided.is_two_sided(self.proj)
 
     # -- état ---------------------------------------------------------------------------------------------
 
@@ -336,7 +369,8 @@ class ImportPage(Page):
     def spec(self):
         """Réglages courants (ceux de ``modelplace.placement_matrix``) ; ``discard_below`` à part."""
         return {"orientation": self.orientation, "rotate_z": self.rotate_z, "scale": self.scale,
-                "center": self.center_check.isChecked(), "depth": self.depth, "source_box": self.box}
+                "center": self.center_check.isChecked(), "depth": self.depth, "source_box": self.box,
+                "stock_bounds": self.stock}
 
     def placement(self):
         return modelplace.placement_matrix(self.box, self.spec(), self.stock)
@@ -463,7 +497,10 @@ class ImportPage(Page):
         discard = self.discard_check.isChecked()
         if discard:
             box = FreeCAD.BoundBox(box.XMin, box.YMin, max(box.ZMin, info["zero_z"]), box.XMax, box.YMax, box.ZMax)
-        over = modelplace.overflow(box, st)
+        if self.round is not None:
+            over = modelplace.overflow_round(box, self._placed_points(m, info["zero_z"] if discard else None), self.round)
+        else:
+            over = modelplace.overflow(box, st)
         sides = [("%s %s" % (k.upper(), _n(v))) for k, v in over.items() if v]
         if sides:
             self.overflow_label.setText(tr("Sticks out of the stock ({unit}): {sides}", unit=unit, sides=", ".join(sides)))
@@ -477,6 +514,19 @@ class ImportPage(Page):
             self._over_timer.start()
         self._last = (m, info)
 
+    def _placed_points(self, m, keep_z=None):
+        """Sommets du maillage placés par la matrice ``m`` (numpy) ; ``keep_z`` : ceux au-dessus du plan."""
+        import numpy
+
+        if self._points is None:
+            self._points = numpy.array([(v.x, v.y, v.z) for v in self.mesh.Topology[0]], dtype=float).reshape(-1, 3)
+        a = m.A
+        rot = numpy.array([[a[0], a[1], a[2]], [a[4], a[5], a[6]], [a[8], a[9], a[10]]])
+        pts = self._points.dot(rot.T) + numpy.array((a[3], a[7], a[11]))
+        if keep_z is not None:
+            pts = pts[pts[:, 2] >= keep_z - 1e-9]
+        return pts
+
     def _update_overflow(self):
         if self.preview is None or not self.preview.attached:
             return
@@ -488,7 +538,10 @@ class ImportPage(Page):
         mesh.transform(m)
         if self.discard_check.isChecked():
             mesh = modelplace.keep_above(mesh, info["zero_z"])
-        self.preview.set_overflow(modelplace.overflow_mesh(mesh, self.stock))
+        if self.round is not None:
+            self.preview.set_overflow(modelplace.overflow_mesh_round(mesh, self.round))
+        else:
+            self.preview.set_overflow(modelplace.overflow_mesh(mesh, self.stock))
 
     # -- étapes et boutons -----------------------------------------------------------------------------------
 
@@ -542,6 +595,16 @@ class ImportPage(Page):
                 return False
             if b.stopped:
                 return False
+            if clones and self.both_sides.isVisible() and self.both_sides.isChecked():
+                from ..project import twosided
+
+                try:
+                    if twosided.is_two_sided(self.proj):
+                        twosided.resync(self.proj)  # face B refaite avec la pièce ajoutée
+                    else:
+                        twosided.enable(self.proj, "X")
+                except Exception as exc:
+                    res.warnings.append(tr("Side B not created: {error}", error=tr_msg(exc)))
         self._remove_preview()
         FreeCADGui.SendMsgToActiveView("ViewFit")
         _after_change()
@@ -562,9 +625,12 @@ class ImportPage(Page):
 
 
 def _n(value):
-    """Nombre court pour les textes (mm, deux décimales au plus)."""
+    """Nombre court pour les textes (mm, deux décimales au plus ; virgule décimale en français, N5)."""
+    from ..i18n import language
+
     text = ("%.2f" % value).rstrip("0").rstrip(".")
-    return "0" if text in ("-0", "") else text
+    text = "0" if text in ("-0", "") else text
+    return text.replace(".", ",") if language() == "fr" else text
 
 
 def open_import(proj, path):
