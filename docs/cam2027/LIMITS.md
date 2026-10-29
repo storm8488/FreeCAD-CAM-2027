@@ -75,6 +75,13 @@ Statuts utilisés : **implémenté** / **testé automatiquement** / **vérifié 
 
 ## Opérations
 
+- **[N1]** Contour (moteur FreeCAD) et contour CAM2027 sans sélection sur une pièce de plusieurs corps : contour de
+  la **silhouette réunie** de tous les corps, de la profondeur de départ à la profondeur finale ; la marche entre un
+  corps posé sur un autre (plaque sur un socle plus large) n'est pas contournée (pour l'usiner : sélectionner les
+  faces ou arêtes du corps du dessus, profondeur finale au dessus du corps du dessous).
+- **[N1]** Recouvrement de la finition des plats : limite de 600 passes estimée sur la demi-largeur du **brut** (pas des
+  zones planes, inconnues avant la création) ; un petit plat dans un grand brut peut être refusé à un recouvrement très
+  fin qu'il supporterait. Résolution de l'ébauche sur brut : limite estimée sur la surface du brut et le rayon de l'outil.
 - Stratégies exposées : contour, poche, adaptative 2D, perçage, surfaçage, gravure,
   V-carving, alésage hélicoïdal, rainure, fraisage de filets, chanfreinage, poche 2D,
   **finition 3D de surface et en Z constant** (OpenCamLib, 3 axes : balayage rotatif non exposé ;

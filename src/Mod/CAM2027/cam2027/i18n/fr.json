@@ -2090,5 +2090,10 @@
   "the model size must be greater than zero": "la taille du modèle doit être supérieure à zéro",
   "the project has no stock yet: define the stock first": "le projet n'a pas encore de brut : réglez d'abord le brut",
   "unknown orientation: {name}": "orientation inconnue : {name}",
-  "{file}: no 3D geometry to place in the stock": "{file} : aucune géométrie 3D à placer dans le brut"
+  "{file}: no 3D geometry to place in the stock": "{file} : aucune géométrie 3D à placer dans le brut",
+  "{what}: the start radius ({r} mm) is larger than the stock ({s} mm)": "{what} : le rayon de départ ({r} mm) dépasse la taille du brut ({s} mm)",
+  "Profile of the whole part: the outlines of the {n} bodies could not be merged ({error}): select the faces or edges to contour": "Contour de toute la pièce : les silhouettes des {n} corps n'ont pas pu être réunies ({error}) : sélectionnez les faces ou les arêtes à contourner",
+  "Profile of the whole part: the outlines of the {n} bodies could not be merged: select the faces or edges to contour": "Contour de toute la pièce : les silhouettes des {n} corps n'ont pas pu être réunies : sélectionnez les faces ou les arêtes à contourner",
+  "{what}: a {s} mm resolution is too fine for this stock and a {d} mm tool (the computation would take many minutes): use at least {m} mm": "{what} : une résolution de {s} mm est trop fine pour ce brut et un outil de {d} mm (le calcul prendrait de longues minutes) : prenez au moins {m} mm",
+  "{what}: a {o} % step over gives about {n} passes per flat area with a {d} mm tool (the computation would take minutes): use at least {m} %": "{what} : un recouvrement de {o} % donne environ {n} passes par zone plane avec un outil de {d} mm (le calcul prendrait plusieurs minutes) : prenez au moins {m} %"
 }

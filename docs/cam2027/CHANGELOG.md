@@ -2,6 +2,23 @@
 
 ## Non publié
 
+- **[N1]** **Contour (moteur FreeCAD) sur une pièce de plusieurs corps empilés** : sans sélection, FreeCAD
+  contournait chaque solide seul, de la profondeur de départ à la profondeur finale, et le contour du corps du
+  dessus descendait à travers celui du dessous (chauffage Vz330 : fraise à 10,9 mm dans le socle, 30,8 mm
+  d'entaille au contrôle matière, en 0.1.6 aussi ; même défaut qu'en [T1] pour le contour CAM2027). Les
+  enveloppes des solides sont réunies avant le calcul (`operations.patch_profile_models`, correctif à
+  l'exécution gardé par l'empreinte du code FreeCAD 1.1.4, posé à la création et à la réouverture) : contour
+  de la silhouette de toute la pièce, 743 commandes, 0 entaille sur le chauffage ; un seul corps : parcours
+  inchangé. Tests `test_nuit4_n1`, scénarios `n1-stacked-profile`, `n1-heater-profile`.
+- **[N1]** **Poche 2D par décalages : plus de liaison en coupe à travers un îlot.** Une liaison entre deux passes
+  restait à la profondeur de coupe quand son milieu et sa fin étaient dans la zone permise ; tout le trajet est
+  maintenant vérifié (un point tous les demi-rayons). Chauffage Vz330 : liaison de 207 mm à Z 45 à travers un
+  îlot de la plaque du dessus, **1,62 mm d'entaille -> 0** (en 0.1.6 aussi).
+- **[N1]** Valeurs limites refusées avant toute création, avec la valeur admise dans le message : rayon de départ
+  de l'alésage hélicoïdal plus grand que le brut (1 000 000 mm : parcours à X 1 000 006, T3-14) ; résolution de
+  l'ébauche sur brut trop fine pour le brut et l'outil (0,01 mm : plus de 25 min ; 0,06 mm : 219 s ; admis : 0,1 mm,
+  27 s, sur 86 x 66 mm avec une fraise de 3 mm) ; recouvrement de la finition des plats donnant plus de 600 passes
+  par zone (1 % d'une fraise de 3 mm : 144 s, T3-15).
 - **[C]** Bibliothèque d'outils en **fenêtre libre**, comme Aspire : non modale (la vue 3D et le panneau restent
   utilisables), au-dessus de Fraiz, déplaçable et redimensionnable, sa taille et sa place gardées d'une fois sur
   l'autre ; outils rangés en **arbre par type** (numéro T, Ø, longueur de coupe, dents), recherche, fiche et
