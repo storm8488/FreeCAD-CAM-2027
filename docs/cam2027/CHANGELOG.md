@@ -25,6 +25,11 @@
   d'import (le test `isVisible()` de la case la faisait sauter quand l'import partait de l'étape Taille). Une pièce
   importée en plus dans un projet déjà recto-verso entre aussi dans la pièce de la face B (`twosided.resync` ne
   refaisait que les copies retournées).
+- **[RV]** **Simuler la face B : annoncé dans la fenêtre du simulateur.** Le simulateur de FreeCAD part d'un brut
+  plein : une boîte, ou un maillage limité à 65 535 sommets (indices 16 bits de `DlgCAMSimulator::GetMeshData`),
+  où la carte de hauteur laissée par la face A n'entre pas proprement. Tant que le job choisi est celui de la face B,
+  la fenêtre dit en tête « Face B simulée sur un brut plein : ce que la face A a laissé n'apparaît pas ici. Le
+  contrôle matière usine la face A, puis la face B sur ce que la face A a laissé. »
 
 - **Identifiant interne Fraiz** : `ExeName` / `ExeVendor` de `branding.xml` passent de CAM2027 à Fraiz ; le dossier
   de réglages devient `%APPDATA%\Fraiz`. `scripts/install-shortcut.ps1` y copie l'ancien `%APPDATA%\CAM2027` s'il

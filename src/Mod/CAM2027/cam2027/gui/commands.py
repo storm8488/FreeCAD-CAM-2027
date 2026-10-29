@@ -883,9 +883,35 @@ def start_simulator(proj, play=True):
             if not indexing.is_index_op(op):
                 excluded.append(op.Label)
     _simulation = sim
+    side_b_note(proj, sim)
     if play and form.toolButtonPlay.isEnabled():
         sim.SimPlay()
     return excluded
+
+
+def side_b_note(proj, sim):
+    """Recto-verso : le simulateur de FreeCAD part d'un brut plein (une boîte, ou un maillage limité à 65 535
+    sommets : la carte de hauteur laissée par la face A n'y entre pas). Avertissement en tête de sa fenêtre
+    tant que le job choisi est celui de la face B ; le contrôle matière, lui, enchaîne A puis B."""
+    from ..project import twosided
+
+    if not twosided.is_two_sided(proj):
+        return None
+    form = sim.taskForm.form
+    note = QtWidgets.QLabel(tr("Side B simulated on a full stock: what side A left is not shown here. The material check machines side A, then side B on what side A left."))
+    note.setWordWrap(True)
+    note.setObjectName("Fraiz_SideBNote")
+    note.setStyleSheet("color: %s; font-weight: bold;" % theme.status_color("warning"))
+    form.layout().insertWidget(0, note)
+    job_b = twosided.jobs(proj)["B"].Name
+
+    def follow(_i=None):
+        job = getattr(sim, "job", None)
+        note.setVisible(job is not None and job.Name == job_b)
+
+    form.comboJobs.currentIndexChanged.connect(follow)
+    follow()
+    return note
 
 
 class MaterialCheck(_Base):
