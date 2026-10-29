@@ -5,6 +5,10 @@
 - **[N5]** Navigateur Usiner lisible à 320 px (T2-10) : la liste des opérations ne déborde plus du bord, les colonnes
   État / Outil / Temps restent entières, le nom complet et l'état sont dans l'info-bulle de chaque case ; Supprimer
   rejoint ▲ ▼ sur la seconde ligne. Après l'export, « Ensuite » propose d'enregistrer le projet.
+- **[N5]** Navigateur à 320 px dans tous les espaces : Préparer, Dessiner et Vérifier débordaient de 17 à 65 px (bords
+  droits des boutons cachés). Titres des lignes sur deux lignes, libellés courts des outils de dessin (« Vectoriser »,
+  « Relief d'image », « Importer », commande complète en info-bulle), « Aligner et répéter » réuni à « Organiser » : à
+  150 % (1280 × 720), « Importer un dessin » ne passe plus sous le bord (T2 #7).
 - **[N5]** Après Alt+Tab, le focus revient au champ de la page ouverte au lieu de la vue 3D (T2-11) ; une fenêtre
   reprise par un clic garde le clic.
 - **[N5]** Page Profil machine : plus de champs coupés à droite dans le panneau (la liste du sens de l'axe A prenait la

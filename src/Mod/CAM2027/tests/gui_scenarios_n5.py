@@ -193,6 +193,23 @@ def scenario_navigator_320(scenario, files, tmp):
     check_machine_page_fits(scenario, "320 px, state %r" % longest)
     shot(scenario, "navigator-320-longest-state")
     s.navigator.refresh()
+    # chaque espace à 320 px : contenu du navigateur dans sa largeur (colonne de droite de Dessiner rognée, T2 #7)
+    for space in ("prepare", "draw", "machine", "verify"):
+        s.show_space(space, user=True)
+        G.pump(0.4)
+        inner, view = s.navigator.scroll.widget(), s.navigator.scroll.viewport()
+        G.log("  N5 navigator %s: content %d px (min %d), viewport %d px" % (
+            space, inner.width(), inner.minimumSizeHint().width(), view.width()))
+        if inner.width() > view.width() + 1:
+            _QtCore, _QtGui, QtWidgets = _qt()
+            G.log("    widest: %s" % sorted(
+                ((w.minimumSizeHint().width(), w.minimumWidth(), type(w).__name__,
+                  (getattr(w, "text", lambda: "")() or w.objectName())[:24])
+                 for w in s.navigator.pages[space].findChildren(QtWidgets.QWidget) if w.isVisibleTo(inner)), reverse=True)[:6])
+            G.problem(scenario, "N5 navigator %s at 320 px: content %d px wider than the navigator %d px (right side cut)"
+                      % (space, inner.width(), view.width()))
+        shot(scenario, "navigator-320-%s" % space)
+    s.show_space("machine", user=True)
     _narrow_navigator(360)  # un peu plus large : toujours rien de coupé
     check_machine_page_fits(scenario, "360 px")
     FreeCAD.closeDocument(proj.doc.Name)
@@ -234,6 +251,9 @@ def scenario_focus_reactivate(scenario, files, tmp):
             return
         field.setFocus(QtCore.Qt.TabFocusReason)
         G.pump(0.3)
+        if QtWidgets.QApplication.activeWindow() is not mw:  # une autre fenêtre a pris la main (autre instance)
+            G.log("  N5 focus: SKIPPED, the main window is no longer active")
+            return
         if QtWidgets.QApplication.focusWidget() is not field:
             G.problem(scenario, "N5 focus: the field did not take the focus (%s)" % QtWidgets.QApplication.focusWidget())
             return
@@ -593,6 +613,7 @@ def scenario_journey(scenario, files, tmp):
     journey_step(scenario, "1-stock-dimensions")
     # le dernier réglage est repris (a-inches-bed laisse les pouces) : millimètres choisis comme l'utilisateur
     page.unit_buttons["mm"].click()
+    page.ptype_buttons["single"].click()  # repris aussi : double face après n5-import-both-sides
     G.pump(0.1)
     page.length.setValue(120.0)
     page.width.setValue(90.0)

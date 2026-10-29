@@ -58,6 +58,11 @@ class TaskRow(QtWidgets.QFrame):
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(0)
         self.title = QtWidgets.QLabel("<b>%s</b>" % title)
+        # N5 : titre sur deux lignes plutôt qu'au-delà du bord (« Machine et postprocesseur » + « Régler… »
+        # demandaient 337 px dans un navigateur de 320 px)
+        self.title.setWordWrap(True)
+        self.title.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        self.title.setMinimumWidth(40)
         self.title_text = title
         col.addWidget(self.title)
         self.detail = _ElidedLabel()
@@ -106,6 +111,29 @@ class _ElidedLabel(QtWidgets.QLabel):
 
     def _render(self):
         self.setText(self.fontMetrics().elidedText(self._text, QtCore.Qt.ElideRight, max(20, self.width() - 2)))
+
+
+class _ElidedToolButton(QtWidgets.QToolButton):
+    """Bouton d'outil qui tient dans sa colonne : libellé élidé (« … ») seulement si la place manque, complet
+    dans l'info-bulle (N5 : deux colonnes de libellés longs débordaient du navigateur de 320 px)."""
+
+    def __init__(self, text):
+        super(_ElidedToolButton, self).__init__()
+        self._full = text
+        self.setText(text)
+        self.setToolTip(text)
+
+    def minimumSizeHint(self):
+        hint = super(_ElidedToolButton, self).minimumSizeHint()
+        return QtCore.QSize(min(hint.width(), 48), hint.height())
+
+    def resizeEvent(self, event):
+        super(_ElidedToolButton, self).resizeEvent(event)
+        icon = self.iconSize().width() + 6 if not self.icon().isNull() else 0
+        room = max(16, self.width() - icon - 14)
+        text = self.fontMetrics().elidedText(self._full, QtCore.Qt.ElideRight, room)
+        if text != self.text():
+            self.setText(text)
 
 
 def _section_title(text):
@@ -244,28 +272,31 @@ class Navigator(QtWidgets.QWidget):
         for title, items in (
                 (tr("Create"), (("CAM2027_DrawText", tr("Text")), ("CAM2027_DrawRectangle", tr("Rectangle")),
                                 ("CAM2027_DrawCircle", tr("Circle")), ("CAM2027_DrawPolygon", tr("Polygon")),
-                                ("CAM2027_TraceBitmap", tr("Trace bitmap")))),
+                                ("CAM2027_TraceBitmap", tr("Trace an image")))),
                 (tr("Modify"), (("CAM2027_EditVector", tr("Edit")), ("CAM2027_EditNodes", tr("Nodes")),
                                 ("CAM2027_OffsetVector", tr("Offset")), ("CAM2027_CombineVectors", tr("Combine")),
                                 ("CAM2027_MirrorVector", tr("Mirror")))),
-                (tr("Align and repeat"), (("CAM2027_CircularCopies", tr("Circular copies")),)),
-                (tr("Organise"), (("CAM2027_Nest", tr("Nest on a sheet")), ("CAM2027_ImportRelief", tr("Relief from image")),
+                # N5 : « Aligner et répéter » (un seul bouton) rejoint « Organiser » : un titre et une rangée de
+                # moins ; à 150 % (1280 × 720), « Importer un dessin » passait sous le bord (T2 #7)
+                (tr("Organise"), (("CAM2027_CircularCopies", tr("Circular copies")), ("CAM2027_Nest", tr("Nest on a sheet")),
+                                  ("CAM2027_ImportRelief", tr("Image relief")),
                                   ("CAM2027_ImportModel", tr("Import a drawing"))))):
             lay.addWidget(_section_title(title))
             grid = QtWidgets.QGridLayout()
             grid.setSpacing(3)
             buttons = []
             for i, (cmd, label) in enumerate(items):
-                b = QtWidgets.QToolButton()
-                b.setText(label)
+                b = _ElidedToolButton(label)
                 b.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
-                b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+                b.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
                 try:
                     from . import commands
 
                     cls = dict(commands.COMMANDS).get(cmd)
                     if cls is not None and getattr(cls, "atelier", ""):
                         b.setIcon(theme.icon(cls.atelier))
+                    if cls is not None and getattr(cls, "tooltip", ""):
+                        b.setToolTip("%s\n%s" % (label, tr(cls.tooltip)))  # libellé court : la commande en entier
                 except Exception:
                     pass
                 b.clicked.connect(lambda _c=False, c=cmd: _run(c))
