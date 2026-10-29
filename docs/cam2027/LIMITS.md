@@ -123,6 +123,19 @@ Statuts utilisés : **implémenté** / **testé automatiquement** / **vérifié 
   (739,8 ou 739,3 cm³ enlevés au contrôle, liaisons à la profondeur de coupe), sans entaille ; le calcul en
   processus retombe sur ces mêmes parcours. « Arrêter le calcul » n'arrête pas la poche (FreeCAD ne le
   prévoit pas pour elle) ; l'interface reste rafraîchie.
+- **[N2]** Adaptative et ébauche 3D : ordre des passes au plus proche voisin (`project/rough_order.py`,
+  `CAM2027_ROUGH_ORDER=0` pour l'ordre de FreeCAD) ; une passe n'est jamais avancée devant une passe dont le disque
+  de la fraise la touche (grille de 1 mm, marge 0,5 mm), ni devant une passe où la queue ou le porte-outil de
+  l'assemblage descendrait dans sa matière (assemblage inconnu : partie de rayon 25 mm supposée dès la fin de la
+  longueur de coupe). Les descentes verticales en avance de plongée se font en rapide jusqu'à 1 mm au-dessus de la
+  matière d'une carte de 0,25 mm (brut = boîte du brut, opérations précédentes ignorées, fraise simulée plus petite
+  d'une demi-cellule, coupes inclinées ignorées : la matière est toujours surestimée). Un transit à la hauteur de
+  dégagement entre deux passes descend à 1 mm au-dessus de la matière du couloir seulement si toutes les colonnes
+  sous la fraise le long du couloir ont déjà été usinées par elle (à 0,25 mm près au bord du disque) ; sinon il
+  reste à la hauteur de dégagement (une bride peut se trouver hors des zones usinées) ; les hélices restent
+  en avance de plongée (FreeCAD n'a pas d'avance de rampe). Installé seulement sur le `GenerateGCode` attendu
+  (FreeCAD 1.1.4). Régions des niveaux de l'ébauche 3D gardées pour la session (`CAM2027_LEVELS_CACHE=0` pour
+  les recalculer à chaque fois).
 - Adaptative et ébauche 3D : entrée en hélice seulement (pas de rampe ni de plongée) ; l'hélice démarre à
   0,95 x le diamètre et se réduit région par région jusqu'à 10 % du diamètre ; une région plus étroite que la
   fraise reste pleine (trou de 4 mm pour une fraise de 6). Fraise à coupe au centre conseillée.

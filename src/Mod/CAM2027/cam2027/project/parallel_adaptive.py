@@ -185,6 +185,9 @@ class _AreaProxy(object):
 
 def install(mod):
     """Remplace ``area`` dans le module de l'adaptative (une fois)."""
+    from . import rough_order
+
+    rough_order.install(mod)  # [N2] ordre des passes et liaisons (code FreeCAD attendu seulement)
     area = getattr(mod, "area", None)
     if area is None or getattr(area, "cam2027_parallel", False):
         return
