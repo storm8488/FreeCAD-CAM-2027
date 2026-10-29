@@ -13,7 +13,7 @@ from .qt import QtCore, QtWidgets
 from ..i18n import tr, tr_msg
 from ..project import families, undo
 from ..project.operations import STRATEGIES
-from . import state, theme
+from . import opblocks, state, theme
 from .inspector import Page
 from .labels import preset_label
 
@@ -33,13 +33,22 @@ class AddOperationPage(Page):
         from ..project import operations as opsmod
         from .toolpicker import ToolField
 
+
+
         body = self.scrolled_body()
         lay = QtWidgets.QVBoxLayout(body)
-        lay.setContentsMargins(10, 8, 10, 8)
-        lay.setSpacing(8)
-        step1 = QtWidgets.QLabel(tr("1. What result do you want?"))
-        theme.set_role(step1, "section")
-        lay.addWidget(step1)
+        lay.setContentsMargins(8, 6, 8, 6)
+        lay.setSpacing(6)
+        self.blocks = {}
+
+        def block(key, title, icon):
+            b = opblocks.Block(key, title=tr(title), icon=icon)
+            lay.addWidget(b)
+            self.blocks[key] = b
+            return b
+
+        # 1. résultat : une famille par bouton
+        b1 = block("result", "1. What result do you want?", "cmd-add-operation")
         self.family_buttons = {}
         grid = QtWidgets.QGridLayout()
         grid.setSpacing(4)
@@ -57,70 +66,55 @@ class AddOperationPage(Page):
             self.family_group.addButton(b)
             grid.addWidget(b, i // 2, i % 2)
             self.family_buttons[key] = b
-        lay.addLayout(grid)
+        b1.body_layout.addLayout(grid)
 
-        step2 = QtWidgets.QLabel(tr("2. Strategy"))
-        theme.set_role(step2, "section")
-        lay.addWidget(step2)
+        # 2. stratégie (pictogramme de la stratégie choisie)
+        self.strategy_block = b2 = block("strategy", "2. Strategy", "pocket")
         self.kind_list = QtWidgets.QListWidget()
         self.kind_list.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
         self.kind_list.setMaximumHeight(150)
         self.kind_list.currentItemChanged.connect(lambda cur, _prev: self._pick_kind(cur.data(QtCore.Qt.UserRole) if cur else None))
-        lay.addWidget(self.kind_list)
+        b2.add_widget(self.kind_list)
         self.usage = QtWidgets.QLabel()
         self.usage.setWordWrap(True)
-        lay.addWidget(self.usage)
-        self.selection_hint = QtWidgets.QLabel()
-        self.selection_hint.setWordWrap(True)
-        theme.set_role(self.selection_hint, "muted")
-        lay.addWidget(self.selection_hint)
-        engine_row = QtWidgets.QHBoxLayout()
+        b2.add_widget(self.usage)
+        self.selection_hint = opblocks.muted("")
+        b2.add_widget(self.selection_hint)
         self.engine_label = QtWidgets.QLabel(tr("Engine"))
         self.engine = QtWidgets.QComboBox()
         self.engine.setToolTip(tr("Alternative engine for the same result; the engine of an existing operation is never changed silently."))
         self.engine.currentIndexChanged.connect(self._pick_engine)
-        engine_row.addWidget(self.engine_label)
-        engine_row.addWidget(self.engine, 1)
-        lay.addLayout(engine_row)
-        self.limits = QtWidgets.QLabel()
-        self.limits.setWordWrap(True)
-        theme.set_role(self.limits, "muted")
-        lay.addWidget(self.limits)
+        b2.add_row(self.engine_label, self.engine)
+        self.limits = opblocks.muted("")
+        b2.add_widget(self.limits)
 
-        step3 = QtWidgets.QLabel(tr("3. Tool and cutting preset"))
-        theme.set_role(step3, "section")
-        lay.addWidget(step3)
-        form = QtWidgets.QFormLayout()
-        form.setFieldGrowthPolicy(QtWidgets.QFormLayout.ExpandingFieldsGrow)
+        # 3. outil et préréglage
+        b3 = block("tool", "3. Tool and cutting preset", "cmd-tool-library")
         self.asm = ToolField(self.proj)  # comme Aspire : Choisir… (bibliothèque libre) / Modifier…
         self.asm.target = tr("the new operation")
         self.asm.on_chosen = self._tool_chosen
-        form.addRow(tr("Tool"), self.asm)
+        self.asm.icon.hide()  # un pictogramme par bloc : celui du bloc suit le type de l'outil
+        b3.add_widget(self.asm)
+        self.asm.changed.connect(lambda: b3.set_icon(self.asm.type_icon()))
         self.tool_note = QtWidgets.QLabel()
         self.tool_note.setWordWrap(True)
         theme.set_role(self.tool_note, "warning")
-        form.addRow(self.tool_note)
+        b3.add_widget(self.tool_note)
         self.preset = QtWidgets.QComboBox()
-        form.addRow(tr("Cutting preset"), self.preset)
-        self.compatible = QtWidgets.QLabel()
-        self.compatible.setWordWrap(True)
-        theme.set_role(self.compatible, "muted")
-        form.addRow(tr("Compatible tools"), self.compatible)
-        lay.addLayout(form)
+        b3.add_row(tr("Cutting preset"), self.preset)
+        self.compatible = opblocks.muted("")
+        b3.add_row(tr("Compatible tools"), self.compatible)
 
-        step4 = QtWidgets.QLabel(tr("4. Name and geometry"))
-        theme.set_role(step4, "section")
-        lay.addWidget(step4)
-        form2 = QtWidgets.QFormLayout()
-        form2.setFieldGrowthPolicy(QtWidgets.QFormLayout.ExpandingFieldsGrow)
+        # 4. nom et géométrie
+        b4 = block("name", "4. Name and geometry", "op-name")
         self.name = QtWidgets.QLineEdit()
         self.name.setProperty("auto", True)
         self.name.textEdited.connect(lambda _t: self.name.setProperty("auto", False))  # nom tapé : ne plus le remplacer
-        form2.addRow(tr("Name"), self.name)
+        b4.add_row(tr("Name"), self.name)
         self.sel_label = QtWidgets.QLabel(", ".join("%s: %s" % (o.Label, " ".join(subs) or tr("whole")) for o, subs in self.base)
                                           or tr("(nothing selected: whole part, or pocket floors / top faces found automatically)"))
         self.sel_label.setWordWrap(True)
-        form2.addRow(tr("Geometry (selection)"), self.sel_label)
+        b4.add_row(tr("Geometry (selection)"), self.sel_label)
         self.index = QtWidgets.QDoubleSpinBox()
         self.index.setRange(-361.0, 360.0)
         self.index.setDecimals(3)
@@ -130,14 +124,10 @@ class AddOperationPage(Page):
         self.index.setToolTip(tr("Indexed 4th axis: the part is turned to this A angle, then machined in 3 axes. Select the faces or edges on the part as it is shown."))
         self.index.setEnabled(bool(self.proj.machine.rotary.present))
         if self.proj.machine.rotary.present:
-            form2.addRow(tr("A index (deg)"), self.index)
+            b4.add_row(tr("A index (deg)"), self.index)
         else:
             self.index.setVisible(False)
-        lay.addLayout(form2)
-        hint = QtWidgets.QLabel(tr("Depths, passes and strategy settings are set next, in this panel, with values prefilled from the cutting preset."))
-        hint.setWordWrap(True)
-        theme.set_role(hint, "muted")
-        lay.addWidget(hint)
+        b4.add_widget(opblocks.muted(tr("Depths, machining limit, allowance, strategy, ramp and clearance are set next, in this panel, with values prefilled from the cutting preset.")))
         lay.addStretch(1)
         self.asm.changed.connect(self._fill_presets)
         self.preset.currentIndexChanged.connect(lambda _i: setattr(self.asm, "preset_id", self.preset.currentData()))
@@ -179,6 +169,7 @@ class AddOperationPage(Page):
         has_alt = bool(info["alternatives"])
         self.engine.setVisible(has_alt)
         self.engine_label.setVisible(has_alt)
+        self.strategy_block.set_icon(opblocks.strategy_icon(kind))
         self._set_kind(kind)
 
     def _pick_engine(self, _i=None):

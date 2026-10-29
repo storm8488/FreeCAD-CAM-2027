@@ -2,6 +2,7 @@
 
 ## Non publié
 
+- **[N3]** Page de réglage du parcours **en blocs à pictogramme**, dans l'ordre d'Aspire : Outil (Choisir… / Modifier…, préréglage, passe axiale, recouvrement), Profondeurs de coupe, **Limite d'usinage** (contour du modèle, contour du brut pour les finitions 3D, géométrie sélectionnée avec la liste et la prise de la sélection 3D, décalage de la limite), Surcote, Stratégie (motif, sens, ordre, angle, profil de finition, « éviter les zones déjà usinées »), Filetage, Descente en rampe, Dégagement Z et position initiale, Nom ; seuls les blocs qui ont un sens pour la stratégie sont montrés, les avances, entrées / sorties / attaches, réglages de calcul et la zone restent dans « Réglages avancés », replié. Bouton **Calculer** (Entrée : calcule et ferme la page) ; **Ctrl+Entrée** applique et reste sur la page (il la fermait aussi). « Ajouter une opération » suit les mêmes blocs. Une valeur fine (déflexion 0,0025 mm) n'est plus arrondie à 3 décimales et réécrite par « Calculer » sans qu'on y ait touché.
 - **[C]** Bibliothèque d'outils en **fenêtre libre**, comme Aspire : non modale (la vue 3D et le panneau restent
   utilisables), au-dessus de Fraiz, déplaçable et redimensionnable, sa taille et sa place gardées d'une fois sur
   l'autre ; outils rangés en **arbre par type** (numéro T, Ø, longueur de coupe, dents), recherche, fiche et
