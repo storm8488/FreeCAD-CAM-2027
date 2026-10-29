@@ -941,6 +941,41 @@ def _raster_max(zmap, a, b, c, det, ox, oy, flat):
         start = stop
 
 
+#: [N4] dernières triangulations des pièces : (forme, déflexion, points, triangles). Le contrôle matière triangule
+#: la même pièce deux fois (``model_heights``, puis ``refine_gouges``) : un appel C++ d'un tenant chacun, 0,6-0,8 s
+#: d'interface figée sur un dessin de 186 contours ; la seconde est reprise de la première.
+_TESSELLATIONS = []
+_TESSELLATIONS_MAX = 2  # bornée : la dernière pièce contrôlée seulement (pas de croissance en longue session)
+
+
+def _tessellation(shape, deflection):
+    """``(points (n, 3), triangles (m, 3))`` de ``shape`` triangulée à ``deflection`` sur une copie sans
+    triangulation (OCC garde la plus fine demandée : une finition 3D à 0,0025 mm en laisse une dix fois plus dense) ;
+    mémorisée pour la même forme (``isSame``) et la même déflexion. Tableaux en lecture seule."""
+    np = _np()
+    for i, (known, defl, pts, tri) in enumerate(_TESSELLATIONS):
+        if defl == deflection:
+            try:
+                same = known.isSame(shape)
+            except Exception:
+                same = False
+            if same:
+                _TESSELLATIONS.append(_TESSELLATIONS.pop(i))
+                return pts, tri
+    try:
+        fresh = shape.copy(True, False)
+    except TypeError:
+        fresh = shape
+    points, triangles = fresh.tessellate(deflection)
+    pts = np.array([[v.x, v.y, v.z] for v in points]) if points else np.zeros((0, 3))
+    tri = np.asarray(triangles, dtype=int) if triangles else np.zeros((0, 3), dtype=int)
+    pts.setflags(write=False)
+    tri.setflags(write=False)
+    _TESSELLATIONS.append((shape, deflection, pts, tri))
+    del _TESSELLATIONS[:-_TESSELLATIONS_MAX]
+    return pts, tri
+
+
 def model_heights(zmap, shapes, deflection=MODEL_DEFLECTION, lateral=0.0):
     """Hauteur du dessus des pièces au centre de chaque colonne (-inf hors pièce).
 
@@ -958,15 +993,9 @@ def model_heights(zmap, shapes, deflection=MODEL_DEFLECTION, lateral=0.0):
     for shape in shapes:
         # copie sans triangulation : OCC garde la triangulation la plus fine demandée (une finition 3D à
         # 0,0025 mm en laisse une dix fois plus dense, 8 s de rastérisation au lieu de 1,5)
-        try:
-            fresh = shape.copy(True, False)
-        except TypeError:
-            fresh = shape
-        points, triangles = fresh.tessellate(deflection)
-        if not triangles:
+        pts, tri = _tessellation(shape, deflection)
+        if not len(tri):
             continue
-        pts = np.array([[v.x, v.y, v.z] for v in points])
-        tri = np.asarray(triangles, dtype=int)
         a, b, c = pts[tri[:, 0]], pts[tri[:, 1]], pts[tri[:, 2]]
         det = (b[:, 1] - c[:, 1]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 1] - c[:, 1])
         keep = np.abs(det) >= 1e-12  # faces verticales vues de dessus
@@ -1106,15 +1135,9 @@ def _triangles(shapes, deflection):
     np = _np()
     As, Bs, Cs = [], [], []
     for shape in shapes:
-        try:
-            fresh = shape.copy(True, False)
-        except TypeError:
-            fresh = shape
-        points, triangles = fresh.tessellate(deflection)
-        if not triangles:
+        pts, tri = _tessellation(shape, deflection)
+        if not len(tri):
             continue
-        pts = np.array([[v.x, v.y, v.z] for v in points])
-        tri = np.asarray(triangles, dtype=int)
         As.append(pts[tri[:, 0]]); Bs.append(pts[tri[:, 1]]); Cs.append(pts[tri[:, 2]])
     if not As:
         z = np.zeros((0, 3))

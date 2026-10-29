@@ -144,9 +144,56 @@ def plain_toolbit_factory():
                 pass  # supprimé entre-temps (outil par défaut du job)
 
 
-def create_toolbit(doc, tool, label=None):
-    """Crée l'objet ToolBit FreeCAD dans ``doc`` ; retourne (objet, avertissements)."""
+def _quantity_value(v):
+    try:
+        return float(FreeCAD.Units.Quantity(v).Value)
+    except Exception:
+        return v
+
+
+def _same_toolbit(bit, shape, params, attributes, label):
+    """``bit`` (ToolBit FreeCAD 1.1) a ce nom, cette forme, ces cotes et ces attributs ?"""
+    from ..project.docobjects import prop
+
+    proxy = getattr(bit, "Proxy", None)
+    if proxy is None or not type(proxy).__module__.startswith("Path.Tool") or bit.Label != label:
+        return False
+    if prop(bit, "BitBody") is None or prop(bit, "ShapeID") != shape.rsplit(".", 1)[0]:
+        return False
+    for key, value in params.items():
+        have = prop(bit, key)
+        if have is None or abs(float(getattr(have, "Value", have)) - _quantity_value(value)) > 1e-9:
+            return False
+    return all(prop(bit, key) == value for key, value in attributes.items())
+
+
+def find_toolbit(doc, tool, label=None):
+    """[N4] ToolBit du projet déjà créé pour cet outil (même nom affiché, même forme, mêmes cotes et attributs),
+    ou None. Plusieurs contrôleurs d'outil peuvent partager un ToolBit (FreeCAD ne le retire qu'avec son dernier
+    contrôleur)."""
+    if tool_api() != "assets":
+        return None
+    shape, params, _warnings = shape_parameters(tool)
+    attributes = {"Flutes": int(tool.flute_count), "Material": _freecad_material(tool.material),
+                  "SpindleDirection": "Forward" if tool.rotation == "cw" else "Reverse"}
+    label = label or tool.name
+    for obj in doc.Objects:
+        if obj.TypeId == "Part::FeaturePython" and obj.Label == label and _same_toolbit(obj, shape, params, attributes,
+                                                                                     label):
+            return obj
+    return None
+
+
+def create_toolbit(doc, tool, label=None, share=True):
+    """ToolBit FreeCAD de ``tool`` dans ``doc`` ; retourne (objet, avertissements). ``share`` : [N4] le ToolBit
+    déjà créé pour le même outil est réutilisé (FreeCAD 1.1) : chaque ToolBit copie dans le projet le corps de sa
+    forme (corps, esquisses, origine, une douzaine d'objets et leurs fournisseurs de vue) et en garde la mémoire
+    après sa suppression (0,4 Mo par opération ajoutée puis supprimée, mesuré par ``n4-memory-bisect``)."""
     shape, params, warnings = shape_parameters(tool)
+    if share:
+        existing = find_toolbit(doc, tool, label)
+        if existing is not None:
+            return existing, warnings
     attrs = {
         "version": 2,
         "name": label or tool.name,
@@ -188,7 +235,10 @@ def remove_toolbit(doc, bit):
     """Retire le ToolBit ``bit`` et le corps de sa forme d'outil (``BitBody`` : corps, esquisses, fonctions,
     origine, copiés dans le projet à sa création). ``doc.removeObject`` du seul ToolBit laissait ce corps orphelin
     (FreeCAD ne le retire que dans ``onDelete``, appelé par la suppression de l'interface) : une douzaine d'objets
-    et leurs fournisseurs de vue de plus par opération supprimée, jusqu'à la fermeture, et enregistrés."""
+    et leurs fournisseurs de vue de plus par opération supprimée, jusqu'à la fermeture, et enregistrés. Gardé tant
+    qu'un autre contrôleur d'outil l'utilise."""
+    if any(getattr(o, "Tool", None) == bit for o in bit.InList):  # [N4] partagé : un autre contrôleur s'en sert
+        return
     body = getattr(bit, "BitBody", None)
     if body is not None and doc.getObject(body.Name) is not None:
         bit.BitBody = None

@@ -8,6 +8,11 @@
   quelconque, au besoin pendant que PySide parcourait la liste des widgets de l'application. Champ (et nom interne
   de la bibliothèque d'outils) créés avec leur page pour parent ; listes des widgets de `qtrelease` lues
   ramasse-miettes suspendu. Scénario `n4-orphan-widgets`.
+- **[N4]** Les opérations d'un même outil **partagent son ToolBit** FreeCAD (et le corps de sa forme : une douzaine
+  d'objets de moins par opération dans le projet) ; il part avec la dernière opération qui l'utilise. Mémoire par
+  opération ajoutée puis supprimée 0,88 → 0,63 Mo (régime établi), premier cycle de `d5-memory-ops` 140 → 73 Mo.
+- **[N4]** Contrôle matière : la pièce n'est plus triangulée deux fois (hauteurs puis vérification 3D des
+  entailles) : une pause de l'interface de moins (0,6 s sur le dragon).
 - **[N4]** Mémoire : le navigateur relisait à chaque rafraîchissement des propriétés FreeCAD par `obj.Propriété`,
   qui laisse dans FreeCAD 1.1.4 une référence jamais libérée à chaque lecture (80 à 270 octets) ; lecture par
   `getPropertyByName` (`docobjects.prop`). L'éditeur ne lit plus les signaux de chaque widget de la page.

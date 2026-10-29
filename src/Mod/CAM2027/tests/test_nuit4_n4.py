@@ -82,5 +82,154 @@ class TestNoLeakPerRead(unittest.TestCase):
         self.assertEqual(bridge.tool_controller_values(tc)["diameter_mm"], 6.0)
 
 
+@unittest.skipUnless(bridge.tool_api() == "assets", "FreeCAD 1.1 tool API only")
+class TestSharedToolBit(unittest.TestCase):
+    """Les opérations d'un même outil partagent son ToolBit (et le corps de sa forme) : une douzaine d'objets de
+    moins par opération, et 0,4 Mo de moins par opération ajoutée puis supprimée. Le ToolBit part avec la dernière
+    opération qui l'utilise ; un autre outil a le sien ; après réouverture, le ToolBit enregistré est repris."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="cam2027-n4-")
+        cls.step = os.path.join(cls.tmp, "plate.step")
+        make_part(cls.step)
+        FreeCAD.ConfigSet("SuppressRecomputeRequiredDialog", "True")
+
+    def setUp(self):
+        self.proj = Project.create("N4Share", starter_library(), MachineProfile(
+            "test", controller="grbl", post_processor="grbl", post_processor_args="--no-show-editor --precision=3"))
+        self.doc = self.proj.doc
+        part = self.proj.import_model(self.step).objects[0]
+        self.proj.create_job([part], stock={"kind": "box_margins", "xy": 2.0, "z_top": 1.0, "z_bottom": 0.0})
+        self.lib = self.proj.library
+        self.base = [(self.proj.job.Model.Group[0], [])]
+
+    def tearDown(self):
+        if self.doc.Name in FreeCAD.listDocuments():
+            FreeCAD.closeDocument(self.doc.Name)
+
+    def _add(self, name, kind="profile", label="Op"):
+        tool = self.lib.search(name)[0]
+        asm = self.lib.assemblies_for_tool(tool.id)[0]
+        return self.proj.add_operation(kind, label, asm.id, tool.presets[0].id, base=self.base)
+
+    def _bits(self):
+        return sorted(o.Name for o in self.doc.Objects if getattr(o, "BitBody", None) is not None
+                      or (o.TypeId == "Part::FeaturePython" and "ToolBitID" in o.PropertiesList))
+
+    def test_same_tool_shares_the_toolbit(self):
+        before = sorted(o.Name for o in self.doc.Objects)
+        op1, rec1 = self._add("6 mm flat end mill", label="A")
+        n1 = len(self.doc.Objects)
+        op2, rec2 = self._add("6 mm flat end mill", label="B")
+        self.assertEqual(rec1["toolbit"], rec2["toolbit"])
+        self.assertNotEqual(rec1["tool_controller"], rec2["tool_controller"])
+        self.assertLessEqual(len(self.doc.Objects) - n1, 3, "second operation: op + controller only")
+        self.assertIs(op2.ToolController.Tool, op1.ToolController.Tool)
+        self.proj.compute()
+        self.assertGreater(len(op1.Path.Commands), 10)
+        # même outil, mêmes réglages : même parcours par le ToolBit partagé
+        self.assertEqual([c.toGCode() for c in op2.Path.Commands][1:], [c.toGCode() for c in op1.Path.Commands][1:])
+        self.proj.remove_operation(op1)
+        self.assertIsNotNone(self.doc.getObject(rec2["toolbit"]), "still used by the second operation")
+        self.assertIsNotNone(op2.ToolController.Tool.BitBody)
+        self.proj.remove_operation(op2)
+        self.assertEqual(sorted(set(o.Name for o in self.doc.Objects) - set(before)), [])
+
+    def test_other_tool_has_its_own(self):
+        _op1, rec1 = self._add("6 mm flat end mill", label="A")
+        _op2, rec2 = self._add("3 mm flat end mill", label="B")
+        self.assertNotEqual(rec1["toolbit"], rec2["toolbit"])
+        d1 = self.doc.getObject(rec1["toolbit"]).Diameter.Value
+        d2 = self.doc.getObject(rec2["toolbit"]).Diameter.Value
+        self.assertEqual((d1, d2), (6.0, 3.0))
+
+    def test_reopened_project_reuses_the_saved_toolbit(self):
+        _op1, rec1 = self._add("6 mm flat end mill", label="A")
+        path = os.path.join(self.tmp, "share.FCStd")
+        self.doc.saveAs(path)
+        FreeCAD.closeDocument(self.doc.Name)
+        self.proj = Project.open(path)
+        self.doc = self.proj.doc
+        self.lib = self.proj.library
+        self.base = [(self.proj.job.Model.Group[0], [])]
+        _op2, rec2 = self._add("6 mm flat end mill", label="B")
+        self.assertEqual(rec2["toolbit"], rec1["toolbit"])
+        self.proj.compute()
+
+    def test_undo_of_a_sharing_add_keeps_the_toolbit(self):
+        from cam2027.project import undo
+
+        _op1, rec1 = self._add("6 mm flat end mill", label="A")
+        self.doc.UndoMode = 1
+        with undo.transaction(self.doc, "Add"):
+            self._add("6 mm flat end mill", label="B")
+        self.doc.undo()
+        self.assertIsNotNone(self.doc.getObject(rec1["toolbit"]))
+        self.assertIsNotNone(self.doc.getObject(rec1["toolbit"]).BitBody)
+
+
+class TestTessellationOnce(unittest.TestCase):
+    """Contrôle matière : la pièce n'est triangulée qu'une fois (``model_heights`` puis ``refine_gouges`` : deux
+    appels C++ d'un tenant de 0,6-0,8 s sur le dragon), même résultat que deux triangulations séparées."""
+
+    def test_same_arrays_and_same_report(self):
+        import Part
+        from cam2027.project import sim
+
+        box = Part.makeBox(20, 10, 5)
+        cyl = Part.makeCylinder(3, 5, FreeCAD.Vector(10, 5, 0))
+        part = box.cut(cyl)
+        del sim._TESSELLATIONS[:]
+        p1, t1 = sim._tessellation(part, sim.MODEL_DEFLECTION)
+        p2, t2 = sim._tessellation(part.copy(), sim.MODEL_DEFLECTION)  # autre forme (copie) : triangulée à part
+        p3, t3 = sim._tessellation(part, sim.MODEL_DEFLECTION)
+        self.assertIs(p3, p1)
+        self.assertIsNot(p2, p1)
+        self.assertEqual(p1.tolist(), p2.tolist())
+        self.assertEqual(t1.tolist(), t2.tolist())
+        points, triangles = part.copy(True, False).tessellate(sim.MODEL_DEFLECTION)
+        self.assertEqual(p1.tolist(), [[v.x, v.y, v.z] for v in points])
+        self.assertEqual(t1.tolist(), [list(t) for t in triangles])
+        self.assertLessEqual(len(sim._TESSELLATIONS), sim._TESSELLATIONS_MAX)
+
+    def test_material_check_unchanged(self):
+        from cam2027.project import sim
+
+        tmp = tempfile.mkdtemp(prefix="cam2027-n4-")
+        step = os.path.join(tmp, "plate.step")
+        make_part(step)
+        proj = Project.create("N4Tess", starter_library(), MachineProfile(
+            "test", controller="grbl", post_processor="grbl", post_processor_args="--no-show-editor --precision=3"))
+        try:
+            part = proj.import_model(step).objects[0]
+            proj.create_job([part], stock={"kind": "box_margins", "xy": 2.0, "z_top": 1.0, "z_bottom": 0.0})
+            lib = proj.library
+            tool = lib.search("6 mm flat end mill")[0]
+            asm = lib.assemblies_for_tool(tool.id)[0]
+            proj.add_operation("millface", "Facing", asm.id, tool.presets[0].id, base=[])
+            proj.compute()
+            del sim._TESSELLATIONS[:]
+            with_memo = proj.material_check()
+            top_memo = proj.last_zmap.top.copy()
+            real = sim._tessellation
+
+            def fresh_each_time(shape, deflection):
+                del sim._TESSELLATIONS[:]
+                return real(shape, deflection)
+
+            sim._tessellation = fresh_each_time
+            try:
+                separate = proj.material_check()
+            finally:
+                sim._tessellation = real
+            self.assertEqual(top_memo.tolist(), proj.last_zmap.top.tolist())
+            for key in ("gouge_max", "gouge_cells", "removed_mm3"):
+                if key in separate:
+                    self.assertEqual(with_memo.get(key), separate.get(key), key)
+        finally:
+            FreeCAD.closeDocument(proj.doc.Name)
+
+
 if __name__ == "__main__":
     unittest.main()
