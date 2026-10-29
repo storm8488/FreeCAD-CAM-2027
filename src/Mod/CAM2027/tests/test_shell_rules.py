@@ -43,7 +43,7 @@ class TestShellRules(unittest.TestCase):
     def test_navigator_commands_registered(self):
         from cam2027.gui import commands
 
-        registered = {name for name, _cls in commands.COMMANDS} | {"Std_Open"}
+        registered = {name for name, _cls in commands.COMMANDS} | {"Std_Open", "Std_Save"}  # commandes standard de FreeCAD
         with open(os.path.join(GUI, "navigator.py"), "r", encoding="utf-8") as fp:
             used = set(re.findall(r'"((?:CAM2027|Std)_[A-Za-z0-9]+)"', fp.read())) - {"CAM2027_Navigator"}  # nom du widget
         self.assertTrue(used)
