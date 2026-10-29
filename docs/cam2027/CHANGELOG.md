@@ -12,6 +12,9 @@
 - **[N5]** Import dans un **brut rond** : dépassement autour de l'axe chiffré exactement (« R 5,36 ») et montré en rouge,
   centrage sur l'axe exact ; virgule décimale dans les textes de la page en français. Projet **double face** : option
   « Créer les deux côtés » (la face B usine le modèle retourné autour de X), dans la même étape d'annulation.
+- **[N5]** Recto-verso : une face sans opération (face B pas encore préparée) n'empêche plus l'export de l'autre ; elle
+  est signalée (« la face B n'a aucune opération, elle n'est pas exportée ») au lieu d'un refus « aucune opération à
+  exporter ».
 - **[N5]** Import DXF : une seule étape d'annulation (T2-9). Le post-traitement DXF de FreeCAD ouvrait sa propre
   transaction au milieu de l'import : deux Ctrl+Z, et les traits réunis après coup restaient hors de toute étape.
 - **[C]** Bibliothèque d'outils en **fenêtre libre**, comme Aspire : non modale (la vue 3D et le panneau restent

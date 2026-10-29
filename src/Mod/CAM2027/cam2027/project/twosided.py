@@ -405,8 +405,14 @@ def export(project, path, **kwargs):
     base, ext = os.path.splitext(path)
     current = project.info.Job
     out = {}
+    js = jobs(project)
+    # [N5] une face sans opération (face B pas encore préparée) n'est pas exportée : l'export de l'autre face
+    # n'est plus refusé (« aucune opération à exporter » sans dire laquelle)
+    sides = [side for side in ("A", "B") if list(js[side].Operations.Group)]
+    if not sides:
+        raise UserError("no operation to export")
     try:
-        for side in ("A", "B"):
+        for side in sides:
             set_side(project, side)
             out[side] = project.export_gcode("%s-%s%s" % (base, side, ext or ".nc"), **kwargs)
             if out[side].get("sheet"):
@@ -456,8 +462,11 @@ def exporter(project):
 
     def run(path, post_processor=None, post_args=None):
         res = export(project, path, post_processor=post_processor, post_args=post_args)
-        a, b = res["A"], res["B"]
-        return {"files": a["files"] + b["files"], "sheet": "%s, %s" % (a["sheet"], b["sheet"]),
-                "sheet_text": a["sheet_text"] + "\n\n" + b["sheet_text"], "analysis": b["analysis"],
-                "issues": a["issues"] + b["issues"], "gcode": a["gcode"] + "\n" + b["gcode"], "sides": res}
+        done = [res[side] for side in ("A", "B") if side in res]
+        skipped = [("warning", Msg("two-sided: side {side} has no operation, not exported", side=side))
+                   for side in ("A", "B") if side not in res]
+        return {"files": sum((r["files"] for r in done), []), "sheet": ", ".join(str(r["sheet"]) for r in done),
+                "sheet_text": "\n\n".join(r["sheet_text"] for r in done), "analysis": done[-1]["analysis"],
+                "issues": sum((r["issues"] for r in done), []) + skipped,
+                "gcode": "\n".join(r["gcode"] for r in done), "sides": res}
     return run

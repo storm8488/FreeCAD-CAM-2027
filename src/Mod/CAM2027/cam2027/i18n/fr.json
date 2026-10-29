@@ -2097,5 +2097,6 @@
   "Two-sided project": "Projet double face",
   "Side B not created: {error}": "Face B non créée : {error}",
   "G-code exported. Save the project to keep its settings.": "G-code exporté. Enregistrez le projet pour garder ses réglages.",
-  "Save the project": "Enregistrer le projet"
+  "Save the project": "Enregistrer le projet",
+  "two-sided: side {side} has no operation, not exported": "recto-verso : la face {side} n'a aucune opération, elle n'est pas exportée"
 }

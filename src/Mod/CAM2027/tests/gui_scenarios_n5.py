@@ -362,6 +362,7 @@ def scenario_import_both_sides(scenario, files, tmp):
 
     def dims(page):
         page.ptype_buttons["double"].click()
+        page.unit_buttons["mm"].click()
         page.length.setValue(120.0)
         page.width.setValue(90.0)
         page.height.setValue(20.0)
@@ -411,6 +412,27 @@ def scenario_import_both_sides(scenario, files, tmp):
     proj = G.project()
     if twosided.is_two_sided(proj) or list(proj.job.Model.Group):
         G.problem(scenario, "N5 both sides: Ctrl+Z did not remove the part and side B")
+    b3._gui_undo(doc, redo=True)
+    G.pump(0.3)
+    # face A usinée, face B pas encore : l'export écrit la face A et dit que la face B n'a rien (avant : refusé,
+    # « aucune opération à exporter »)
+    proj = G.project()
+    _t2().add_operation(scenario, "contour2027")
+    G.run_command(scenario, "CAM2027_Compute")
+    proj = G.project()
+    out = os.path.join(tmp, "n5-both.nc")
+    try:
+        res = twosided.exporter(proj)(out)
+    except Exception as exc:
+        G.problem(scenario, "N5 both sides: export with side B still empty refused: %s" % exc)
+    else:
+        names = sorted(os.path.basename(f) for f in res["files"])
+        warned = [m for lvl, m in res["issues"] if lvl == "warning" and "side B" in str(getattr(m, "text", m))]
+        G.log("  N5 both sides export: %s, warnings %d" % (names, len(warned)))
+        if not any(n.startswith("n5-both-A") for n in names) or any(n.startswith("n5-both-B") for n in names):
+            G.problem(scenario, "N5 both sides: expected only the side A file, got %s" % names)
+        if not warned:
+            G.problem(scenario, "N5 both sides: no warning that side B was not exported")
     FreeCAD.closeDocument(doc.Name)
     G.pump(0.3)
 
@@ -569,6 +591,9 @@ def scenario_journey(scenario, files, tmp):
     if page is None:
         return
     journey_step(scenario, "1-stock-dimensions")
+    # le dernier réglage est repris (a-inches-bed laisse les pouces) : millimètres choisis comme l'utilisateur
+    page.unit_buttons["mm"].click()
+    G.pump(0.1)
     page.length.setValue(120.0)
     page.width.setValue(90.0)
     page.height.setValue(15.0)  # plus haut, l'ébauche descend sous la sortie de la fraise : export bloqué à raison
