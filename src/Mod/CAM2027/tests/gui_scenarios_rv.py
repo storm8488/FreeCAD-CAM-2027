@@ -111,8 +111,22 @@ def click_top_face(scenario, proj, z):
     return sel
 
 
+#: outil choisi par l'utilisateur pour les trois opérations (fraise de la bibliothèque de départ, assez longue
+#: pour le plateau de 30 mm) ; sans choix, l'outil proposé dépend des outils ajoutés par les scénarios précédents
+TOOL = "6 mm flat end mill 2F"
+
+
 def _add_operation(scenario, kind):
-    G.driver.handlers[G.tr("Add operation")] = lambda dlg: (G.combo_select(G.find_combo_with(dlg, kind), kind), True)[1]
+    def page(dlg):
+        G.combo_select(G.find_combo_with(dlg, kind), kind)
+        lib = G.project().library
+        tool = [t for t in lib.search(TOOL) if t.name == TOOL]
+        if tool:
+            dlg.asm.set_assembly(lib.assemblies_for_tool(tool[0].id)[0].id)
+            dlg._fill_presets()
+        return True
+
+    G.driver.handlers[G.tr("Add operation")] = page
     msgs = G.run_command(scenario, "CAM2027_AddOperation")
     G.accept_open_editors(scenario)
     return msgs
