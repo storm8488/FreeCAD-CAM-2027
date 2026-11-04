@@ -4,13 +4,15 @@ affiché (le surfaçage de la face B fait sur la pièce de la face A, restée af
 
 « Nouveau projet » recto-verso, brut 240 x 250 x 32 centré, dessus Z 0 ; import d'une copie du bitTray avec
 « Créer les deux faces » ; face A : surfaçage + ébauche adaptative 3D ; bouton « Face B » ; surfaçage sur la face
-cliquée de la pièce affichée ; « Simuler » (avertissement du brut plein) ; contrôle matière enchaîné ; export des
+cliquée de la pièce affichée ; « Simuler » (brut de départ = brut laissé par la face A, retourné ; brut plein
+et avertissement si la conversion échoue) ; contrôle matière enchaîné ; export des
 deux fichiers (G-code de la face B sans aucun Z sous -2) ; réouverture et Ctrl+Z d'une bascule : la vue montre
 toujours la face courante seule. Appelé par ``gui_scenarios.py``.
 """
 
 import os
 import re
+import time
 import shutil
 
 import FreeCAD
@@ -142,6 +144,86 @@ def _gcode_z(path):
     return zs
 
 
+def _sim_mesh(shape):
+    """(volume, sommets) des triangles que le simulateur de FreeCAD tire de ``shape`` (face par face)."""
+    import Mesh
+
+    pts, count = [], 0
+    for f in shape.Faces:
+        p, facets = f.tessellate(1)
+        count += len(p)
+        pts += [p[k] for tri in facets for k in tri]
+    return Mesh.Mesh([tuple(v) for v in pts]).Volume, count
+
+
+def _labels(form):
+    QLabel = __import__("PySide").QtWidgets.QLabel
+    return {name: form.findChild(QLabel, name) if form is not None else None
+            for name in ("Fraiz_SideBNote", "Fraiz_SideBStock")}
+
+
+def check_side_b_simulator(scenario, proj):
+    """« Simuler » sur la face B : brut de départ = brut laissé par la face A (volume = brut - matière enlevée par
+    la face A, dans les 65 535 sommets du simulateur), ligne d'information sans l'avertissement du brut plein ;
+    conversion en échec : brut plein du job et avertissement."""
+    from cam2027.gui import commands
+    from cam2027.project import twosided
+
+    t0 = time.time()
+    G.run_command(scenario, "CAM2027_Simulate")
+    elapsed = time.time() - t0
+    G.pump(1.0)
+    sim = commands._simulation
+    form = getattr(getattr(sim, "taskForm", None), "form", None)
+    labels = _labels(form)
+    note, info = labels["Fraiz_SideBNote"], labels["Fraiz_SideBStock"]
+    shown = {k: (v.text() if v is not None and v.isVisible() else None) for k, v in labels.items()}
+    G.log("  RV simulator (%.1f s): %s" % (elapsed, shown))
+    job_b = twosided.jobs(proj)["B"]
+    full = job_b.Stock.Shape.Volume
+    stock = getattr(sim, "stock", None)
+    if note is None or note.isVisible() or info is None or not info.isVisible():
+        G.problem(scenario, "the simulator of side B does not say it starts from the stock left by side A: %s" % shown)
+    if stock is None or stock is job_b.Stock.Shape or abs(stock.Volume - full) < 1e-6 * full:
+        G.problem(scenario, "the simulator of side B was given the full stock")
+    else:
+        zmap_a = twosided.side_a_zmap(proj)
+        removed = zmap_a.removed_volume()
+        volume, vertices = _sim_mesh(stock)
+        G.log("  RV simulator stock of side B: %d vertices, volume %.0f mm3 (full stock %.0f, removed by side A %.0f)"
+              % (vertices, volume, full, removed))
+        if vertices > twosided.SIM_MAX_VERTICES:
+            G.problem(scenario, "side B stock too big for the simulator: %d vertices" % vertices)
+        # colonnes regroupées : jamais moins de matière que la face A n'en laisse, et la face A s'y voit
+        if not (full - removed - 1.0 <= volume <= full - 0.5 * removed):
+            G.problem(scenario, "side B stock volume %.0f, expected between %.0f and %.0f" % (volume, full - removed, full - 0.5 * removed))
+    FreeCADGui.Control.closeDialog()
+    G.pump(0.5)
+    # repli : la conversion échoue -> brut plein du job et avertissement
+    original = twosided.side_b_sim_stock
+
+    def broken(*_a, **_k):
+        raise RuntimeError("test")
+
+    twosided.side_b_sim_stock = broken
+    try:
+        G.run_command(scenario, "CAM2027_Simulate")
+        G.pump(1.0)
+    finally:
+        twosided.side_b_sim_stock = original
+    sim = commands._simulation
+    form = getattr(getattr(sim, "taskForm", None), "form", None)
+    labels = _labels(form)
+    note, info = labels["Fraiz_SideBNote"], labels["Fraiz_SideBStock"]
+    G.log("  RV simulator fallback note: %s" % (note.text() if note is not None and note.isVisible() else None))
+    if note is None or not note.isVisible() or (info is not None and info.isVisible()):
+        G.problem(scenario, "failed conversion: the simulator of side B does not say it starts from a full stock")
+    if getattr(sim, "stock", None) is not None and abs(sim.stock.Volume - full) > 1e-6 * full:
+        G.problem(scenario, "failed conversion: the simulator of side B was not given the full stock")
+    FreeCADGui.Control.closeDialog()
+    G.pump(0.5)
+
+
 def scenario_rv_bittray(scenario, tmp):
     from cam2027.project import twosided, jobsetup
 
@@ -248,19 +330,8 @@ def scenario_rv_bittray(scenario, tmp):
     if len(ops_b) != 1:
         G.problem(scenario, "side B: expected one facing, got %s" % [o.Label for o in ops_b])
     check_display(scenario, proj, "side B with its facing")
-    # « Simuler » sur la face B : la fenêtre dit que le brut est plein
-    G.run_command(scenario, "CAM2027_Simulate")
-    G.pump(1.0)
-    from cam2027.gui import commands
-
-    sim = commands._simulation
-    form = getattr(getattr(sim, "taskForm", None), "form", None)
-    note = form.findChild(__import__("PySide").QtWidgets.QLabel, "Fraiz_SideBNote") if form is not None else None
-    G.log("  RV simulator note: %s" % (note.text() if note is not None and note.isVisible() else None))
-    if note is None or not note.isVisible():
-        G.problem(scenario, "the simulator of side B does not say it starts from a full stock")
-    FreeCADGui.Control.closeDialog()
-    G.pump(0.5)
+    # « Simuler » sur la face B : le simulateur part du brut laissé par la face A (retourné), plus du brut plein
+    check_side_b_simulator(scenario, proj)
     # contrôle matière enchaîné : la face B usine ce que la face A a laissé
     reports = []
     G.driver.handlers[G.tr("Verification")] = lambda page: (reports.append(page.report_text), True)[1]
