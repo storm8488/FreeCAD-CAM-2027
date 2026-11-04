@@ -1128,7 +1128,7 @@ class Project(object):
             base = dressupmod.base_operation(obj)
             h.update(obj.Name.encode())
             h.update(b"1" if getattr(base, "Active", True) else b"0")
-            h.update(obj.Path.toGCode().encode())
+            h.update(path_digest(obj))
         return h.hexdigest()
 
     def collision_issues(self):
@@ -1570,3 +1570,54 @@ def _jsonable(value):
         if isinstance(value, (list, tuple)):
             return [_jsonable(v) for v in value]
         return str(value)
+
+
+#: empreinte du G-code de chaque parcours, (document, objet) -> (clé rapide, sha1) : ``toGCode`` prend 0,5 à 5 s sur
+#: un parcours de 120 000 à 370 000 commandes, et l'empreinte est relue au contrôle matière (trois fois en
+#: recto-verso), à l'export (trois fois) et à chaque rafraîchissement de l'espace Vérifier
+_PATH_DIGESTS = {}
+_digest_observer = None
+
+
+class _PathDigestObserver(object):
+    """Oublie l'empreinte d'un parcours dès que sa propriété ``Path`` change (calcul, Ctrl+Z, habillage...)."""
+
+    def slotChangedObject(self, obj, prop):
+        if prop == "Path":
+            _forget_digest(obj)
+
+    def slotDeletedObject(self, obj):
+        _forget_digest(obj)
+
+    def slotDeletedDocument(self, doc):
+        for key in [k for k in _PATH_DIGESTS if k[0] == doc.Name]:
+            _PATH_DIGESTS.pop(key, None)
+
+
+def _forget_digest(obj):
+    try:
+        _PATH_DIGESTS.pop((obj.Document.Name, obj.Name), None)
+    except Exception:  # objet en cours de suppression
+        pass
+
+
+def path_digest(obj):
+    """SHA-1 du G-code du parcours de ``obj``, recalculé seulement quand ``Path`` a changé (observateur du
+    document) ; le nombre de commandes, la longueur et la boîte du parcours sont aussi comparés."""
+    import hashlib
+
+    global _digest_observer
+    if _digest_observer is None:
+        _digest_observer = _PathDigestObserver()
+        FreeCAD.addDocumentObserver(_digest_observer)
+    path = obj.Path
+    bb = path.BoundBox
+    quick = (path.Size, round(float(path.Length), 9),
+             tuple(round(v, 9) for v in (bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax)))
+    key = (obj.Document.Name, obj.Name)
+    hit = _PATH_DIGESTS.get(key)
+    if hit is not None and hit[0] == quick:
+        return hit[1]
+    digest = hashlib.sha1(path.toGCode().encode()).digest()
+    _PATH_DIGESTS[key] = (quick, digest)
+    return digest

@@ -441,5 +441,62 @@ class TestCollisions(unittest.TestCase):
         proj.close()
 
 
+class TestPathDigest(unittest.TestCase):
+    """Empreinte des parcours (validité du dernier contrôle de collisions) : le G-code n'est relu que quand le
+    parcours a changé (``toGCode`` : 5 s par lecture sur les 370 000 commandes de l'ébauche du bitTray, six
+    lectures entre le contrôle matière et l'export d'un recto-verso)."""
+
+    def setUp(self):
+        import Path
+
+        self.doc = FreeCAD.newDocument("Digest")
+        self.addCleanup(FreeCAD.closeDocument, self.doc.Name)
+        self.cmds = [Path.Command("G0", {"X": 0, "Y": 0, "Z": 5}), Path.Command("G1", {"X": 0, "Y": 0, "Z": 0}),
+                     Path.Command("G1", {"X": 10, "Y": 0, "Z": 0}), Path.Command("G1", {"X": 10, "Y": 10, "Z": 0}),
+                     Path.Command("G1", {"X": 0, "Y": 10, "Z": 0})]
+        self.obj = self.doc.addObject("Path::Feature", "Op")
+        self.obj.Path = Path.Path(self.cmds)
+
+    def test_digest_kept_until_the_path_changes(self):
+        import hashlib
+
+        import Path
+
+        from cam2027.project import project as projmod
+
+        d1 = projmod.path_digest(self.obj)
+        self.assertEqual(d1, hashlib.sha1(self.obj.Path.toGCode().encode()).digest())
+        key = (self.doc.Name, self.obj.Name)
+        self.assertIn(key, projmod._PATH_DIGESTS)
+        projmod._PATH_DIGESTS[key] = (projmod._PATH_DIGESTS[key][0], b"cached")
+        self.assertEqual(projmod.path_digest(self.obj), b"cached")  # parcours inchangé : pas relu
+        # même nombre de commandes, même longueur, même boîte (sens inversé) : oublié dès que Path change
+        self.obj.Path = Path.Path([self.cmds[0]] + [Path.Command("G1", {"X": 0, "Y": 0, "Z": 0})]
+                                  + list(reversed(self.cmds[2:])))
+        d2 = projmod.path_digest(self.obj)
+        self.assertNotIn(d2, (d1, b"cached"))
+        self.assertEqual(d2, hashlib.sha1(self.obj.Path.toGCode().encode()).digest())
+
+    def test_digest_follows_undo_and_document_close(self):
+        import Path
+
+        from cam2027.project import project as projmod
+
+        self.doc.UndoMode = 1
+        d1 = projmod.path_digest(self.obj)
+        self.doc.openTransaction("change")
+        self.obj.Path = Path.Path(self.cmds[:-1])
+        self.doc.commitTransaction()
+        d2 = projmod.path_digest(self.obj)
+        self.assertNotEqual(d1, d2)
+        self.doc.undo()
+        self.assertEqual(len(self.obj.Path.Commands), len(self.cmds))
+        self.assertEqual(projmod.path_digest(self.obj), d1)
+        name = self.doc.Name
+        FreeCAD.closeDocument(name)
+        self.assertFalse([k for k in projmod._PATH_DIGESTS if k[0] == name])
+        self.doc = FreeCAD.newDocument("Digest")  # pour le nettoyage
+
+
 if __name__ == "__main__":
     unittest.main()
