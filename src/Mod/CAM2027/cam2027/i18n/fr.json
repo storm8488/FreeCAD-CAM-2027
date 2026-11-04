@@ -2131,5 +2131,9 @@
   "{name} belongs to side {other}, but side {side} is current: select the faces on the part shown in the 3D view, or switch to side {other} in the Project panel to machine it": "{name} appartient à la face {other}, mais la face {side} est la face courante : sélectionnez les faces sur la pièce affichée dans la vue 3D, ou passez à la face {other} dans le panneau Projet pour l'usiner",
   "{name} is not the part of side {side}: select the faces on the part shown in the 3D view": "{name} n'est pas la pièce de la face {side} : sélectionnez les faces sur la pièce affichée dans la vue 3D",
   "{op}: its geometry ({objects}) is not on the part of side {side}: select the faces again on the part shown on side {side}": "{op} : sa géométrie ({objects}) n'est pas sur la pièce de la face {side} : refaites la sélection des faces sur la pièce affichée sur la face {side}",
-  "Side B simulated on a full stock: what side A left is not shown here. The material check machines side A, then side B on what side A left.": "Face B simulée sur un brut plein : ce que la face A a laissé n'apparaît pas ici. Le contrôle matière usine la face A, puis la face B sur ce que la face A a laissé."
+  "Side B simulated on a full stock: what side A left is not shown here. The material check machines side A, then side B on what side A left.": "Face B simulée sur un brut plein : ce que la face A a laissé n'apparaît pas ici. Le contrôle matière usine la face A, puis la face B sur ce que la face A a laissé.",
+  "Stock left by side A...": "Brut laissé par la face A...",
+  "Stock left by side A not available: {error}": "Brut laissé par la face A indisponible : {error}",
+  "Side B starts from the stock left by side A, turned over (columns of {cell:.1f} mm).": "La face B part du brut laissé par la face A, retourné (colonnes de {cell:.1f} mm).",
+  "side A leaves no stock for side B": "la face A ne laisse aucun brut pour la face B"
 }

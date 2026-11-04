@@ -30,6 +30,13 @@
   où la carte de hauteur laissée par la face A n'entre pas proprement. Tant que le job choisi est celui de la face B,
   la fenêtre dit en tête « Face B simulée sur un brut plein : ce que la face A a laissé n'apparaît pas ici. Le
   contrôle matière usine la face A, puis la face B sur ce que la face A a laissé. »
+- **[RV]** **Simuler la face B part du brut laissé par la face A, retourné.** Les parcours de la face A sont
+  balayés sur une carte de hauteur (sans contrôle), retournée, regroupée par blocs de colonnes (le plus bas des
+  dessous : la matière gardée n'est jamais moindre) jusqu'à tenir dans les 65 535 sommets du simulateur, puis
+  donnée comme solide en colonnes (dessus plat, dessous en marches, faces fusionnées en bandes) à la place du brut
+  du job quand la lecture démarre sur la face B (`twosided.side_b_sim_stock`). La fenêtre dit « La face B part du
+  brut laissé par la face A, retourné (colonnes de 1.5 mm) » ; l'avertissement du brut plein ne reste qu'en repli
+  si la conversion échoue. bitTray : 24 888 sommets, colonnes de 1,5 mm, fenêtre ouverte en 6 s.
 - **[RV]** Le corps de l'outil créé avec une opération (« Revolution », fraise de 50 mm de haut) ne reste plus
   affiché à l'origine : tout le corps de la forme d'outil est masqué (`bridge.hide_bit_body`).
 - **[RV]** **Deuxième opération avec une fraise à surfacer refusée** (« could not convert string to float:

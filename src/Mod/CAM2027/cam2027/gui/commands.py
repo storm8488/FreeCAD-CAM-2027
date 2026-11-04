@@ -890,9 +890,10 @@ def start_simulator(proj, play=True):
 
 
 def side_b_note(proj, sim):
-    """Recto-verso : le simulateur de FreeCAD part d'un brut plein (une boîte, ou un maillage limité à 65 535
-    sommets : la carte de hauteur laissée par la face A n'y entre pas). Avertissement en tête de sa fenêtre
-    tant que le job choisi est celui de la face B ; le contrôle matière, lui, enchaîne A puis B."""
+    """Recto-verso : quand le job choisi est celui de la face B, le simulateur de FreeCAD part du brut laissé
+    par la face A, retourné (``twosided.side_b_sim_stock`` : solide en colonnes qui tient dans ses 65 535
+    sommets), à la place du brut plein du job ; une ligne en tête de sa fenêtre le dit. Si cette conversion
+    échoue, le brut plein reste et l'avertissement le dit (le contrôle matière, lui, enchaîne A puis B)."""
     from ..project import twosided
 
     if not twosided.is_two_sided(proj):
@@ -902,12 +903,42 @@ def side_b_note(proj, sim):
     note.setWordWrap(True)
     note.setObjectName("Fraiz_SideBNote")
     note.setStyleSheet("color: %s; font-weight: bold;" % theme.status_color("warning"))
+    info = QtWidgets.QLabel()
+    info.setWordWrap(True)
+    info.setObjectName("Fraiz_SideBStock")
     form.layout().insertWidget(0, note)
+    form.layout().insertWidget(0, info)
     job_b = twosided.jobs(proj)["B"].Name
+    stock = {}  # brut de départ de la face B, calculé une fois par fenêtre du simulateur
+    setup = sim.SetupSimulation
+
+    def on_side_b():
+        job = getattr(sim, "job", None)
+        return job is not None and job.Name == job_b
+
+    def setup_b():  # appelé par « Lecture » : brut du job, remplacé sur la face B
+        setup()
+        if on_side_b() and stock.get("shape") is not None:
+            sim.stock = stock["shape"]
+
+    sim.SetupSimulation = setup_b
 
     def follow(_i=None):
-        job = getattr(sim, "job", None)
-        note.setVisible(job is not None and job.Name == job_b)
+        if on_side_b() and stock.get("shape") is None:
+            try:
+                with busy(tr("Stock left by side A...")) as b:
+                    res = twosided.side_b_sim_stock(proj)
+                if not b.stopped:
+                    stock.update(res)
+            except Exception as exc:
+                FreeCAD.Console.PrintWarning("Fraiz: %s\n" % tr("Stock left by side A not available: {error}",
+                                                                error=tr_msg(exc)))
+        ok = on_side_b() and stock.get("shape") is not None
+        note.setVisible(on_side_b() and not ok)
+        info.setVisible(ok)
+        if ok:
+            info.setText(tr("Side B starts from the stock left by side A, turned over (columns of {cell:.1f} mm).",
+                            cell=stock["cell"]))
 
     form.comboJobs.currentIndexChanged.connect(follow)
     follow()

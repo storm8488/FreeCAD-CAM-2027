@@ -587,6 +587,179 @@ def final_part_maps(project, shapes_a=None):
     return data["top_A"], data["bottom_A"], part_top, part_bottom
 
 
+# -- brut de départ de la face B dans le simulateur de FreeCAD ---------------------------------------------
+#
+# Le simulateur de FreeCAD (CAM_SimulatorGL) part de la forme du brut du job : il triangule chaque face à part
+# et numérote les sommets sur 16 bits (65 535 sommets au plus, 3 par face triangulaire). Pour la face B, cette
+# forme est le brut laissé par la face A, retourné : carte de hauteur des parcours de la face A (sans contrôle),
+# réduite par blocs de colonnes jusqu'à tenir dans ce budget, puis solide en colonnes (dessus plat, dessous en
+# marches, colonnes traversées par la face A absentes) fait de triangles.
+
+#: sommets que le simulateur de FreeCAD peut numéroter (indices GLushort)
+SIM_MAX_VERTICES = 65535
+
+
+def side_a_tops(project):
+    """Opérations de la face A qui enlèvent de la matière (actives, 3 axes à A0, outil connu, pas de palpage)."""
+    from . import dressups as dressupmod, indexing, wrap as wrapmod
+
+    out = []
+    for obj in jobs(project)["A"].Operations.Group:
+        base = dressupmod.base_operation(obj)
+        if indexing.is_index_op(obj) or wrapmod.is_wrap_op(obj) or getattr(base, "Active", True) is False:
+            continue
+        rec = project.registry.get(base.Name) or {}
+        if rec.get("index_deg") not in (None, 0, 0.0) or not rec.get("tool_id") or rec.get("kind") == "probe":
+            continue
+        out.append(obj)
+    return out
+
+
+def side_a_zmap(project, resolution=None):
+    """Carte de hauteur du brut après les parcours de la face A (repère A)."""
+    from . import sim, holes as holesmod, jobsetup, stock as stockmod
+    from .dressups import base_operation
+
+    res = resolution or jobsetup.project_resolution(project) or sim.DEFAULT_RESOLUTION
+    zmap = sim.ZMap.from_bounds(stockmod.stock_bounds(jobs(project)["A"]), res)
+    items = []
+    for obj in side_a_tops(project):
+        rec = project.registry[base_operation(obj).Name]
+        _asm, tool, _holder = project.library.resolve_assembly(rec["assembly_id"])
+        profile, _note = sim.ToolProfile.from_library_tool(tool)
+        commands = obj.Path.Commands
+        if holesmod.has_cycles(commands):  # cycles de perçage : mouvements équivalents, comme le contrôle matière
+            commands = holesmod.expand_cycles(commands)
+        items.append((commands, profile))
+    sim.simulate_paths(zmap, items)
+    return zmap
+
+
+def side_b_bottom(project, zmap_a):
+    """Bas de la matière de chaque colonne au début de la face B (repère B, grille de ``zmap_a``) : la colonne
+    ``[zmin, hA]`` devient ``[zmin + zmax - hA, zmax]`` ; ``zmax`` pour une colonne traversée par la face A."""
+    from . import sim
+
+    np = sim._np()
+    sb = jobs(project)["B"].Stock.Shape.BoundBox
+    flipped = flip_grid(config(project)["axis"], zmap_a.top)
+    return np.where(flipped <= sb.ZMin + 1e-6, sb.ZMax, sb.ZMin + sb.ZMax - flipped)
+
+
+def _runs(valid, key):
+    """Suites de cases consécutives le long du 2e axe, valides et de même clé (``key`` : ``(lignes, n, m)``) :
+    tableaux (ligne, début, fin exclue)."""
+    from . import sim
+
+    np = sim._np()
+    rows, n = valid.shape
+    change = np.ones(valid.shape, dtype=bool)
+    change[:, 1:] = ~valid[:, :-1] | np.any(key[:, 1:] != key[:, :-1], axis=2)
+    r, s = np.nonzero(valid & change)
+    stop = np.ones((rows, n + 1), dtype=bool)  # dernière colonne : fin de ligne
+    stop[:, :n] = ~valid | change
+    ends = np.flatnonzero(stop)
+    first = r * (n + 1) + s
+    e = ends[np.searchsorted(ends, first, side="right")] - r * (n + 1)
+    return r, s, e
+
+
+def _quads(a, b, c, d):
+    from . import sim
+
+    np = sim._np()
+    return np.concatenate([np.stack([a, b, c], axis=1), np.stack([a, c, d], axis=1)])
+
+
+def column_triangles(bottom, xe, ye, zmax):
+    """Triangles ``(n, 3, 3)`` du solide en colonnes ``[bottom[i, j], zmax]`` sur les cases ``[xe[i], xe[i+1]] x
+    [ye[j], ye[j+1]]`` (``bottom >= zmax`` : case vide), normales vers l'extérieur. Cases voisines de même
+    dessous fusionnées en bandes (dessus, dessous, parois)."""
+    from . import sim
+
+    np = sim._np()
+    xe, ye = np.asarray(xe, dtype=float), np.asarray(ye, dtype=float)
+    b = np.minimum(np.round(bottom, 4), zmax)
+    solid = b < zmax
+    out = []
+
+    def pts(x, y, z):
+        return np.stack([np.broadcast_to(x, np.shape(z)), np.broadcast_to(y, np.shape(z)), z], axis=1).astype(float)
+
+    # dessus (z = zmax, normale +Z) et dessous (z = b, normale -Z) : bandes le long de X, ligne par ligne en Y
+    for key, up in ((np.zeros(solid.T.shape + (1,)), True), (b.T[..., None], False)):
+        j, s, e = _runs(solid.T, key)
+        z = np.full(len(j), zmax) if up else b[s, j]
+        a, bb, c, d = pts(xe[s], ye[j], z), pts(xe[e], ye[j], z), pts(xe[e], ye[j + 1], z), pts(xe[s], ye[j + 1], z)
+        out.append(_quads(a, bb, c, d) if up else _quads(a, d, c, bb))
+    # parois entre deux colonnes de dessous différents (une case vide a son dessous à zmax)
+    ext = np.pad(b, ((1, 1), (0, 0)), constant_values=zmax)
+    lo, hi = ext[:-1], ext[1:]  # côté -X, côté +X de la ligne x = xe[i]
+    i, s, e = _runs(lo != hi, np.stack([lo, hi], axis=2))
+    l, h = lo[i, s], hi[i, s]
+    z0, z1 = np.minimum(l, h), np.maximum(l, h)
+    a, bb, c, d = pts(xe[i], ye[s], z0), pts(xe[i], ye[e], z0), pts(xe[i], ye[e], z1), pts(xe[i], ye[s], z1)
+    plus = (l < h)[:, None, None]  # matière en plus du côté -X : paroi tournée vers +X
+    out.append(np.where(np.concatenate([plus, plus]), _quads(a, bb, c, d), _quads(a, d, c, bb)))
+    ext = np.pad(b, ((0, 0), (1, 1)), constant_values=zmax)
+    lo, hi = ext[:, :-1].T, ext[:, 1:].T  # (lignes y = ye[j], le long de X)
+    j, s, e = _runs(lo != hi, np.stack([lo, hi], axis=2))
+    l, h = lo[j, s], hi[j, s]
+    z0, z1 = np.minimum(l, h), np.maximum(l, h)
+    a, bb, c, d = pts(xe[s], ye[j], z0), pts(xe[s], ye[j], z1), pts(xe[e], ye[j], z1), pts(xe[e], ye[j], z0)
+    plus = (l < h)[:, None, None]  # matière en plus du côté -Y : paroi tournée vers +Y
+    out.append(np.where(np.concatenate([plus, plus]), _quads(a, bb, c, d), _quads(a, d, c, bb)))
+    return np.concatenate(out) if out else np.zeros((0, 3, 3))
+
+
+def coarse_bottom(bottom, k):
+    """Blocs de ``k`` x ``k`` colonnes : le plus bas des dessous (la matière laissée la plus épaisse ; une
+    nervure fine reste visible, un trou ne s'ouvre que si tout le bloc est traversé)."""
+    from . import sim
+
+    np = sim._np()
+    nx, ny = bottom.shape
+    pad = np.pad(bottom, ((0, -nx % k), (0, -ny % k)), constant_values=np.inf)
+    return pad.reshape(pad.shape[0] // k, k, pad.shape[1] // k, k).min(axis=(1, 3))
+
+
+def side_b_sim_stock(project, resolution=None, max_vertices=SIM_MAX_VERTICES):
+    """Brut de départ de la face B pour le simulateur de FreeCAD : le brut laissé par la face A, retourné.
+
+    Retourne ``{"shape": Part.Shape, "cell": côté des colonnes (mm), "triangles": n, "bottom": dessous à la
+    grille fine, "zmap_A": carte de la face A}``. ``shape`` est la boîte du brut de la face B si la face A
+    n'enlève rien."""
+    import Mesh
+    import Part
+    from . import sim
+
+    np = sim._np()
+    zmap_a = side_a_zmap(project, resolution)
+    bottom = side_b_bottom(project, zmap_a)
+    sb = jobs(project)["B"].Stock.Shape.BoundBox
+    if not np.any(bottom > sb.ZMin + 1e-6):  # rien d'enlevé : le brut plein est le bon
+        return {"shape": jobs(project)["B"].Stock.Shape.copy(), "cell": zmap_a.res, "triangles": 12,
+                "bottom": bottom, "zmap_A": zmap_a}
+    budget = max_vertices // 3
+    nx, ny = bottom.shape
+    k = max(1, int((nx * ny / float(budget)) ** 0.5))
+    while True:
+        coarse = coarse_bottom(bottom, k)
+        step = k * zmap_a.res
+        xe = np.minimum(zmap_a.x0 + np.arange(coarse.shape[0] + 1) * step, sb.XMax)
+        ye = np.minimum(zmap_a.y0 + np.arange(coarse.shape[1] + 1) * step, sb.YMax)
+        tris = column_triangles(coarse, xe, ye, sb.ZMax)
+        if len(tris) <= budget:
+            break
+        k += max(1, k // 8)
+    if not len(tris):  # tout traversé : plus rien à usiner
+        raise UserError("side A leaves no stock for side B")
+    mesh = Mesh.Mesh([tuple(p) for p in tris.reshape(-1, 3).tolist()])
+    shape = Part.Shape()
+    shape.makeShapeFromMesh(mesh.Topology, 1e-4, False)
+    return {"shape": shape, "cell": step, "triangles": len(tris), "bottom": bottom, "zmap_A": zmap_a}
+
+
 # -- export ----------------------------------------------------------------------------------------------
 
 
