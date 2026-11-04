@@ -65,6 +65,30 @@ def check_display(scenario, proj, when):
         G.problem(scenario, "%s: tool body shown in the 3D view: %s" % (when, bits))
 
 
+def click_side(scenario, side, when):
+    """Bouton « Face A » / « Face B » du panneau Projet, sous l'horloge Qt de C2 : durée de la bascule (affichage
+    de la pièce de la face compris, rendu de la vue forcé) et pauses de l'interface au-delà de ``FREEZE_S``."""
+    import time
+
+    from tests import gui_scenarios_c2 as c2
+
+    if c2.G is None:
+        c2.G = G
+    p = G.panel()
+    gdoc = FreeCADGui.ActiveDocument
+    t0 = time.perf_counter()
+    with c2.Heartbeat() as hb, c2.StackWatch(hb) as sw:
+        p.side_bar.buttons[side].click()
+        if gdoc is not None and gdoc.ActiveView is not None:
+            gdoc.ActiveView.redraw()  # triangulation de ce qui vient d'apparaître : dans la bascule
+        G.pump(0.5)
+    G.log("  RV switch to side %s (%s): %.2f s, longest interface pause %.2f s" % (
+        side, when, time.perf_counter() - t0 - 0.5, hb.worst))
+    for start, gap in hb.long:
+        G.problem(scenario, "RV switch to side %s (%s): interface not refreshed for %.2f s %s" % (
+            side, when, gap, sw.samples.get(start, "")[:200]))
+
+
 def _pick_grid(view, n=24):
     """Ce qu'un clic donne en chaque point d'une grille de la vue : ``[((x, y), info)]``."""
     w, h = view.getSize()
@@ -209,9 +233,7 @@ def scenario_rv_bittray(scenario, tmp):
         G.problem(scenario, "side A: expected facing + adaptive roughing computed, got %s" % ops_a)
     check_display(scenario, proj, "side A with operations")
     # bouton « Face B » du panneau
-    p = G.panel()
-    p.side_bar.buttons["B"].click()
-    G.pump(0.5)
+    click_side(scenario, "B", "first time")
     proj = G.project()
     if twosided.current_side(proj) != "B":
         G.problem(scenario, "the Side B button did not switch to side B")
@@ -304,9 +326,7 @@ def scenario_rv_bittray(scenario, tmp):
         G.problem(scenario, "reopened project not on side B")
         return
     check_display(scenario, proj, "side B after reopening")
-    p = G.panel()
-    p.side_bar.buttons["A"].click()
-    G.pump(0.5)
+    click_side(scenario, "A", "reopened project")
     check_display(scenario, G.project(), "side A after the switch")
     from tests import gui_scenarios_b3 as b3
 
