@@ -39,7 +39,13 @@ def visible_shapes(doc):
     for o in doc.Objects:
         vo = getattr(o, "ViewObject", None)
         sh = getattr(o, "Shape", None)
-        if vo is None or not vo.Visibility or sh is None or sh.isNull() or not sh.Faces:
+        mesh = getattr(o, "Mesh", None)  # gros maillage : le maillage montre la pièce (surface 3D masquée)
+        if vo is None or not vo.Visibility:
+            continue
+        if mesh is not None and mesh.CountFacets and o.Name not in ("CAM2027SimStock", "CAM2027SimGouges"):
+            out.append(o)
+            continue
+        if sh is None or sh.isNull() or not sh.Faces:
             continue
         if o.TypeId.startswith("App::") or o.TypeId in ("PartDesign::Plane", "PartDesign::Line"):
             continue
@@ -65,6 +71,30 @@ def check_display(scenario, proj, when):
         G.problem(scenario, "%s: the part of side %s is hidden: %s" % (when, side, missing))
     if bits:
         G.problem(scenario, "%s: tool body shown in the 3D view: %s" % (when, bits))
+
+
+def click_side(scenario, side, when):
+    """Bouton « Face A » / « Face B » du panneau Projet, sous l'horloge Qt de C2 : durée de la bascule (affichage
+    de la pièce de la face compris, rendu de la vue forcé) et pauses de l'interface au-delà de ``FREEZE_S``."""
+    import time
+
+    from tests import gui_scenarios_c2 as c2
+
+    if c2.G is None:
+        c2.G = G
+    p = G.panel()
+    gdoc = FreeCADGui.ActiveDocument
+    t0 = time.perf_counter()
+    with c2.Heartbeat() as hb, c2.StackWatch(hb) as sw:
+        p.side_bar.buttons[side].click()
+        if gdoc is not None and gdoc.ActiveView is not None:
+            gdoc.ActiveView.redraw()  # triangulation de ce qui vient d'apparaître : dans la bascule
+        G.pump(0.5)
+    G.log("  RV switch to side %s (%s): %.2f s, longest interface pause %.2f s" % (
+        side, when, time.perf_counter() - t0 - 0.5, hb.worst))
+    for start, gap in hb.long:
+        G.problem(scenario, "RV switch to side %s (%s): interface not refreshed for %.2f s %s" % (
+            side, when, gap, sw.samples.get(start, "")[:200]))
 
 
 def _pick_grid(view, n=24):
@@ -291,9 +321,7 @@ def scenario_rv_bittray(scenario, tmp):
         G.problem(scenario, "side A: expected facing + adaptive roughing computed, got %s" % ops_a)
     check_display(scenario, proj, "side A with operations")
     # bouton « Face B » du panneau
-    p = G.panel()
-    p.side_bar.buttons["B"].click()
-    G.pump(0.5)
+    click_side(scenario, "B", "first time")
     proj = G.project()
     if twosided.current_side(proj) != "B":
         G.problem(scenario, "the Side B button did not switch to side B")
@@ -375,9 +403,7 @@ def scenario_rv_bittray(scenario, tmp):
         G.problem(scenario, "reopened project not on side B")
         return
     check_display(scenario, proj, "side B after reopening")
-    p = G.panel()
-    p.side_bar.buttons["A"].click()
-    G.pump(0.5)
+    click_side(scenario, "A", "reopened project")
     check_display(scenario, G.project(), "side A after the switch")
     from tests import gui_scenarios_b3 as b3
 
@@ -393,15 +419,94 @@ def scenario_rv_bittray(scenario, tmp):
     G.pump(0.3)
 
 
+#: gros maillage de l'utilisateur (215 552 triangles : importé en surface 3D, pas en solide)
+BIG_STL = os.environ.get("CAM2027_RV_BIG_STL", r"C:\Users\damou\Downloads\Not So XL Male Nutcracker 26 (1).stl")
+#: bascule de face au-delà de laquelle l'affichage est signalé (la sonde C2 signale déjà chaque pause > 0,5 s)
+SWITCH_S = 1.0
+
+
+def scenario_rv_big_mesh(scenario, tmp):
+    """Recto-verso sur un gros maillage (surface 3D) : import « Créer les deux faces », puis bascules B, A, B
+    chronométrées ; la face B montre la pièce retournée sans la trianguler pour la vue (40 à 60 s sur 215 000
+    faces), et la face courante seule."""
+    import time
+
+    from cam2027.project import twosided
+
+    if not os.path.isfile(BIG_STL):
+        G.log("  RV: %s not found, scenario skipped" % BIG_STL)
+        return
+    stl = os.path.join(tmp, "big-copy.stl")
+    shutil.copyfile(BIG_STL, stl)
+    _t2().window_size()
+
+    def dims(page):
+        page.ptype_buttons["double"].click()
+        page.unit_buttons["mm"].click()
+        page.length.setValue(200.0)
+        page.width.setValue(200.0)
+        page.height.setValue(60.0)
+        page.datum_buttons["center"].click()
+        page.z_buttons["top"].click()
+        page.use_offset.setChecked(False)
+        page.fixture.setCurrentText("G54")
+        page.resolution.setCurrentIndex(max(0, page.resolution.findData("standard")))
+        return True
+
+    G.driver.handlers[G.tr("Stock dimensions")] = dims
+    G.driver.texts.append("RV big mesh")
+    G.run_command(scenario, "CAM2027_NewProject")
+    proj = G.project()
+    if proj is None or not proj.has_job:
+        G.problem(scenario, "no job from Stock dimensions")
+        return
+
+    def drive(page):
+        page.primary_button.click()  # Position
+        G.pump(0.4)
+        page.both_sides.setChecked(True)
+        page.primary_button.click()  # Importer
+        G.pump(0.3)
+        return True
+
+    G.driver.handlers[G.tr("Import a 3D model")] = drive
+    G.driver.open_files.append(stl)
+    t0 = time.perf_counter()
+    G.run_command(scenario, "CAM2027_ImportModel")
+    G.pump(0.5)
+    proj = G.project()
+    G.log("  RV big mesh import: %.1f s, two-sided %s, surfaces %s" % (
+        time.perf_counter() - t0, twosided.is_two_sided(proj), [o.Label for o in proj.surface_models()]))
+    if not twosided.is_two_sided(proj):
+        G.problem(scenario, "Create both sides checked, side B not created")
+        return
+    check_display(scenario, proj, "side A after import")
+    for side, when in (("B", "first time"), ("A", "back"), ("B", "again")):
+        t0 = time.perf_counter()
+        click_side(scenario, side, when)
+        spent = time.perf_counter() - t0 - 0.5
+        proj = G.project()
+        if twosided.current_side(proj) != side:
+            G.problem(scenario, "the Side %s button did not switch" % side)
+            return
+        check_display(scenario, proj, "side %s (%s)" % (side, when))
+        if spent > SWITCH_S:
+            G.problem(scenario, "switch to side %s (%s) took %.1f s" % (side, when, spent))
+    _t2().shot(scenario, "big-mesh-side-b")
+    FreeCAD.closeDocument(proj.doc.Name)
+    G.pump(0.3)
+
+
 def scenarios(h, files, tmp):
     global G
     import types
 
     G = types.SimpleNamespace(**h)
 
-    def run():
+    def run(name, fn):
         t2 = _t2()
-        with t2._StandaloneLayout(), t2._ModalWatch("rv-bittray"):
-            scenario_rv_bittray("rv-bittray", tmp)
+        with t2._StandaloneLayout(), t2._ModalWatch(name):
+            fn(name, tmp)
 
-    return (("rv-bittray", run),)
+    return (("rv-bittray", lambda: run("rv-bittray", scenario_rv_bittray)),
+            ("rv-big-mesh", lambda: run("rv-big-mesh", scenario_rv_big_mesh)))

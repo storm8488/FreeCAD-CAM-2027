@@ -119,5 +119,22 @@ class TestFeedOverrides(unittest.TestCase):
         self.assertAlmostEqual(self._tc()["feed_mm_min"], rec["values"]["feed_mm_min"])
 
 
+class TestExportPreviewText(unittest.TestCase):
+    """Onglet Aperçu de l'export : les premières lignes seulement (10 à 16 s d'interface figée pour afficher les
+    370 000 lignes de l'ébauche du bitTray), le fichier écrit reste complet."""
+
+    def test_long_program_cut_with_the_count_of_hidden_lines(self):
+        from cam2027.gui.exportpage import preview_text
+
+        text = "\n".join("G1 X%d" % i for i in range(25))
+        self.assertEqual(preview_text(text, 25), text)
+        self.assertEqual(preview_text(text, 30), text)
+        short = preview_text(text, 10).split("\n")
+        self.assertEqual(short[:10], text.split("\n")[:10])
+        self.assertEqual(len(short), 11)
+        self.assertIn("15", short[-1])
+        self.assertNotIn("G1", short[-1])
+
+
 if __name__ == "__main__":
     unittest.main()

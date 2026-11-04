@@ -209,14 +209,14 @@ class Project(object):
         for o in self.doc.Objects:
             if o.Name in technical or o.Name in ("Stock", sheetmod.SHEET_NAME) or o.Name.startswith(("Clone", "Job")):
                 continue
-            if o.Name.endswith(("_Preview", "_FlatArea", sheetmod.FACE_SUFFIX)) or "_A" in o.Name and o.Name.rsplit("_A", 1)[0] \
+            if o.Name.endswith(("_Preview", "_FlatArea", sheetmod.FACE_SUFFIX, twosided.FLIP_SUFFIX)) or "_A" in o.Name and o.Name.rsplit("_A", 1)[0] \
                     and self.doc.getObject(o.Name.rsplit("_A", 1)[0]) is not None:
                 continue
             if o.TypeId.startswith("Mesh::"):
                 if o.Mesh.CountFacets and self.doc.getObject(o.Name + "_solid") is None                         and self.doc.getObject(o.Name + "_surface") is None:
                     out.append(o)
             elif (o.TypeId.startswith("Part::") and getattr(o, "Shape", None) is not None and not o.Shape.isNull()
-                  and (o.Shape.Solids or importers.is_mesh_surface(o) and o.Shape.Faces)):
+                  and (o.Shape.Solids or importers.is_mesh_surface(o) and o.Shape.countElement("Face"))):
                 out.append(o)
         return out
 
@@ -286,7 +286,8 @@ class Project(object):
     def _is_model(o):
         shape = getattr(o, "Shape", None)
         return (o.TypeId.startswith("Part::") and shape is not None and not shape.isNull()
-                and (bool(shape.Solids) or importers.is_mesh_surface(o) and bool(shape.Faces)))
+                # compté sans lister les faces : 3,7 s pour la surface de 215 000 faces d'un gros maillage
+                and (bool(shape.Solids) or importers.is_mesh_surface(o) and shape.countElement("Face") > 0))
 
     def add_models_to_job(self, objects):
         """Ajoute des objets à la pièce du job (clones dans ``Model``), comme ``Job.Create`` ; le brut reste."""
@@ -1127,7 +1128,7 @@ class Project(object):
             base = dressupmod.base_operation(obj)
             h.update(obj.Name.encode())
             h.update(b"1" if getattr(base, "Active", True) else b"0")
-            h.update(obj.Path.toGCode().encode())
+            h.update(opsmod.path_digest(obj))
         return h.hexdigest()
 
     def collision_issues(self):
@@ -1569,3 +1570,4 @@ def _jsonable(value):
         if isinstance(value, (list, tuple)):
             return [_jsonable(v) for v in value]
         return str(value)
+

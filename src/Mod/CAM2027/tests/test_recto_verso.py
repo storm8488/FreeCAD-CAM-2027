@@ -247,6 +247,61 @@ class TestRectoVerso(unittest.TestCase):
         self.assertNotIn("isVisible()", apply_src)
         self.assertIn("self._two_sided_offered() and self.both_sides.isChecked()", apply_src)
 
+    def test_mesh_surface_side_b_shown_by_flipped_mesh(self):
+        """Gros maillage (surface 3D, ici un maillage ouvert) : la face B est montrée par le maillage d'origine
+        retourné, comme la face A par le maillage d'origine ; la surface retournée garde les limites d'une surface
+        (finitions 3D seulement) et n'est jamais proposée comme pièce. Avant : la face B montrait le clone de la
+        surface, triangulé pour la vue à la première bascule (27 s sur les 215 000 faces du casse-noix)."""
+        import Mesh
+
+        from cam2027.i18n import UserError
+        from cam2027.project import importers
+
+        box = Part.makeBox(200, 210, 30, FreeCAD.Vector(-100, -105, -30))
+        pts, tris = box.tessellate(0.1)
+        path = os.path.join(self.tmp, "open-tray.stl")
+        Mesh.Mesh([[pts[a], pts[b], pts[c]] for a, b, c in tris][:-2]).write(path)  # sans deux triangles : ouvert
+        proj = Project.create("RV surface", starter_library(), machine())
+        self.addCleanup(close, proj.doc.Name)
+        res = proj.import_model(path, label="Tray")
+        if res.kind != "surface":
+            self.skipTest("open mesh not imported as a 3D surface on this FreeCAD (%s)" % res.kind)
+        surface = res.objects[0]
+        mesh = proj.doc.getObject(surface.Name[:-len("_surface")])
+        proj.create_job([surface], stock={"kind": "box", "length": 240.0, "width": 250.0, "height": 32.0,
+                                          "origin": [-120.0, -125.0, -32.0]})
+        twosided.enable(proj, "X")
+        js = twosided.jobs(proj)
+        flip = proj.doc.getObject(surface.Name + twosided.FLIP_SUFFIX)
+        mesh_flip = proj.doc.getObject(mesh.Name + twosided.FLIP_SUFFIX)
+        clone_b = js["B"].Model.Group[0]
+        self.assertTrue(importers.is_mesh_surface(flip))
+        self.assertIsNotNone(mesh_flip)
+        # même pièce retournée : boîte du maillage retourné = boîte de la surface retournée (Z -2..-32 -> Z -2..28)
+        bm, bs = mesh_flip.Mesh.BoundBox, flip.Shape.BoundBox
+        for k in ("XMin", "XMax", "YMin", "YMax", "ZMin", "ZMax"):
+            self.assertAlmostEqual(getattr(bm, k), getattr(bs, k), places=3, msg=k)
+        self.assertAlmostEqual(bs.ZMax, -2.0, places=3)
+        self.assertAlmostEqual(bs.ZMin, -32.0, places=3)
+        self.assertEqual(names(twosided.display_plan(proj, "A")["part"]), [mesh.Name])
+        self.assertIn(mesh_flip.Name, names(twosided.display_plan(proj, "A")["hide"]))
+        twosided.set_side(proj, "B")
+        plan = twosided.display_plan(proj)
+        self.assertEqual(names(plan["part"]), [mesh_flip.Name])
+        for o in (clone_b, flip, mesh, js["A"].Stock):  # la surface A reste masquée depuis l'import
+            self.assertIn(o.Name, names(plan["hide"]))
+        self.assertEqual(twosided.owner_side(proj, mesh_flip), "B")
+        self.assertEqual([c.Name for c in proj.surface_models()], [clone_b.Name])
+        candidates = names(proj.model_candidates())
+        self.assertNotIn(flip.Name, candidates)
+        self.assertNotIn(mesh_flip.Name, candidates)
+        asm, preset = self._tool(lib=proj.library)
+        with self.assertRaises(UserError):  # face B d'une surface : pas de poche, comme en face A
+            proj.add_operation("pocket", "Pocket B", asm.id, preset)
+        # la surface de la face A n'est pas déplacée par la copie retournée (forme partagée, pas recopiée)
+        self.assertAlmostEqual(surface.Shape.BoundBox.ZMin, -30.0, places=3)
+        self.assertAlmostEqual(mesh.Mesh.BoundBox.ZMin, -30.0, places=3)
+
 
 def tessellated_mesh(shape):
     """Maillage des triangles que le simulateur de FreeCAD tire de ``shape`` (chaque face à part, précision 1

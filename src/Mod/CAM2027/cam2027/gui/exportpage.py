@@ -13,6 +13,21 @@ from . import theme
 from .inspector import Page
 
 
+#: lignes de G-code montrées dans l'onglet Aperçu : Qt figeait l'interface 10 à 16 s pour afficher les 370 000 lignes
+#: de l'ébauche 3D du bitTray après l'export (le fichier écrit est toujours complet)
+PREVIEW_LINES = 20000
+
+
+def preview_text(text, limit=PREVIEW_LINES):
+    """Les ``limit`` premières lignes de ``text``, suivies du nombre de lignes non montrées."""
+    head = text.split("\n", limit)
+    if len(head) <= limit:
+        return text
+    rest = head.pop().count("\n") + 1
+    head.append(tr("... {n} more lines, not shown here (the written file is complete)", n=rest))
+    return "\n".join(head)
+
+
 class ExportPage(Page):
     def __init__(self, proj, parent=None):
         super(ExportPage, self).__init__(tr("Export G-code"), parent)
@@ -88,7 +103,7 @@ class ExportPage(Page):
             return
         if b.stopped:
             return
-        self.preview.setPlainText(text)
+        self.preview.setPlainText(preview_text(text))
         self.summary.setHtml(_format_summary(rows))
         self.checks.setHtml(_format_checks(analysis, issues))
         self.sheet.setPlainText(sheet_text)
@@ -115,7 +130,7 @@ class ExportPage(Page):
             return
         if b.stopped:
             return
-        self.preview.setPlainText(result["gcode"])
+        self.preview.setPlainText(preview_text(result["gcode"]))
         self.checks.setHtml(_format_checks(result["analysis"], result["issues"]))
         self.sheet.setPlainText(result["sheet_text"])
         _info(tr("Written: {files}\nSetup sheet: {sheet}\nLoad the file in CNCjs yourself; nothing is sent automatically.",

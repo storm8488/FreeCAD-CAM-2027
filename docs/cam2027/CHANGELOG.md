@@ -2,6 +2,31 @@
 
 ## 0.2.0 — 2026-10-29 (non publiée)
 
+- **[RV]** **Face B d'un gros maillage affichée tout de suite** : une pièce issue d'un gros maillage (surface 3D,
+  215 552 triangles pour le casse-noix) était montrée en face B par le clone de la surface retournée, triangulé
+  pour la vue à la première bascule : **26,8 s** d'interface figée, ramenées à **0,02 s**. La face B est montrée,
+  comme la face A, par le maillage d'origine retourné (`<maillage>_FlipB`, masqué en face A) ; la surface retournée
+  reste une surface 3D (mêmes limites qu'en face A : finitions 3D seulement, enveloppe = brut). « Créer les deux
+  faces » ne copie plus la forme (5 s) et masque la copie retournée avant de lui donner sa forme (triangulée
+  sinon) : import du casse-noix 61,5 s → 24 à 28 s, plus longue pause hors conversion du maillage 33,95 s → 2,7 s.
+  Les copies retournées ne sont plus proposées comme pièces (`model_candidates`). Test
+  `test_recto_verso.test_mesh_surface_side_b_shown_by_flipped_mesh`, scénario `rv-big-mesh` (bascules chronométrées).
+- **Fluidité : les parcours inchangés ne sont plus relus.** L'empreinte des parcours (validité du dernier contrôle
+  de collisions) réécrivait tout le G-code à chaque appel (`toGCode`, 0,5 à 6,5 s sur l'ébauche du bitTray) : trois
+  fois à la fin d'un contrôle matière recto-verso, trois fois jusqu'à l'export, à chaque rafraîchissement de
+  l'espace Vérifier ; le panneau Projet copiait chaque parcours à chaque rafraîchissement pour retrouver ses
+  statistiques (1,6 à 3,9 s en fin de longue session). Statistiques et empreinte sont gardées par objet et oubliées
+  dès que sa propriété `Path` change (observateur du document : calcul, Ctrl+Z, habillage, suppression)
+  (`operations.path_cache`, `op_path_stats`, `path_digest`). Un contrôle enregistré par une version précédente est
+  annoncé « non vérifié pour ces parcours » une fois, jusqu'au contrôle suivant. Tests `test_sim.TestPathDigest`.
+- **Fluidité : aperçu de l'export limité à 20 000 lignes** (« … {n} lignes de plus, non affichées ici ») : Qt
+  figeait l'interface 15,9 s pour afficher les 370 000 lignes de l'ébauche du bitTray ; les fichiers écrits sont
+  complets. Test `test_ui_verification.TestExportPreviewText`.
+- **Contrôle matière de l'interface face à une vraie entaille** (signalement resté ouvert : « 0,93 mm affiché, fraise
+  à 10,9 mm dans la pièce », depuis 0.1.6) : corrigé depuis [T1] (`sim.REFINE_BELOW`), vérifié par l'interface
+  avec le scénario `n1-heater-through-check` (corps du chauffage Vz330 séparés, contour FreeCAD d'origine : fraise
+  à 10,95 mm dans le socle, la page Vérification affiche 30,80 mm / 3 544 cellules ; 0,93 mm / 52 cellules et le
+  scénario en échec quand le correctif est retiré).
 - **[RV]** **Recto-verso : chaque face n'affiche que sa pièce.** Sur la face B, la pièce importée de la face A
   restait affichée (et cliquable) par-dessus la pièce retournée, décalée de 2 mm : un surfaçage de la face B fait
   sur la face cliquée partait à -30 mm (bitTray, toute l'empreinte creusée). Face A : objets importés visibles,
