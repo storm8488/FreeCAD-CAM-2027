@@ -69,6 +69,7 @@
   "Export blocked by the checks: {errors}": "Export bloqué par les contrôles : {errors}",
   "Export failed: {error}": "Échec de l'export : {error}",
   "Written: {files}\nSetup sheet: {sheet}\nLoad the file in CNCjs yourself; nothing is sent automatically.": "Écrit : {files}\nFiche de préparation : {sheet}\nChargez le fichier dans CNCjs vous-même ; rien n'est envoyé automatiquement.",
+  "... {n} more lines, not shown here (the written file is complete)": "… {n} lignes de plus, non affichées ici (le fichier écrit est complet)",
   "Lines: {n}, units: {u}, axes: {a}": "Lignes : {n}, unités : {u}, axes : {a}",
   "Codes: {c}": "Codes : {c}",
   "No issue found (see the documentation for what is checked).": "Aucun problème trouvé (voir la documentation pour la liste des contrôles).",
