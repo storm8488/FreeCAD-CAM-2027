@@ -599,6 +599,10 @@ def journey_step(scenario, step):
         s.navigator.next_hint.text()[:80]))
 
 
+#: fraise de la bibliothèque de départ choisie pour l'ébauche du parcours (18 mm de coupe pour 15 mm de brut)
+JOURNEY_TOOL = "6 mm flat end mill 2F"
+
+
 def scenario_journey(scenario, files, tmp):
     """Nouveau projet → Dimensions du brut → import dans le brut (Transformer, Position) → machine → deux
     opérations → calcul → contrôle matière → export, chaque page ouverte et validée dans le panneau."""
@@ -657,6 +661,16 @@ def scenario_journey(scenario, files, tmp):
             return
         journey_step(scenario, "7-add-operation-%d" % i)
         G.combo_select(G.find_combo_with(page, kind), kind)
+        if kind == "stockrough":
+            # [M1] l'ébauche avec la fraise de départ, choisie comme l'utilisateur : sans choix, l'outil proposé dépend
+            # des outils laissés par les scénarios précédents (passe complète : la fraise de 3 mm, 12 mm de coupe,
+            # T2 après renumérotation, pour 15 mm de brut : export bloqué à raison)
+            lib = G.project().library
+            tool = [t for t in lib.search(JOURNEY_TOOL) if t.name == JOURNEY_TOOL]
+            if tool:
+                page.asm.set_assembly(lib.assemblies_for_tool(tool[0].id)[0].id)
+                page._fill_presets()
+        G.log("  N5 journey %s with %s" % (kind, page.asm.tool().name if page.asm.tool() else None))
         page.primary_button.click()
         G.pump(0.8)
         if s.inspector.page is not None:
