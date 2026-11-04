@@ -285,3 +285,23 @@ porte-outil, aucune entaille ; aucun processus au-delà de 8 Go. Scénarios (63)
 — sondes d'interface figée de C2 (46) : rafraîchissement du panneau Projet qui relit chaque parcours (`path_stats`,
 0,4–0,6 s par parcours) en fin de longue session (1 seul signalement quand les scénarios C2 tournent seuls : premier
 chargement d'un module, 1,3 s) ; `c3-memory-cycles` : mémoire +59 à +98 Mo par cycle (montée connue, non résolue).
+
+### Fluidité après le recto-verso (2026-11-04, FreeCAD 1.1.4, profil temporaire, sonde C2 sur toute la passe)
+
+Passe complète des scénarios, avant (`69887692`, base 0.2.0 + chronométrage des bascules de face) / après
+(`143c69ff`), même machine (d'autres calculs tournaient en parallèle, la suite console pendant la passe « après ») :
+**79 → 57 signalements** sur les 120 mêmes scénarios (62 avec le nouveau `rv-big-mesh`, qui n'existait pas avant) ;
+référence du 2026-10-30 : 81. `rv-bittray` 43 → 29 (empreinte des parcours relue 6 fois, 4,9 à 7,8 s chacune → une
+lecture, 4,8 s ; aperçu de l'export 15,3 s → supprimé ; rafraîchissements du panneau Projet qui recopiaient chaque
+parcours) ; `b3-reopen` 6 → 2, `d5-memory-ops` 1 → 2 (bruit), `t2-keyboard`, `s1-rest-area`, `b3-long-session`,
+`n5-import-big-mesh` 1 → 0.
+
+Face B d'un gros maillage (`rv-big-mesh`, casse-noix de 215 552 triangles, scénario seul) : première bascule vers la
+face B **26,8 s → 0,02 s** ; import « Créer les deux faces » 61,5 s → 23,7 s, plus longue pause hors conversion du
+maillage (pause C++ connue, 13 à 20 s) 33,95 s → 2,2 s.
+
+Restent (non résolus) : retour sur la face A d'un projet `rv-bittray` rouvert, 11,9 s (première lecture de
+l'ébauche de 370 000 commandes après réouverture, 16,5 s avant) ; dans la passe complète, l'ébauche adaptative de
+la face A est recalculée pendant le contrôle matière (pas quand le scénario tourne seul, cause non trouvée) ;
+pauses dans FreeCAD (estimation du temps de cycle, postprocesseur GRBL) et dans l'estimation des temps de la fiche.
+Suite console : 509 tests OK (2 échecs attendus).
