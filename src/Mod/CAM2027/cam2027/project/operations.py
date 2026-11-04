@@ -737,6 +737,9 @@ def strategy_module(kind):
 TRANSIENT_ATTRIBUTES = ("commandlist", "pathArray", "insidePathArray", "outsidePathArray", "stockPathArray",
                         "sectionShapes", "removalshapes", "horiz", "vert", "horizontal", "vertical", "vWires",
                         "exts", "outlines", "bodies", "_cam2027_face_sections")
+#: une longue liste est vidée par tranches : libérer d'un coup les 300 000 commandes d'une ébauche 3D figeait
+#: l'interface 2,5 s (le ``GuiTicker`` ne rend la main qu'entre deux instructions Python)
+RELEASE_CHUNK = 20000
 
 
 def release_transients(proxy):
@@ -745,8 +748,13 @@ def release_transients(proxy):
     if not state:
         return
     for name in TRANSIENT_ATTRIBUTES:
-        if state.get(name) is not None:
-            state[name] = None
+        value = state.get(name)
+        if value is None:
+            continue
+        state[name] = None
+        if type(value) is list:
+            while len(value) > RELEASE_CHUNK:
+                del value[-RELEASE_CHUNK:]
 
 
 def patch_release_transients():
