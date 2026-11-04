@@ -9,8 +9,8 @@
   calcul (`operations.release_transients`, par tranches de 20 000 éléments : libérées d'un coup, les commandes de
   l'ébauche 3D de `rv-bittray` figeaient l'interface 2,5 s dans la passe complète). `d5-memory-ops` (100 opérations, session neuve, 3 mesures avant / après alternées) : premier cycle
   +89 → +52 Mo, cycles suivants 0,86 → 0,70 Mo par opération, total 158 → 108 Mo ; tas en usage après le premier
-  cycle 368 → 347 Mo. Passe complète des scénarios : `d5-memory-ops` 0,66 → 0,00 Mo par opération,
-  `c3-memory-cycles` [116, 31] → [80, 3] Mo par cycle. G-code identique sur 13 stratégies × 2 pièces, au calcul et
+  cycle 368 → 347 Mo. Passe complète des scénarios (30-10 → deux passes du 2026-11-04) : `d5-memory-ops`
+  0,66 → 0,00 / 0,02 Mo par opération, `c3-memory-cycles` [116, 31] → [80, 3] / [60, 2] Mo par cycle (limite 80). G-code identique sur 13 stratégies × 2 pièces, au calcul et
   au recalcul (l'adaptative change d'un calcul à l'autre, avec ou sans le correctif). Test `test_m1_memory`.
 - **[M1]** Ce qui reste en session neuve (mesuré : tas Windows, arènes Python, références) : la montée des premiers
   cycles est surtout du tas Windows fragmenté (place libre engagée qui grandit, `HeapCompact` n'y change rien) ;
