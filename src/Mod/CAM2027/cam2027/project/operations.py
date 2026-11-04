@@ -737,8 +737,8 @@ def strategy_module(kind):
 TRANSIENT_ATTRIBUTES = ("commandlist", "pathArray", "insidePathArray", "outsidePathArray", "stockPathArray",
                         "sectionShapes", "removalshapes", "horiz", "vert", "horizontal", "vertical", "vWires",
                         "exts", "outlines", "bodies", "_cam2027_face_sections")
-#: une longue liste est vidée par tranches : libérer d'un coup les 300 000 commandes d'une ébauche 3D figeait
-#: l'interface 2,5 s (le ``GuiTicker`` ne rend la main qu'entre deux instructions Python)
+#: une longue liste est vidée par tranches : libérer d'un coup les commandes de l'ébauche 3D de ``rv-bittray``
+#: figeait l'interface 2,5 s en passe complète (le ``GuiTicker`` ne rend la main qu'entre deux instructions Python)
 RELEASE_CHUNK = 20000
 
 
