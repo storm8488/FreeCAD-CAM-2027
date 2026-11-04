@@ -100,17 +100,53 @@ def flip_grid(axis, array):
 
 
 def _flipped_copy(doc, source, axis, center):
+    """Copie retournée (masquée) de ``source``. Surface 3D d'un gros maillage : la copie est aussi une surface
+    (mêmes limites qu'en face A : finitions 3D seulement) et le maillage d'origine retourné est créé pour
+    l'affichage de la face B (``_mesh_flip``)."""
+    from . import importers
+
     name = source.Name + FLIP_SUFFIX
     copy = doc.getObject(name)
     if copy is None:
         copy = doc.addObject("Part::Feature", name)
-    copy.Label = "%s (side B)" % source.Label
-    shape = source.Shape.copy()
-    shape.transformShape(flip_matrix(axis, center))
-    copy.Shape = shape
+    # masquée avant de recevoir la forme : sinon triangulée pour la vue (28 s pour 215 000 faces)
     if FreeCAD.GuiUp and copy.ViewObject is not None:
         copy.ViewObject.Visibility = False
+    copy.Label = "%s (side B)" % source.Label
+    # rotation sans recopie de la géométrie : seul le placement change (``copy()`` : 5 s sur 215 000 faces)
+    copy.Shape = source.Shape.transformed(flip_matrix(axis, center))
+    if importers.is_mesh_surface(source):
+        if importers.MESH_SURFACE_PROPERTY not in copy.PropertiesList:
+            copy.addProperty("App::PropertyBool", importers.MESH_SURFACE_PROPERTY, "CAM2027",
+                             "3D surface from a mesh: not a solid")
+        setattr(copy, importers.MESH_SURFACE_PROPERTY, True)
+        _mesh_flip(doc, source, axis, center)
     return copy
+
+
+def _surface_mesh(doc, surface):
+    """Maillage d'origine d'une surface 3D (``<maillage>_surface``), ou None."""
+    name = surface.Name[:-len(FLIP_SUFFIX)] if surface.Name.endswith(FLIP_SUFFIX) else surface.Name
+    return doc.getObject(name[:-len("_surface")]) if name.endswith("_surface") else None
+
+
+def _mesh_flip(doc, surface, axis, center):
+    """Maillage d'origine de la surface 3D ``surface`` retourné, masqué : ce qui montre la pièce en face B (le
+    clone de la surface, triangulé pour la vue, figeait la bascule 27 s sur 215 000 faces)."""
+    mesh = _surface_mesh(doc, surface)
+    if mesh is None:
+        return None
+    name = mesh.Name + FLIP_SUFFIX
+    flip = doc.getObject(name)
+    if flip is None:
+        flip = doc.addObject("Mesh::Feature", name)
+    if FreeCAD.GuiUp and flip.ViewObject is not None:
+        flip.ViewObject.Visibility = False
+    flip.Label = "%s (side B)" % mesh.Label
+    m = mesh.Mesh.copy()
+    m.transform(flip_matrix(axis, center))
+    flip.Mesh = m
+    return flip
 
 
 def _sources(job):
@@ -170,7 +206,8 @@ def set_side(project, side):
 #
 # Ce que l'on voit (et donc ce que l'on clique) dans la vue 3D est la pièce de la face courante, jamais celle
 # de l'autre face : sur la face A, les objets importés (comme un projet simple face : les clones du job restent
-# masqués) ; sur la face B, les clones du job de la face B (la pièce retournée). Le brut et les opérations de
+# masqués) ; sur la face B, les clones du job de la face B (la pièce retournée ; pour une surface 3D issue d'un
+# maillage, le maillage retourné). Le brut et les opérations de
 # l'autre face sont masqués. Les propriétés de vue ne sont pas dans l'annulation du document : le panneau
 # Projet rappelle ``sync_display`` après Ctrl+Z, l'ouverture d'un projet ou un import.
 
@@ -195,6 +232,21 @@ def _part_display_a(project, job_a):
     return out
 
 
+def _part_display_b(project, job_b):
+    """Objets qui montrent la pièce de la face B : les clones du job B, sauf pour une surface 3D issue d'un
+    maillage, montrée par le maillage retourné (``_mesh_flip``), la surface restant masquée."""
+    from . import importers
+    from .indexing import source_of
+
+    out = []
+    for clone in job_b.Model.Group:
+        src = source_of(clone)
+        mesh = _surface_mesh(project.doc, src) if importers.is_mesh_surface(src) else None
+        flip = project.doc.getObject(mesh.Name + FLIP_SUFFIX) if mesh is not None else None
+        out.append(flip if flip is not None else clone)
+    return out
+
+
 def display_plan(project, side=None):
     """``{"part": [...], "show": [...], "hide": [...]}`` pour la face ``side`` (la face courante par défaut) :
     ``part`` = ce qui montre la pièce de la face (visible et cliquable), ``show`` = brut et opérations de la
@@ -215,8 +267,8 @@ def display_plan(project, side=None):
     if side == "A":
         part, show, hide = display_a, side_objs(job_a), clones_a + clones_b + flips + side_objs(job_b)
     else:
-        part, show = clones_b, side_objs(job_b)
-        hide = display_a + clones_a + flips + side_objs(job_a)
+        part, show = _part_display_b(project, job_b), side_objs(job_b)
+        hide = display_a + clones_a + clones_b + flips + side_objs(job_a)
     keep = {o.Name for o in part + show}
     seen = set()
     hide = [o for o in hide if o.Name not in keep and not (o.Name in seen or seen.add(o.Name))]
