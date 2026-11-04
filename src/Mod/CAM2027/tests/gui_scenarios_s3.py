@@ -29,9 +29,22 @@ def _face_at(clone, z, area):
     return None
 
 
-def _add_pocket(scenario, clone, face):
-    FreeCADGui.Selection.clearSelection()
-    FreeCADGui.Selection.addSelection(clone, face)
+def _click_floor(scenario, proj, z, area):
+    """Clic de la souris sur le fond de poche affiché à ``z`` (vue de dessus), comme l'utilisateur : la face
+    sélectionnée est celle de l'objet affiché, plus ``proj.job.Model.Group[0]`` (le scénario ne pouvait pas voir
+    la pièce de la face A restée affichée sur la face B). Retourne la sélection, vide si le clic a échoué."""
+    from tests import gui_scenarios_rv as rv
+
+    rv.G = G
+    sel = rv.click_top_face(scenario, proj, z)
+    hit = [(o, subs) for o, subs in sel if any(_face_at(o, z, area) == s for s in subs)]
+    if sel and not hit:
+        G.problem(scenario, "the click at Z %.1f selected %s, not the pocket floor" % (z, [(o.Label, s) for o, s in sel]))
+    return hit
+
+
+def _add_pocket(scenario):
+    """Poche sur la sélection du moment (faite par le clic)."""
     G.driver.handlers[G.tr("Add operation")] = lambda dlg: (G.combo_select(G.find_combo_with(dlg, "pocket"), "pocket"), True)[1]
     G.run_command(scenario, "CAM2027_AddOperation")
     G.accept_open_editors(scenario)
@@ -69,8 +82,9 @@ def scenario_two_sided(scenario, tmp):
     G.pump(0.3)
     if not p.side_bar.isVisible() or not p.side_bar.buttons["A"].isChecked():
         G.problem(scenario, "side switch not shown or side A not current")
-    clone = proj.job.Model.Group[0]
-    _add_pocket(scenario, clone, _face_at(clone, 7.0, math.pi * 144))
+    if not _click_floor(scenario, proj, 7.0, math.pi * 144):
+        return
+    _add_pocket(scenario)
     p.side_bar.buttons["B"].click()  # comme l'utilisateur : bouton « Face B » du panneau
     G.pump(0.3)
     proj = G.project()
@@ -79,14 +93,18 @@ def scenario_two_sided(scenario, tmp):
         return
     if proj.operations():
         G.problem(scenario, "side B shows the operations of side A")
-    clone = proj.job.Model.Group[0]
-    face = _face_at(clone, 6.0, math.pi * 100)
-    if face is None:
-        G.problem(scenario, "pocket floor of side B not facing up on the flipped part")
+    if not _click_floor(scenario, proj, 6.0, math.pi * 100):
+        G.problem(scenario, "pocket floor of side B not shown facing up on the flipped part")
         return
-    _add_pocket(scenario, clone, face)
+    _add_pocket(scenario)
     G.run_command(scenario, "CAM2027_Compute")
     proj = G.project()
+    for side, job in twosided.jobs(proj).items():
+        model = {c.Name for c in job.Model.Group}
+        for op in job.Operations.Group:
+            if any(b[0].Name not in model for b in (op.Base or [])):
+                G.problem(scenario, "operation %s of side %s based outside its part: %s" % (
+                    op.Label, side, [(b[0].Label, b[1]) for b in op.Base]))
     names = {s: [o.Label for o in twosided.jobs(proj)[s].Operations.Group] for s in ("A", "B")}
     G.log("  operations per side %s" % names)
     if len(names["A"]) != 1 or len(names["B"]) != 1:

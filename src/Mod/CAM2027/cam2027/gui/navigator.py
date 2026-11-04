@@ -492,6 +492,10 @@ class Navigator(QtWidgets.QWidget):
             self.machine_note.setText("")
             return
         self.side_bar.refresh(proj)
+        if proj.has_job:
+            from ..project import twosided as ts
+
+            ts.sync_display(proj)  # recto-verso : la vue montre la face courante seule (Ctrl+Z, réouverture)
         from ..project.operations import toolpath_summary, STRATEGIES, COMPUTE_STATES, compute_state, path_stats
         from ..project.docobjects import prop
         from ..project import indexing, sheet as sheetmod
@@ -655,7 +659,15 @@ class Navigator(QtWidgets.QWidget):
                                        else (("%s" % proj.job.PostProcessor) if proj.has_job else ""))
         self.vrows["sheet"].set_state(None, "")
         self.vrows["sheet"].detail.setVisible(False)
+        from ..project import twosided as ts
+
+        foreign = ts.foreign_base_ops(proj) if proj.has_job and ts.is_two_sided(proj) else []
+        for top, side, objs in foreign:  # recto-verso : géométrie de l'autre face (projet ancien)
+            self._add_problem("error", tr_msg(ts.foreign_message(top, side, objs)), ("op", top.Label))
+        foreign = {top.Label for top, _side, _objs in foreign}
         for label, st in states:
+            if label in foreign:
+                continue
             if st == "failed":
                 self._add_problem("error", tr("{op}: no valid toolpath", op=label), ("op", label))
             elif st in ("todo", "stale"):

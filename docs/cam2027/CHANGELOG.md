@@ -2,6 +2,46 @@
 
 ## 0.2.0 — 2026-10-29 (non publiée)
 
+- **[RV]** **Recto-verso : chaque face n'affiche que sa pièce.** Sur la face B, la pièce importée de la face A
+  restait affichée (et cliquable) par-dessus la pièce retournée, décalée de 2 mm : un surfaçage de la face B fait
+  sur la face cliquée partait à -30 mm (bitTray, toute l'empreinte creusée). Face A : objets importés visibles,
+  clones et pièce retournée masqués ; face B : pièce retournée (clone du job B) seule, pièce A, son brut et ses
+  opérations masqués (`twosided.display_plan` / `apply_display`). Le panneau Projet remet l'affichage de la face
+  courante après Ctrl+Z d'une bascule et à la réouverture (`sync_display`) ; une opération masquée par
+  l'utilisateur le reste au retour sur sa face. Tests `test_recto_verso`.
+- **[RV]** **Recto-verso : la géométrie d'une opération est celle de la face courante.** « Ajouter une
+  opération », l'éditeur (limite d'usinage) et `add_operation` / `set_operation_base` passent par
+  `twosided.guard_base` : la copie retournée `_FlipB` cliquée devient le clone de la face B ; une face de la pièce,
+  du brut ou d'une opération de l'autre face est refusée avant toute création, avec un message qui dit de
+  sélectionner la pièce affichée ou de changer de face (avant : « Surfaçage 2 » de la face B basé sur la pièce A,
+  sans avertissement).
+- **[RV]** **Projets déjà faits : une opération dont la géométrie n'est pas sur la pièce de sa face passe en
+  échec au recalcul** (parcours vidé, habillages compris : ni le contrôle matière ni l'export ne l'usinent), avec
+  le message « sa géométrie (…) n'est pas sur la pièce de la face B : refaites la sélection des faces sur la pièce
+  affichée sur la face B » dans la liste des problèmes et après « Recalculer » ; l'export recto-verso est refusé
+  tant qu'il en reste une (`twosided.foreign_base_ops` / `fail_foreign_ops`).
+- **[RV]** **Import « Créer les deux faces » fiable** : la face B est créée dès que l'option est proposée (projet
+  double face réglé dans « Dimensions du brut », brut boîte) et cochée, quelle que soit l'étape affichée de la page
+  d'import (le test `isVisible()` de la case la faisait sauter quand l'import partait de l'étape Taille). Une pièce
+  importée en plus dans un projet déjà recto-verso entre aussi dans la pièce de la face B (`twosided.resync` ne
+  refaisait que les copies retournées).
+- **[RV]** **Simuler la face B : annoncé dans la fenêtre du simulateur.** Le simulateur de FreeCAD part d'un brut
+  plein : une boîte, ou un maillage limité à 65 535 sommets (indices 16 bits de `DlgCAMSimulator::GetMeshData`),
+  où la carte de hauteur laissée par la face A n'entre pas proprement. Tant que le job choisi est celui de la face B,
+  la fenêtre dit en tête « Face B simulée sur un brut plein : ce que la face A a laissé n'apparaît pas ici. Le
+  contrôle matière usine la face A, puis la face B sur ce que la face A a laissé. »
+- **[RV]** Le corps de l'outil créé avec une opération (« Revolution », fraise de 50 mm de haut) ne reste plus
+  affiché à l'origine : tout le corps de la forme d'outil est masqué (`bridge.hide_bit_body`).
+- **[RV]** **Deuxième opération avec une fraise à surfacer refusée** (« could not convert string to float:
+  '12.0000 mm' ») : le partage du ToolBit ([N4]) lisait sa cote « FlatRadius », une chaîne, avec `float()`.
+  Surfaçage de la face A puis de la face B avec la même fraise : la face B n'avait pas de surfaçage (vu dans la
+  passe complète des scénarios, aussi dans `c3-memory-cycles`, `d5-memory-ops`, `n4-crash-repro`, `t3-undo-burst`).
+- **[RV]** Scénario `rv-bittray` (comme l'utilisateur : projet recto-verso 240 x 250 x 32, copie du bitTray, « Créer
+  les deux faces », surfaçage + ébauche adaptative 3D en face A, bouton « Face B », clic souris réel sur la pièce
+  affichée, simulateur, contrôle matière enchaîné, export, réouverture, Ctrl+Z de la bascule) : face B surfacée à
+  -2, G-code de la face B sans Z sous -2, entaille 0. Le scénario `two-sided` clique sur l'objet affiché (plus
+  `Model.Group[0]`).
+
 - **Identifiant interne Fraiz** : `ExeName` / `ExeVendor` de `branding.xml` passent de CAM2027 à Fraiz ; le dossier
   de réglages devient `%APPDATA%\Fraiz`. `scripts/install-shortcut.ps1` y copie l'ancien `%APPDATA%\CAM2027` s'il
   n'existe pas encore (réglages, profil machine, bibliothèque d'outils ; ancien dossier gardé, jamais écrasé) ;

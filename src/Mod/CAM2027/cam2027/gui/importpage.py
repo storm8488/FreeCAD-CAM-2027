@@ -595,7 +595,9 @@ class ImportPage(Page):
                 return False
             if b.stopped:
                 return False
-            if clones and self.both_sides.isVisible() and self.both_sides.isChecked():
+            # proposé (projet double face, brut boîte) et coché, quelle que soit l'étape affichée : la case n'est
+            # visible qu'à l'étape Position, et un import appliqué depuis l'étape Taille ne créait pas la face B
+            if clones and self._two_sided_offered() and self.both_sides.isChecked():
                 from ..project import twosided
 
                 try:

@@ -147,11 +147,10 @@ def enable(project, axis="X"):
     finally:
         project.info.Job = job_a
     job_b.Label = "Job (side B)"
-    if FreeCAD.GuiUp:
-        _show(job_b, False)
     _save(project, {"axis": axis, "center": list(center), "A": job_a.Name, "B": job_b.Name,
                     "registration": {"kind": "corner"}})
     project.doc.recompute()
+    apply_display(project)
     return job_b
 
 
@@ -163,29 +162,223 @@ def set_side(project, side):
     if not js:
         raise UserError("the project is not two-sided")
     project.info.Job = js[side]
-    if FreeCAD.GuiUp:
-        _show(js[side], True)
-        _show(js["B" if side == "A" else "A"], False)
+    apply_display(project)
     return js[side]
 
 
-def _show(job, visible):
-    objs = list(job.Model.Group) + list(job.Operations.Group)
-    if job.Stock is not None:
-        objs.append(job.Stock)
-    for o in objs:
-        vo = getattr(o, "ViewObject", None)
-        if vo is not None:
-            vo.Visibility = visible
+# -- affichage par face ----------------------------------------------------------------------------------
+#
+# Ce que l'on voit (et donc ce que l'on clique) dans la vue 3D est la pièce de la face courante, jamais celle
+# de l'autre face : sur la face A, les objets importés (comme un projet simple face : les clones du job restent
+# masqués) ; sur la face B, les clones du job de la face B (la pièce retournée). Le brut et les opérations de
+# l'autre face sont masqués. Les propriétés de vue ne sont pas dans l'annulation du document : le panneau
+# Projet rappelle ``sync_display`` après Ctrl+Z, l'ouverture d'un projet ou un import.
+
+#: opérations masquées par une bascule de face (document -> noms), réaffichées au retour sur leur face ; une
+#: opération masquée par l'utilisateur (ou la base d'un habillage) le reste
+_hidden_by_switch = {}
+
+
+def _part_display_a(project, job_a):
+    """Objets qui montrent la pièce de la face A : la source de chaque clone (pour une surface 3D issue d'un
+    maillage, le maillage d'origine, la surface restant masquée)."""
+    from . import importers
+
+    out = []
+    for s in _sources(job_a):
+        if importers.is_mesh_surface(s) and s.Name.endswith("_surface"):
+            mesh = project.doc.getObject(s.Name[:-len("_surface")])
+            if mesh is not None:
+                out.append(mesh)
+                continue
+        out.append(s)
+    return out
+
+
+def display_plan(project, side=None):
+    """``{"part": [...], "show": [...], "hide": [...]}`` pour la face ``side`` (la face courante par défaut) :
+    ``part`` = ce qui montre la pièce de la face (visible et cliquable), ``show`` = brut et opérations de la
+    face, ``hide`` = tout ce qui appartient à l'autre face (pièce, copies retournées, brut, opérations) et les
+    clones de la face A (doublons des objets importés)."""
+    js = jobs(project)
+    if not js:
+        return {"part": [], "show": [], "hide": []}
+    side = side or current_side(project)
+    job_a, job_b = js["A"], js["B"]
+    display_a = _part_display_a(project, job_a)
+    flips = [o for o in project.doc.Objects if o.Name.endswith(FLIP_SUFFIX)]
+    clones_a, clones_b = list(job_a.Model.Group), list(job_b.Model.Group)
+
+    def side_objs(job):
+        return ([job.Stock] if job.Stock is not None else []) + list(job.Operations.Group)
+
+    if side == "A":
+        part, show, hide = display_a, side_objs(job_a), clones_a + clones_b + flips + side_objs(job_b)
+    else:
+        part, show = clones_b, side_objs(job_b)
+        hide = display_a + clones_a + flips + side_objs(job_a)
+    keep = {o.Name for o in part + show}
+    seen = set()
+    hide = [o for o in hide if o.Name not in keep and not (o.Name in seen or seen.add(o.Name))]
+    return {"part": part, "show": show, "hide": hide}
+
+
+def _visible(o):
+    vo = getattr(o, "ViewObject", None)
+    return vo is not None and bool(vo.Visibility)
+
+
+def _set_visible(o, on):
+    vo = getattr(o, "ViewObject", None)
+    if vo is not None and bool(vo.Visibility) != on:
+        vo.Visibility = on
+
+
+def apply_display(project):
+    """Affiche la face courante seule (sans effet hors interface ou hors recto-verso)."""
+    if not FreeCAD.GuiUp or not is_two_sided(project):
+        return
+    plan = display_plan(project)
+    hidden = _hidden_by_switch.setdefault(project.doc.Name, set())
+    for o in plan["part"]:
+        _set_visible(o, True)
+    ops = [o for o in plan["show"] if o is not project.job.Stock]
+    # retour sur une face : ses opérations masquées par la bascule reviennent ; si aucune n'est connue
+    # (projet rouvert, toutes masquées), elles sont toutes réaffichées
+    back = [o for o in ops if o.Name in hidden]
+    if not back and ops and not any(_visible(o) for o in ops):
+        back = ops
+    for o in back:
+        _set_visible(o, True)
+        hidden.discard(o.Name)
+    if project.job.Stock is not None:
+        _set_visible(project.job.Stock, True)
+    for o in plan["hide"]:
+        if _visible(o) and o.TypeId.startswith("Path::"):
+            hidden.add(o.Name)
+        _set_visible(o, False)
+
+
+def display_mismatch(project):
+    """Vrai si la vue ne montre pas la face courante seule (objet de l'autre face visible, pièce masquée)."""
+    if not FreeCAD.GuiUp or not is_two_sided(project):
+        return False
+    plan = display_plan(project)
+    return any(_visible(o) for o in plan["hide"]) or not all(_visible(o) for o in plan["part"])
+
+
+def sync_display(project):
+    """Remet l'affichage de la face courante s'il ne correspond plus (Ctrl+Z d'une bascule, réouverture)."""
+    if FreeCAD.GuiUp and display_mismatch(project):
+        apply_display(project)
+
+
+# -- sélection gardée ------------------------------------------------------------------------------------
+
+
+def owner_side(project, obj):
+    """Face ("A" ou "B") dont ``obj`` montre la pièce, porte le brut ou les opérations ; None sinon."""
+    js = jobs(project)
+    if not js or obj is None:
+        return None
+    name = obj.Name
+    for side, job in js.items():
+        own = [job] + list(job.Model.Group) + list(job.Operations.Group) + ([job.Stock] if job.Stock is not None else [])
+        if side == "A":
+            own += _part_display_a(project, job) + _sources(job)
+        if any(o.Name == name for o in own):
+            return side
+    if name.endswith(FLIP_SUFFIX):
+        return "B"
+    return None
+
+
+def guard_base(project, base):
+    """Géométrie d'une opération ramenée à la face courante : chaque objet devient le clone de la pièce de la
+    face (la copie retournée ``_FlipB`` cliquée donne le clone de la face B), le brut de la face reste ; un
+    objet de l'autre face (pièce A cliquée sur la face B, ou l'inverse) ou hors de la pièce est refusé
+    (``UserError`` qui dit de changer de face). Sans effet hors recto-verso."""
+    if not base or not is_two_sided(project):
+        return base
+    from .operations import model_clone
+
+    job = project.job
+    side = current_side(project)
+    model = {o.Name for o in job.Model.Group}
+    out = []
+    for obj, subs in base:
+        target = model_clone(job, obj)
+        if target.Name in model or (job.Stock is not None and target.Name == job.Stock.Name):
+            out.append((target, list(subs)))
+            continue
+        other = owner_side(project, obj)
+        if other is not None and other != side:
+            raise UserError("{name} belongs to side {other}, but side {side} is current: select the faces on the part shown in the 3D view, or switch to side {other} in the Project panel to machine it",
+                            name=obj.Label, other=other, side=side)
+        raise UserError("{name} is not the part of side {side}: select the faces on the part shown in the 3D view",
+                        name=obj.Label, side=side)
+    return out
+
+
+def foreign_base_ops(project):
+    """``[(opération du groupe Operations, face, [objets])]`` des deux faces dont la géométrie n'est ni la pièce
+    ni le brut de leur job (projets faits avant ``guard_base`` : surfaçage de la face B sur la pièce A)."""
+    from .dressups import base_operation
+
+    out = []
+    for side, job in jobs(project).items():
+        allowed = {o.Name for o in job.Model.Group} | ({job.Stock.Name} if job.Stock is not None else set())
+        for top in job.Operations.Group:
+            entries = getattr(base_operation(top), "Base", None)
+            if not isinstance(entries, list):
+                continue
+            bad = [obj for obj, _subs in entries if obj is not None and obj.Name not in allowed]
+            if bad:
+                out.append((top, side, bad))
+    return out
+
+
+def foreign_message(op, side, objs):
+    return Msg("{op}: its geometry ({objects}) is not on the part of side {side}: select the faces again on the part shown on side {side}",
+               op=op.Label, objects=", ".join(o.Label for o in objs), side=side)
+
+
+def fail_foreign_ops(project):
+    """Après le recalcul : parcours vidé (état « échec ») des opérations de ``foreign_base_ops``, habillages
+    compris, pour que ni le contrôle matière ni l'export ne les usinent. Retourne ``foreign_base_ops``."""
+    import Path
+    from .dressups import is_dressup
+
+    bad = foreign_base_ops(project)
+    for top, side, objs in bad:
+        obj = top
+        while obj is not None:
+            if getattr(obj, "Path", None) is not None and obj.Path.Commands:
+                obj.Path = Path.Path()
+            obj.purgeTouched()  # vidé ici, pas « à recalculer » : le recalcul refait le parcours étranger
+            obj = obj.Base if is_dressup(obj) else None
+        FreeCAD.Console.PrintWarning("Fraiz: %s\n" % foreign_message(top, side, objs))
+    return bad
 
 
 def resync(project):
-    """Refait les copies retournées de la face B après une modification de la pièce de la face A."""
+    """Refait les copies retournées de la face B après une modification de la pièce de la face A ; une pièce
+    ajoutée à la face A (import dans un projet déjà recto-verso) entre aussi dans la pièce de la face B."""
+    from .operations import model_clone
+
     cfg = config(project)
     js = jobs(project)
-    for s in _sources(js["A"]):
-        _flipped_copy(project.doc, s, cfg["axis"], cfg["center"])
+    copies = [_flipped_copy(project.doc, s, cfg["axis"], cfg["center"]) for s in _sources(js["A"])]
     project.doc.recompute()
+    missing = [c for c in copies if model_clone(js["B"], c) is c]
+    if missing:
+        current = project.info.Job
+        project.info.Job = js["B"]
+        try:
+            project.add_models_to_job(missing)
+        finally:
+            project.info.Job = current
+    apply_display(project)
 
 
 def disable_check(project):
@@ -411,6 +604,10 @@ def export(project, path, **kwargs):
     sides = [side for side in ("A", "B") if list(js[side].Operations.Group)]
     if not sides:
         raise UserError("no operation to export")
+    bad = foreign_base_ops(project)
+    if bad:  # jamais exportée : son parcours usine la pièce de l'autre face
+        msg = foreign_message(*bad[0])
+        raise UserError(msg.template, **msg.params)
     try:
         for side in sides:
             set_side(project, side)

@@ -162,7 +162,15 @@ def _same_toolbit(bit, shape, params, attributes, label):
         return False
     for key, value in params.items():
         have = prop(bit, key)
-        if have is None or abs(float(getattr(have, "Value", have)) - _quantity_value(value)) > 1e-9:
+        if have is None:
+            return False
+        # cote en chaîne sur certaines formes (« FlatRadius » de la fraise à surfacer : '12.0000 mm') : float()
+        # la refusait et le deuxième ajout d'opération avec cet outil échouait (surfaçage de la face B)
+        a, b = _quantity_value(getattr(have, "Value", have)), _quantity_value(value)
+        if not isinstance(a, float) or not isinstance(b, float):
+            if str(a) != str(b):
+                return False
+        elif abs(a - b) > 1e-9:
             return False
     return all(prop(bit, key) == value for key, value in attributes.items())
 
@@ -228,7 +236,20 @@ def create_toolbit(doc, tool, label=None, share=True):
                 pass
     if obj.ViewObject:
         obj.ViewObject.Visibility = False
+        hide_bit_body(obj)
     return obj, warnings
+
+
+def hide_bit_body(bit):
+    """Masque le corps de la forme d'outil (``BitBody``) et ce qu'il contient : seul le corps était masqué, sa
+    fonction « Revolution » (fraise de 50 mm de haut) restait affichée à l'origine, au milieu de la pièce."""
+    body = getattr(bit, "BitBody", None)
+    if body is None:
+        return
+    for o in [body] + list(body.OutListRecursive):
+        vo = getattr(o, "ViewObject", None)
+        if vo is not None and vo.Visibility:
+            vo.Visibility = False
 
 
 def remove_toolbit(doc, bit):

@@ -32,6 +32,7 @@ from . import jobsetup
 from . import wrap as wrapmod
 from . import rest as restmod
 from .. import compat26
+from . import twosided
 from . import keepout  # zones interdites : complète le calcul de chaque opération (rapides relevés)
 #: mouvements de coupe balayés d'un coup par le contrôle matière (paquets vectorisés)
 PENDING_SEGMENTS = 4096
@@ -446,6 +447,7 @@ class Project(object):
         params = opsmod.resolve_params(kind, tool, params)
         # avant de créer quoi que ce soit : rien à défaire
         opsmod.check_params(kind, params, bounds=self.stock_bounds(), tool_diameter=tool.geometry.diameter)
+        base = twosided.guard_base(self, base)  # recto-verso : jamais la pièce de l'autre face
         base = sheetmod.expand_drawing_base(self.doc, kind, base)
         if index_deg is not None:
             index_deg = float(index_deg)
@@ -1314,6 +1316,7 @@ class Project(object):
 
     def set_operation_base(self, op, base):
         """Géométrie de l'opération : liste de ``(objet, [sous-éléments])`` ; vide = tout le modèle."""
+        base = twosided.guard_base(self, base)
         op.Base = [(opsmod.model_clone(self.job, obj), list(subs)) for obj, subs in (base or [])]
 
     def set_operation_active(self, op, active):
@@ -1458,6 +1461,8 @@ class Project(object):
         self.doc.recompute()
         if indexing.refresh(self):  # positionnements A : dégagements maintenant calculés, brut à jour
             self.doc.recompute()
+        if twosided.is_two_sided(self):
+            twosided.fail_foreign_ops(self)  # géométrie de l'autre face (projet ancien) : en échec, message
         results = []
         for op in self.operations():
             summary = opsmod.toolpath_summary(op)
