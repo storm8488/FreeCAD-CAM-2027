@@ -442,15 +442,16 @@ class TestCollisions(unittest.TestCase):
 
 
 class TestPathDigest(unittest.TestCase):
-    """Empreinte des parcours (validité du dernier contrôle de collisions) : le G-code n'est relu que quand le
-    parcours a changé (``toGCode`` : 5 s par lecture sur les 370 000 commandes de l'ébauche du bitTray, six
-    lectures entre le contrôle matière et l'export d'un recto-verso)."""
+    """Empreinte et statistiques des parcours (validité du dernier contrôle de collisions, panneau Projet) : le
+    parcours n'est relu que quand il a changé (``toGCode`` : 5 s par lecture sur les 370 000 commandes de
+    l'ébauche du bitTray en fin de longue session, six lectures entre le contrôle matière et l'export d'un
+    recto-verso ; copie de ``obj.Path`` et boîte à chaque rafraîchissement du panneau)."""
 
     def setUp(self):
         import Path
 
         self.doc = FreeCAD.newDocument("Digest")
-        self.addCleanup(FreeCAD.closeDocument, self.doc.Name)
+        self.addCleanup(lambda: FreeCAD.closeDocument(self.doc.Name))
         self.cmds = [Path.Command("G0", {"X": 0, "Y": 0, "Z": 5}), Path.Command("G1", {"X": 0, "Y": 0, "Z": 0}),
                      Path.Command("G1", {"X": 10, "Y": 0, "Z": 0}), Path.Command("G1", {"X": 10, "Y": 10, "Z": 0}),
                      Path.Command("G1", {"X": 0, "Y": 10, "Z": 0})]
@@ -462,39 +463,49 @@ class TestPathDigest(unittest.TestCase):
 
         import Path
 
-        from cam2027.project import project as projmod
+        from cam2027.project import operations as opsmod
 
-        d1 = projmod.path_digest(self.obj)
+        d1 = opsmod.path_digest(self.obj)
         self.assertEqual(d1, hashlib.sha1(self.obj.Path.toGCode().encode()).digest())
         key = (self.doc.Name, self.obj.Name)
-        self.assertIn(key, projmod._PATH_DIGESTS)
-        projmod._PATH_DIGESTS[key] = (projmod._PATH_DIGESTS[key][0], b"cached")
-        self.assertEqual(projmod.path_digest(self.obj), b"cached")  # parcours inchangé : pas relu
+        opsmod._PATH_CACHE[key]["digest"] = b"cached"
+        self.assertEqual(opsmod.path_digest(self.obj), b"cached")  # parcours inchangé : pas relu
         # même nombre de commandes, même longueur, même boîte (sens inversé) : oublié dès que Path change
         self.obj.Path = Path.Path([self.cmds[0]] + [Path.Command("G1", {"X": 0, "Y": 0, "Z": 0})]
                                   + list(reversed(self.cmds[2:])))
-        d2 = projmod.path_digest(self.obj)
+        d2 = opsmod.path_digest(self.obj)
         self.assertNotIn(d2, (d1, b"cached"))
         self.assertEqual(d2, hashlib.sha1(self.obj.Path.toGCode().encode()).digest())
+
+    def test_stats_kept_until_the_path_changes(self):
+        import Path
+
+        from cam2027.project import operations as opsmod
+
+        st = opsmod.op_path_stats(self.obj)
+        self.assertEqual((st["commands"], st["cutting"]), (5, 4))
+        self.assertIs(opsmod.op_path_stats(self.obj), st)
+        self.obj.Path = Path.Path(self.cmds[:3])
+        self.assertEqual(opsmod.op_path_stats(self.obj)["commands"], 3)
 
     def test_digest_follows_undo_and_document_close(self):
         import Path
 
-        from cam2027.project import project as projmod
+        from cam2027.project import operations as opsmod
 
         self.doc.UndoMode = 1
-        d1 = projmod.path_digest(self.obj)
+        d1 = opsmod.path_digest(self.obj)
         self.doc.openTransaction("change")
         self.obj.Path = Path.Path(self.cmds[:-1])
         self.doc.commitTransaction()
-        d2 = projmod.path_digest(self.obj)
+        d2 = opsmod.path_digest(self.obj)
         self.assertNotEqual(d1, d2)
         self.doc.undo()
         self.assertEqual(len(self.obj.Path.Commands), len(self.cmds))
-        self.assertEqual(projmod.path_digest(self.obj), d1)
+        self.assertEqual(opsmod.path_digest(self.obj), d1)
         name = self.doc.Name
         FreeCAD.closeDocument(name)
-        self.assertFalse([k for k in projmod._PATH_DIGESTS if k[0] == name])
+        self.assertFalse([k for k in opsmod._PATH_CACHE if k[0] == name])
         self.doc = FreeCAD.newDocument("Digest")  # pour le nettoyage
 
 

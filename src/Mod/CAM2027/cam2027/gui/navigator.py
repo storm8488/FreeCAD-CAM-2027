@@ -496,8 +496,7 @@ class Navigator(QtWidgets.QWidget):
             from ..project import twosided as ts
 
             ts.sync_display(proj)  # recto-verso : la vue montre la face courante seule (Ctrl+Z, réouverture)
-        from ..project.operations import toolpath_summary, STRATEGIES, COMPUTE_STATES, compute_state, path_stats
-        from ..project.docobjects import prop
+        from ..project.operations import toolpath_summary, STRATEGIES, COMPUTE_STATES, compute_state, op_path_stats
         from ..project import indexing, sheet as sheetmod
         from .opeditor import extra_label  # gravure enroulée, angles vifs, palpage, Photo V-Carve, décors
         from .panels import _seconds, _hms
@@ -558,7 +557,7 @@ class Navigator(QtWidgets.QWidget):
         for op in ops:
             # [T4] parcours lu une fois par ligne : copier ``op.Path`` et calculer l'empreinte du cache coûtent
             # 0,24 s sur 270 000 commandes, et le résumé puis l'état le faisaient chacun
-            st = path_stats(prop(op, "Path"), op)  # [N4] lecture sans fuite (FreeCAD 1.1.4)
+            st = op_path_stats(op)  # [N4] lecture sans fuite (FreeCAD 1.1.4), relue seulement si le parcours a changé
             s = toolpath_summary(op, st)
             total_seconds += _seconds(s["cycle_time"])
             base = proj.base_operation(op)

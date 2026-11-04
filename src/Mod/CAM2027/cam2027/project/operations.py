@@ -2032,7 +2032,7 @@ def compute_state(obj, base=None, record=None, stats=None):
         return "inactive"
     states = set(getattr(obj, "State", []) or []) | set(getattr(base, "State", []) or [])
     if stats is None:  # [T4] ``stats`` : déjà lues par l'appelant (``path_stats(obj.Path, obj)``)
-        stats = path_stats(obj.Path, obj) if getattr(obj, "Path", None) is not None else None
+        stats = op_path_stats(obj) if "Path" in obj.PropertiesList else None
     cutting = stats["cutting"] if stats else 0
     if "Invalid" in states or not obj.isValid():
         return "failed"
@@ -2112,6 +2112,73 @@ def path_stats(path, owner=None):
     return stats
 
 
+#: valeurs tirées du parcours de chaque objet, (document, objet) -> {nom: valeur} : statistiques (``op_path_stats``)
+#: et empreinte du G-code (``path_digest``). Oubliées dès que la propriété ``Path`` de l'objet change (observateur du
+#: document : calcul, Ctrl+Z, habillage, suppression, document fermé) ; tant qu'elle ne change pas, le parcours
+#: n'est plus relu (copier ``obj.Path`` puis lire sa boîte coûte 0,3 s sur 370 000 commandes, plusieurs secondes en
+#: fin de longue session, à chaque rafraîchissement du panneau Projet et pour chaque opération)
+_PATH_CACHE = {}
+_path_observer = None
+
+
+class _PathCacheObserver(object):
+    def slotChangedObject(self, obj, prop):
+        if prop == "Path":
+            _forget_path(obj)
+
+    def slotDeletedObject(self, obj):
+        _forget_path(obj)
+
+    def slotDeletedDocument(self, doc):
+        for key in [k for k in _PATH_CACHE if k[0] == doc.Name]:
+            _PATH_CACHE.pop(key, None)
+
+
+def _forget_path(obj):
+    try:
+        _PATH_CACHE.pop((obj.Document.Name, obj.Name), None)
+    except Exception:  # objet en cours de suppression
+        pass
+
+
+def path_cache(obj):
+    """Valeurs mémorisées pour le parcours actuel de ``obj`` (dictionnaire vidé quand ``Path`` change)."""
+    import FreeCAD
+
+    global _path_observer
+    if _path_observer is None:
+        _path_observer = _PathCacheObserver()
+        FreeCAD.addDocumentObserver(_path_observer)
+    return _PATH_CACHE.setdefault((obj.Document.Name, obj.Name), {})
+
+
+def op_path_stats(obj):
+    """``path_stats(obj.Path, obj)`` sans relire le parcours tant qu'il n'a pas changé (avances du contrôleur
+    d'outil comparées à chaque lecture)."""
+    from .docobjects import prop
+
+    feeds = _feed_key(obj)
+    entry = path_cache(obj)
+    hit = entry.get("stats")
+    if hit is not None and hit[0] == feeds:
+        return hit[1]
+    stats = path_stats(prop(obj, "Path"), obj)
+    entry["stats"] = (feeds, stats)
+    return stats
+
+
+def path_digest(obj):
+    """SHA-1 du G-code du parcours de ``obj``, relu seulement quand ``Path`` a changé (``toGCode`` : 0,6 s sur
+    370 000 commandes, 5 s en fin de longue session)."""
+    import hashlib
+
+    entry = path_cache(obj)
+    digest = entry.get("digest")
+    if digest is None:
+        digest = entry["digest"] = hashlib.sha1(obj.Path.toGCode().encode()).digest()
+    return digest
+
+
 def toolpath_summary(op, stats=None):
     """Résumé du parcours calculé (pour l'examen et les tests).
 
@@ -2119,7 +2186,7 @@ def toolpath_summary(op, stats=None):
     sont converties en mm/min. L'enveloppe est calculée sur les points
     programmés (``Path.BoundBox`` inclut l'origine et n'est pas utilisable).
     """
-    st = stats if stats is not None else path_stats(op.Path, op)
+    st = stats if stats is not None else op_path_stats(op)
     bbox = st["bbox"]
     return {
         "name": op.Label,
