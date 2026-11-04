@@ -26,6 +26,7 @@ détaillé dans `src/Mod/CAM2027/tests/last-run.txt`.
 | `test_aspire_a.py` **[A]** | 12 | **le brut d'abord** : origine sur les 9 points et zéro Z dessus / lit, décalage, brut boîte / cylindre / barre du 4e axe (refus sans centre de l'axe A), nombre de points de la résolution ; job sans pièce (créé, enregistré, rouvert, contrôle matière sans parcours), brut à marges refusé sans pièce, STEP puis SVG importés et posés dans le brut (centrés, dessus au dessus du brut) devenus la pièce du job, contour calculé, contrôle matière à la résolution choisie ; ancien ordre inchangé (rien déplacé, rien écrit à la lecture), réglage relu sur un brut boîte quelconque et sur une barre du 4e axe |
 | `test_jour5_d2.py` **[D2]** | 2 | **contrôle matière plus rapide, même carte** : pentes et plongées balayées par paires (segment, cellule de la capsule) = fenêtres communes à 10⁻⁹ mm près pour la plate, la boule, la torique et trois coniques, sur des polylignes aléatoires (segments minuscules, longs, points, Z changeant à chaque mouvement comme en V-carving) ; conique au minimum exact sur des pentes = la fraise posée tous les 2 µm (jamais au-dessus, 4 µm au plus en dessous) |
 | `test_aspire_b.py` **[B]** | 17 | **modèle 3D placé dans le brut** : chaque orientation initiale amène la bonne face vers +Z (boîte tournée = boîte OpenCascade, plot de la face avant en haut), rotation autour de Z après l'orientation, taille proportionnelle ou libre (boîte et volume exacts, dessin plat), plan zéro (Z 0 du fichier ramené dans la hauteur du modèle), profondeur sous le dessus du brut, centrage, dépassements par côté et maillage des parties hors du brut ; STEP et STL placés et ajoutés au job, brut inchangé (brut « autour du modèle » figé en boîte), rejet sous le plan zéro (volume exact), enregistrement et réouverture, refus sans brut, plateau réel de l'utilisateur centré au ras du dessus. Scénarios `b-import-in-stock` et `b-import-without-stock` (`tests/gui_scenarios_b.py`) |
+| `test_m1_memory.py` **[M1]** | 4 | **données de travail des opérations libérées** après le calcul (contour, poche, adaptative : rien de `operations.TRANSIENT_ATTRIBUTES` gardé sur le proxy), même G-code au recalcul, correctif posé une fois avec celui des zones interdites. Mesure pilotée : `d5-memory-ops` |
 | `test_nuit4_n5.py` **[N5]** | 8 | **import DXF** : une étape d'annulation même quand le post-traitement de Draft ouvre sa transaction (module factice comme FreeCAD 1.1), Ctrl+Z retire tout, Ctrl+Y rend tout ; **brut rond** : bornes exactes d'un cylindre d'axe Z et d'axe X, dépassement autour de l'axe des coins d'une plaque 50 × 50 dans un Ø 60 (5,355 mm), bouts d'un barreau, aire rouge = aire exacte hors du disque à 5 %, centrage sur l'axe exact. Scénarios `n5-navigator-320`, `n5-focus-reactivate`, `n5-import-round-stock`, `n5-import-both-sides`, `n5-journey` (Nouveau projet → Dimensions du brut → import dans le brut → machine → 2 opérations → calcul → contrôle → export, pages réelles du panneau, FR / EN, 100 / 150 %), `n5-import-big-mesh` (`tests/gui_scenarios_n5.py`) |
 
 **Dernier résultat (2026-10-21) : 86 tests, 0 échec, sur FreeCAD 1.1.4 portable (API
@@ -305,3 +306,14 @@ l'ébauche de 370 000 commandes après réouverture, 16,5 s avant) ; dans la pas
 la face A est recalculée pendant le contrôle matière (pas quand le scénario tourne seul, cause non trouvée) ;
 pauses dans FreeCAD (estimation du temps de cycle, postprocesseur GRBL) et dans l'estimation des temps de la fiche.
 Suite console : 509 tests OK (2 échecs attendus).
+
+### Passe M1 — mémoire par opération (2026-11-04, FreeCAD 1.1.4 seulement)
+
+`d5-memory-ops` seul, session neuve, 100 opérations (5 cycles de 20), 3 mesures avant / après alternées (avant :
+`release_transients` neutralisé) : premier cycle +95 / +84 / +89 → +55 / +52 / +50 Mo ; moyenne des cycles 2 à 5
+0,88 / 0,90 / 0,80 → 0,69 / 0,74 / 0,66 Mo par opération ; total sur 100 opérations 158 → 108 Mo en moyenne. Le
+critère de 0,2 Mo n'est pas tenu en session neuve : le tas Windows se fragmente encore pendant les premiers cycles,
+puis ~0,3 Mo par opération en régime établi (cycles 6 à 10), voir CHANGELOG [M1]. Dans la passe complète (tas déjà
+établi), `d5-memory-ops` 0,00 et 0,02 Mo par opération. `run_all.py` : 508 tests OK (2 échecs attendus). Passe
+complète finale des scénarios : `c3-memory-cycles` [60, 2] Mo, `d5-memory-ops` et `n5-journey` sans signalement ; 71 signalements,
+tous des sondes d'interface figée de C2 (dont 44 dans `rv-bittray`), aucun dans `release_transients`.

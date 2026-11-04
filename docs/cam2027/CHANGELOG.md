@@ -27,6 +27,27 @@
   avec le scénario `n1-heater-through-check` (corps du chauffage Vz330 séparés, contour FreeCAD d'origine : fraise
   à 10,95 mm dans le socle, la page Vérification affiche 30,80 mm / 3 544 cellules ; 0,93 mm / 52 cellules et le
   scénario en échec quand le correctif est retiré).
+- **[M1]** **Mémoire par opération** : les opérations FreeCAD gardaient sur leur proxy, après le calcul, leurs
+  données de travail (liste des commandes, doublon de `obj.Path` ; contours de l'adaptative ; sections et formes
+  d'enlèvement OpenCascade de la poche et du contour ; niveaux de la poche 2D préparés par Fraiz), pour chaque
+  opération vivante et chaque opération supprimée encore dans la pile d'annulation. Elles sont libérées après chaque
+  calcul (`operations.release_transients`, par tranches de 20 000 éléments : libérées d'un coup, les commandes de
+  l'ébauche 3D de `rv-bittray` figeaient l'interface 2,5 s dans la passe complète). `d5-memory-ops` (100 opérations, session neuve, 3 mesures avant / après alternées) : premier cycle
+  +89 → +52 Mo, cycles suivants 0,86 → 0,70 Mo par opération, total 158 → 108 Mo ; tas en usage après le premier
+  cycle 368 → 347 Mo. Passe complète des scénarios (30-10 → deux passes du 2026-11-04) : `d5-memory-ops`
+  0,66 → 0,00 / 0,02 Mo par opération, `c3-memory-cycles` [116, 31] → [80, 3] / [60, 2] Mo par cycle (limite 80). G-code identique sur 13 stratégies × 2 pièces, au calcul et
+  au recalcul (l'adaptative change d'un calcul à l'autre, avec ou sans le correctif). Test `test_m1_memory`.
+- **[M1]** Ce qui reste en session neuve (mesuré : tas Windows, arènes Python, références) : la montée des premiers
+  cycles est surtout du tas Windows fragmenté (place libre engagée qui grandit, `HeapCompact` n'y change rien) ;
+  en régime établi (cycles 6 à 10) environ 0,3 Mo par opération, dont ~2 Mo par cycle de 20 opérations de blocs
+  C++ jamais rendus (pour l'essentiel sans table virtuelle, donc d'origine non identifiée ; quelques centaines
+  d'objets de libarea, de Qt et de l'automatisation d'interface de Windows) et ~10 000 références faibles perdues par cycle
+  (défaut de FreeCAD 1.1.4 `PyObjectBase::trackAttribute`, voir CONTRIBUTIONS-FREECAD.md), hors de portée de
+  l'atelier.
+- **[M1]** Scénario `n5-journey` : l'ébauche prend la fraise de 6 mm de départ, choisie comme l'utilisateur (dans la
+  passe complète, l'outil proposé dépendait des outils laissés par les scénarios précédents : fraise de 3 mm,
+  12 mm de coupe pour 15 mm de brut, export bloqué à raison).
+
 - **[RV]** **Recto-verso : chaque face n'affiche que sa pièce.** Sur la face B, la pièce importée de la face A
   restait affichée (et cliquable) par-dessus la pièce retournée, décalée de 2 mm : un surfaçage de la face B fait
   sur la face cliquée partait à -30 mm (bitTray, toute l'empreinte creusée). Face A : objets importés visibles,

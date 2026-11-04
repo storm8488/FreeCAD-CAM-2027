@@ -34,6 +34,7 @@ from . import rest as restmod
 from .. import compat26
 from . import twosided
 from . import keepout  # zones interdites : complète le calcul de chaque opération (rapides relevés)
+opsmod.patch_release_transients()  # [M1] données de travail des opérations libérées après chaque calcul
 #: mouvements de coupe balayés d'un coup par le contrôle matière (paquets vectorisés)
 PENDING_SEGMENTS = 4096
 #: en dessous, un niveau de profondeur n'est pas balayé seul (fraise plate)

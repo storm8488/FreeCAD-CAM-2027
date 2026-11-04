@@ -728,6 +728,56 @@ def strategy_module(kind):
     return mod
 
 
+#: [M1] données de travail que les opérations FreeCAD laissent sur leur proxy après le calcul : la liste des
+#: commandes (doublon de ``obj.Path``, une commande Python et son tableau de paramètres C++ par ligne), les contours
+#: de l'adaptative, les sections et formes d'enlèvement OpenCascade de la poche et du contour, les niveaux de la poche
+#: 2D préparés par ``parallel_pocket``. Toutes sont refaites
+#: au début du calcul suivant (``ObjectOp.execute`` / ``opExecute``) et lues nulle part ailleurs ; gardées, elles
+#: suivaient chaque opération vivante et chaque opération supprimée encore dans la pile d'annulation.
+TRANSIENT_ATTRIBUTES = ("commandlist", "pathArray", "insidePathArray", "outsidePathArray", "stockPathArray",
+                        "sectionShapes", "removalshapes", "horiz", "vert", "horizontal", "vertical", "vWires",
+                        "exts", "outlines", "bodies", "_cam2027_face_sections")
+#: une longue liste est vidée par tranches : libérer d'un coup les commandes de l'ébauche 3D de ``rv-bittray``
+#: figeait l'interface 2,5 s en passe complète (le ``GuiTicker`` ne rend la main qu'entre deux instructions Python)
+RELEASE_CHUNK = 20000
+
+
+def release_transients(proxy):
+    """Libère les données de travail du dernier calcul (``TRANSIENT_ATTRIBUTES``) du proxy d'une opération."""
+    state = getattr(proxy, "__dict__", None)
+    if not state:
+        return
+    for name in TRANSIENT_ATTRIBUTES:
+        value = state.get(name)
+        if value is None:
+            continue
+        state[name] = None
+        if type(value) is list:
+            while len(value) > RELEASE_CHUNK:
+                del value[-RELEASE_CHUNK:]
+
+
+def patch_release_transients():
+    """[M1] ``ObjectOp.execute`` de FreeCAD (toutes les opérations) suivi de ``release_transients`` : le parcours
+    est déjà dans ``obj.Path``, rien d'autre ne change."""
+    import Path.Op.Base as PathOp
+
+    cls = PathOp.ObjectOp
+    original = cls.execute
+    if getattr(original, "cam2027_release", False):
+        return
+
+    def execute(self, obj):
+        try:
+            return original(self, obj)
+        finally:
+            release_transients(self)
+
+    execute.cam2027_release = True
+    execute.cam2027_keepout = getattr(original, "cam2027_keepout", False)  # correctif des zones déjà posé
+    cls.execute = execute
+
+
 def patch_surface_keepalive():
     """Finition 3D : FreeCAD simplifie chaque ligne du balayage (``PathUtils.simplify3dLine``) ; on y rend la
     main à l'interface (``keep_gui_alive``), sans rien changer au calcul."""

@@ -105,6 +105,23 @@ beaucoup de petits côtés (image vectorisée, texte) a beaucoup de coins.
 
 ---
 
+## Piste n° 3 (pas encore de ticket) — une référence faible perdue à chaque lecture d'attribut
+
+**Faits mesurés** (FreeCAD 1.1.4 portable, `freecadcmd`, 2026-11-04, [M1]) : 1 000 lectures de `obj.Placement`,
+`obj.Length`, `shape.BoundBox`, `face.BoundBox`, `path.BoundBox` ou `FreeCAD.Placement().Base` laissent chacune
+1 000 références faibles mortes que rien ne libère (80 octets l'une) ; `obj.Shape`, `shape.Faces`, `face.Area`,
+`path.Commands` et `obj.getPropertyByName(...)` n'en laissent aucune. Dans Fraiz, environ 10 000 par cycle de 20
+opérations de `d5-memory-ops`, presque toutes dans le code CAM de FreeCAD.
+
+**Cause** (`src/Base/PyObjectBase.cpp`, `PyObjectBase::trackAttribute`, même code sur `main` au 2026-10-23) :
+`createWeakRef` rend une nouvelle référence, `PyDict_SetItemString` en prend une deuxième, la première n'est jamais
+rendue (`Py_DECREF(obj_ref)` manquant après `PyDict_SetItemString`).
+
+**À faire avant un ticket** : le reproduire sur une version de développement à jour, écrire le test (compte des
+références faibles mortes après 1 000 lectures de `box.Placement`).
+
+---
+
 ## Faire les PR (quand tu es prêt)
 
 Les deux branches sont locales, non commitées : le message de commit doit venir de toi. Pour chacune :
