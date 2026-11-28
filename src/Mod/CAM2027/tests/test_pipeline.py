@@ -870,6 +870,9 @@ class TestPipeline(unittest.TestCase):
             m = machmod.lunyee_4040_nova()
             m.travel_x_mm, m.max_feed_xy_mm_min, m.collet = 400.0, 5000.0, "ER11"
             machmod.save_default_machine(m)
+            # écrit sur le disque tout de suite (Fraiz fermé par Windows pendant un gel : profil perdu)
+            with open(FreeCAD.ConfigGet("UserParameter"), encoding="utf-8") as fp:
+                self.assertIn("ER11", fp.read())
             proj = Project.create("t_default_machine", starter_library())
             try:
                 self.assertEqual((proj.machine.travel_x_mm, proj.machine.max_feed_xy_mm_min, proj.machine.collet),

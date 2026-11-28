@@ -185,6 +185,12 @@ def save_default_machine(machine):
     import FreeCAD
 
     FreeCAD.ParamGet(DEFAULT_PARAM).SetString("DefaultMachine", json.dumps(machine.to_dict()))
+    # écrit tout de suite : FreeCAD n'écrit user.cfg qu'à une fermeture normale ; Fraiz fermé par Windows
+    # (« Ne répond pas ») perdait le profil saisi, à refaire au projet suivant
+    try:
+        FreeCAD.saveParameter("User parameter")
+    except Exception as exc:
+        FreeCAD.Console.PrintWarning("Fraiz: machine profile not written to disk yet (%s)\n" % exc)
 
 
 def lunyee_4040_nova():
