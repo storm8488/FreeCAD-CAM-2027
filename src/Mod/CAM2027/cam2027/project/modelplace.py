@@ -133,6 +133,10 @@ def placement_matrix(box, spec, stock):
     scaled = transform_box(box, sr)
     zero = zero_plane(scaled)
     depth = spec.get("depth")
+    if depth is None and spec.get("axis_z") is not None:
+        # brut rond d'axe X (4e axe) : modèle centré en Z sur l'axe, pas posé au ras du dessus (il dépassait
+        # autour de l'axe même bien orienté)
+        depth = stock["zmax"] - zero - (float(spec["axis_z"]) - (scaled.ZMin + scaled.ZMax) / 2.0)
     if depth is None:
         depth = default_depth(scaled)
     depth = float(depth)
@@ -353,6 +357,79 @@ def overflow_round(box, points, cyl, tol=1e-6):
     out[key + "+"] = hi if hi > tol else 0.0
     out["r"] = radial_overflow(points, cyl, tol)
     return out
+
+
+def axis_z(cyl):
+    """Z de l'axe d'un brut rond d'axe X (centrage du modèle sur l'axe A) ; None pour un autre axe."""
+    if cyl is None or abs(cyl["axis"].x) < 0.999:
+        return None
+    return float(cyl["base"].z)
+
+
+def carry_scale(scale, before, after):
+    """Échelle (sur les axes finaux) d'une pose ``before`` = (orientation, rotation Z) reportée sur la pose
+    ``after`` : chaque axe du fichier garde son facteur (sans cela, une pièce réduite sur un seul axe était
+    déformée quand on la tournait)."""
+    a, b = rotation_matrix(*before).A, rotation_matrix(*after).A
+    source = [1.0, 1.0, 1.0]
+    for i in range(3):
+        for j in range(3):
+            if a[4 * i + j]:
+                source[j] = scale[i]
+    out = [1.0, 1.0, 1.0]
+    for i in range(3):
+        for j in range(3):
+            if b[4 * i + j]:
+                out[i] = source[j]
+    return tuple(out)
+
+
+def best_fit(box, points, cyl, spec, discard=False):
+    """Pose (orientation initiale, rotation autour de Z) qui fait le mieux tenir le modèle dans le brut rond
+    ``cyl`` : dict ``orientation``, ``rotate_z``, ``scale`` (reportée sur la pose), ``depth`` (gardée si la pose
+    courante tient déjà, sinon None : profondeur automatique), ``overflow`` (mm). ``points`` : sommets du modèle
+    dans le fichier (numpy, n x 3) ; ``spec`` : réglages de la page ; ``discard`` : ce qui est sous le plan zéro
+    est rejeté (une pose qui le rejette entièrement est écartée, la moins rognée est préférée à égalité).
+    Un modèle long posé debout (« Dessus ») dans le brut du 4e axe le traversait de part en part."""
+    import numpy
+
+    pts = numpy.asarray(points, dtype=float).reshape(-1, 3)
+    spec = dict(spec)
+    if "axis_z" not in spec:
+        spec["axis_z"] = axis_z(cyl)
+    stock = spec.get("stock_bounds") or round_stock_bounds(cyl)
+    norm = lambda rz: 180 if rz == -180 else rz  # noqa: E731 (-180 et +180 : même pose)
+    current = (spec.get("orientation", "top"), norm(spec.get("rotate_z", 0)))
+    scale = tuple(spec.get("scale", (1.0, 1.0, 1.0)))
+
+    def score(trial):
+        m, info = placement_matrix(box, trial, stock)
+        a = m.A
+        rot = numpy.array([[a[0], a[1], a[2]], [a[4], a[5], a[6]], [a[8], a[9], a[10]]])
+        placed = pts.dot(rot.T) + numpy.array((a[3], a[7], a[11]))
+        b = info["box"]
+        if discard:
+            placed = placed[placed[:, 2] >= info["zero_z"] - 1e-9]
+            b = FreeCAD.BoundBox(b.XMin, b.YMin, max(b.ZMin, info["zero_z"]), b.XMax, b.YMax, b.ZMax)
+        if not len(placed):
+            return float("inf"), 0
+        return sum(overflow_round(b, placed, cyl).values()), len(placed)
+
+    total, _kept = score(spec)
+    if total <= 1e-6:  # déjà dedans : rien ne bouge, profondeur saisie comprise
+        return {"orientation": current[0], "rotate_z": spec.get("rotate_z", 0), "scale": scale,
+                "depth": spec.get("depth"), "overflow": 0.0}
+    best = None
+    for o in ORIENTATION_ORDER:
+        for rz in ROTATIONS_Z:
+            if rz == -180:
+                continue
+            s = carry_scale(scale, current, (o, rz))
+            total, kept = score(dict(spec, orientation=o, rotate_z=rz, scale=s, depth=None))
+            key = (round(total, 6), -kept, (o, rz) != current)
+            if best is None or key < best[0]:
+                best = (key, {"orientation": o, "rotate_z": rz, "scale": s, "depth": None, "overflow": total})
+    return best[1]
 
 
 def overflow_mesh_round(mesh, cyl, tol=1e-6, levels=6):

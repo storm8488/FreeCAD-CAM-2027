@@ -373,6 +373,81 @@ def scenario_import_round_stock(scenario, files, tmp):
     G.pump(0.3)
 
 
+def scenario_import_rotary_fit(scenario, files, tmp):
+    """Brut du 4e axe (cylindre R 40 x 140 d'axe X) et figurine debout de 58 x 49 x 120 : la page d'import la
+    couche le long de l'axe dès l'ouverture, centrée sur l'axe, sans dépassement ; « Dessus » la remet en
+    travers (dépassement annoncé), « Ajuster dans le brut rond » la recouche. Vu par l'utilisateur : impossible
+    de faire tenir son STL dans le cylindre."""
+    import Part
+
+    _t2().window_size()
+    proj = G.new_project(scenario, "Rotary fit")
+    if proj is None:
+        return
+    proj.create_job([], stock={"kind": "cylinder_x", "radius": 40.0, "length": 140.0, "x_start": -70.0,
+                               "center": (0.0, 0.0)})
+    figure = os.path.join(tmp, "rotary-figure.step")
+    Part.makeBox(58, 49, 120).exportStep(figure)
+    seen = {}
+
+    def drive(page):
+        seen["opened"] = (page.orientation, page.rotate_z, page.overflow_label.text())
+        box = page._last[1]["box"]
+        seen["box"] = [round(v, 3) for v in (box.XLength, (box.YMin + box.YMax) / 2, (box.ZMin + box.ZMax) / 2)]
+        page.orient_buttons["top"].setChecked(True)
+        G.pump(0.2)
+        seen["top"] = page.overflow_label.text()
+        page.fit_button.click()
+        G.pump(0.2)
+        seen["fit"] = (page.orientation, page.rotate_z, page.overflow_label.text())
+        # taille saisie (moitié, proportions gardées) sans « Appliquer », puis « Ajuster » : elle est prise en compte
+        page.size_spins[0].setValue(60.0)
+        page.fit_button.click()
+        G.pump(0.2)
+        seen["half"] = [round(v, 2) for v in page._applied_sizes()]
+        # « au ras du dessus » sur le brut rond : dessus du modèle au dessus du brut, et le reste après un changement
+        page.flush_button.click()
+        G.pump(0.2)
+        seen["flush"] = round(page._last[1]["box"].ZMax, 3)
+        page.size_spins[0].setValue(120.0)
+        page.apply_size()
+        G.pump(0.2)
+        seen["flush_after_size"] = round(page._last[1]["box"].ZMax, 3)
+        page.fit_button.click()  # retour au centrage sur l'axe avant l'import
+        G.pump(0.2)
+        shot(scenario, "import-rotary-fit", page)
+        return True
+
+    _import_page_in_stock(scenario, figure, drive)
+    G.log("  rotary fit: opened %s, box %s, top %r, fit %s" % (seen.get("opened"), seen.get("box"), seen.get("top"),
+                                                             seen.get("fit")))
+    fits = G.tr("The model fits in the stock.")
+    if not seen.get("opened") or seen["opened"][2] != fits:
+        G.problem(scenario, "rotary fit: the model does not fit when the page opens: %s" % (seen.get("opened"),))
+    if seen.get("box") != [120.0, 0.0, 0.0]:
+        G.problem(scenario, "rotary fit: model not laid along the axis and centred on it: %s" % seen.get("box"))
+    if seen.get("top") == fits:
+        G.problem(scenario, "rotary fit: standing up across the cylinder reported as fitting")
+    if not seen.get("fit") or seen["fit"][2] != fits:
+        G.problem(scenario, "rotary fit: Fit in the round stock did not lay the model back: %s" % (seen.get("fit"),))
+    G.log("  rotary fit: typed half size then fit %s, flush top %s, after a size change %s" % (
+        seen.get("half"), seen.get("flush"), seen.get("flush_after_size")))
+    if seen.get("half") != [60.0, 29.0, 24.5]:
+        G.problem(scenario, "rotary fit: the size typed before Fit was lost: %s" % seen.get("half"))
+    if seen.get("flush") != 40.0 or seen.get("flush_after_size") != 40.0:
+        G.problem(scenario, "rotary fit: flush top not kept on the round stock: %s / %s" % (seen.get("flush"), seen.get("flush_after_size")))
+    proj = G.project()
+    models = list(proj.job.Model.Group) if proj is not None and proj.has_job else []
+    if len(models) != 1:
+        G.problem(scenario, "rotary fit: imported part not in the job")
+    else:
+        bb = models[0].Shape.BoundBox
+        if abs(bb.XLength - 120.0) > 1e-3 or abs(bb.Center.z) > 1e-3 or abs(bb.Center.y) > 1e-3:
+            G.problem(scenario, "rotary fit: imported part not along the axis: %s" % bb)
+    FreeCAD.closeDocument(proj.doc.Name)
+    G.pump(0.3)
+
+
 def scenario_import_both_sides(scenario, files, tmp):
     """Projet double face (« Dimensions du brut ») : la page Position propose « Créer les deux côtés », cochée ;
     Importer place la pièce et crée la face B (pièce retournée autour de X) en une étape d'annulation."""
@@ -737,6 +812,7 @@ def scenarios(h, files, tmp):
         ("n5-navigator-320", lambda: _run("n5-navigator-320", lambda: scenario_navigator_320("n5-navigator-320", files, tmp))),
         ("n5-focus-reactivate", lambda: _run("n5-focus-reactivate", lambda: scenario_focus_reactivate("n5-focus-reactivate", files, tmp))),
         ("n5-import-round-stock", lambda: _run("n5-import-round-stock", lambda: scenario_import_round_stock("n5-import-round-stock", files, tmp))),
+        ("n5-import-rotary-fit", lambda: _run("n5-import-rotary-fit", lambda: scenario_import_rotary_fit("n5-import-rotary-fit", files, tmp))),
         ("n5-import-both-sides", lambda: _run("n5-import-both-sides", lambda: scenario_import_both_sides("n5-import-both-sides", files, tmp))),
         ("n5-journey", lambda: _run("n5-journey", lambda: scenario_journey("n5-journey", files, tmp))),
         ("n5-import-big-mesh", lambda: _run("n5-import-big-mesh", lambda: scenario_import_big_mesh("n5-import-big-mesh", files, tmp))),

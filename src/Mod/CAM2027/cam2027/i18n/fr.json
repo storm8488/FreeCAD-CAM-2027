@@ -2136,5 +2136,8 @@
   "Stock left by side A...": "Brut laissé par la face A...",
   "Stock left by side A not available: {error}": "Brut laissé par la face A indisponible : {error}",
   "Side B starts from the stock left by side A, turned over (columns of {cell:.1f} mm).": "La face B part du brut laissé par la face A, retourné (colonnes de {cell:.1f} mm).",
-  "side A leaves no stock for side B": "la face A ne laisse aucun brut pour la face B"
+  "side A leaves no stock for side B": "la face A ne laisse aucun brut pour la face B",
+  "Fit in the round stock": "Ajuster dans le brut rond",
+  "Turn the model so that it fits best in the cylinder (its long side along the cylinder axis)": "Tourne le modèle pour qu'il tienne au mieux dans le cylindre (son grand côté le long de l'axe du cylindre)",
+  "No orientation fits completely: {over} mm still stick out. Reduce the model size.": "Aucune orientation ne tient entièrement : {over} mm dépassent encore. Réduisez la taille du modèle."
 }

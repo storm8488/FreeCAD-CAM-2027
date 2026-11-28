@@ -176,6 +176,7 @@ class ImportPage(Page):
         self.rotate_z = 0
         self.scale = (1.0, 1.0, 1.0)
         self.depth = None  # None : dessus affleurant (suit l'orientation et la taille)
+        self.flush = False  # brut rond d'axe X : « au ras du dessus » demandé au lieu du centrage sur l'axe
         self.step = 0
         self._busy = False
         self.preview = None
@@ -199,6 +200,8 @@ class ImportPage(Page):
             FreeCAD.Console.PrintWarning("CAM2027: import preview unavailable: %s\n" % exc)
         self._show_step(0)
         self._refresh()
+        if self.round is not None:
+            self.fit_round(quiet=True)  # brut rond : orientation qui tient dans le cylindre dès l'ouverture
         if self.preview is not None:
             self.preview.fit()
 
@@ -254,6 +257,12 @@ class ImportPage(Page):
         row.addStretch(1)
         self.rot_buttons[0].setChecked(True)
         lay.addLayout(row)
+        # brut rond : les orientations sont des quarts de tour ; ce bouton essaie les 24 et garde celle qui tient
+        self.fit_button = QtWidgets.QPushButton(tr("Fit in the round stock"))
+        self.fit_button.setToolTip(tr("Turn the model so that it fits best in the cylinder (its long side along the cylinder axis)"))
+        self.fit_button.clicked.connect(lambda: self.fit_round())
+        self.fit_button.setVisible(self.round is not None)
+        lay.addWidget(self.fit_button)
 
         lay.addWidget(_section(tr("Model size"), "measure"))
         form = QtWidgets.QFormLayout()
@@ -370,7 +379,38 @@ class ImportPage(Page):
         """Réglages courants (ceux de ``modelplace.placement_matrix``) ; ``discard_below`` à part."""
         return {"orientation": self.orientation, "rotate_z": self.rotate_z, "scale": self.scale,
                 "center": self.center_check.isChecked(), "depth": self.depth, "source_box": self.box,
-                "stock_bounds": self.stock}
+                "stock_bounds": self.stock, "axis_z": None if self.flush else modelplace.axis_z(self.round)}
+
+    def fit_round(self, quiet=False):
+        """Brut rond : pose (orientation, rotation autour de Z) qui fait le mieux tenir le modèle ; une pose qui
+        tient déjà est gardée telle quelle."""
+        import numpy
+        from .commands import _info
+
+        if self.round is None:
+            return None
+        if self._pending_size() and not self.apply_size():  # taille saisie sans « Appliquer » : prise en compte
+            return None
+        if self._points is None:
+            self._points = numpy.array([(v.x, v.y, v.z) for v in self.mesh.Topology[0]], dtype=float).reshape(-1, 3)
+        fit = modelplace.best_fit(self.box, self._points, self.round, self.spec(),
+                                  discard=self.discard_check.isChecked())
+        for b in list(self.orient_buttons.values()) + list(self.rot_buttons.values()):
+            b.blockSignals(True)  # un seul rafraîchissement, après
+        try:
+            self.orient_buttons[fit["orientation"]].setChecked(True)
+            self.rot_buttons[fit["rotate_z"]].setChecked(True)
+        finally:
+            for b in list(self.orient_buttons.values()) + list(self.rot_buttons.values()):
+                b.blockSignals(False)
+        self.orientation, self.rotate_z, self.scale = fit["orientation"], fit["rotate_z"], fit["scale"]
+        if fit["depth"] is None:
+            self.depth, self.flush = None, False
+        self._refresh()
+        if fit["overflow"] > 1e-6 and not quiet:
+            over = "∞" if fit["overflow"] == float("inf") else _n(fit["overflow"])
+            _info(tr("No orientation fits completely: {over} mm still stick out. Reduce the model size.", over=over))
+        return fit
 
     def placement(self):
         return modelplace.placement_matrix(self.box, self.spec(), self.stock)
@@ -475,6 +515,7 @@ class ImportPage(Page):
 
     def _flush(self):
         self.depth = None
+        self.flush = True  # au ras du dessus, même sur un brut rond d'axe X ; suit la taille et l'orientation
         self._refresh()
 
     def _refresh(self):
