@@ -312,14 +312,40 @@ def meshes_to_solids(doc, objects):
 MESH_SURFACE_PROPERTY = "CAM2027MeshSurface"
 
 
+#: triangles convertis d'un seul appel (~0,25 s en console, ~0,5 s dans l'interface) : entre deux appels, l'interface reprend la main et « Arrêter »
+#: répond. D'un bloc, 578 000 triangles figeaient Fraiz 35 s (« Ne répond pas », fermé par Windows si on cliquait)
+MESH_SURFACE_CHUNK = 4000
+
+
+def _surface_from_topology(points, facets, tolerance):
+    """Faces non cousues de ``facets`` (indices dans ``points``) : par blocs de ``MESH_SURFACE_CHUNK`` triangles,
+    réunis dans un composé (mêmes faces que d'un bloc : elles ne sont pas cousues entre elles)."""
+    import Part
+
+    if len(facets) <= MESH_SURFACE_CHUNK:
+        shape = Part.Shape()
+        shape.makeShapeFromMesh((points, facets), tolerance, False)
+        return shape
+    import numpy
+
+    tri = numpy.asarray(facets, dtype=numpy.int64).reshape(-1, 3)
+    parts = []
+    for start in range(0, len(tri), MESH_SURFACE_CHUNK):
+        block = tri[start:start + MESH_SURFACE_CHUNK]
+        used, local = numpy.unique(block, return_inverse=True)
+        shape = Part.Shape()
+        shape.makeShapeFromMesh(([points[i] for i in used.tolist()], [tuple(f) for f in local.reshape(-1, 3).tolist()]),
+                                tolerance, False)
+        parts.append(shape)
+    return Part.makeCompound(parts)
+
+
 def mesh_to_surface(doc, mesh_obj, tolerance=0.05):
     """Faces du maillage dans un ``Part::Feature`` sans couture (14 s pour 215 000 triangles, contre 10 min
     cousu et converti en solide) ; le maillage est masqué. ``TypeError`` sur FreeCAD 1.0 (pas de paramètre
     ``sewShape``)."""
-    import Part
-
-    shape = Part.Shape()
-    shape.makeShapeFromMesh(mesh_obj.Mesh.Topology, tolerance, False)
+    points, facets = mesh_obj.Mesh.Topology
+    shape = _surface_from_topology(points, facets, tolerance)
     obj = doc.addObject("Part::Feature", mesh_obj.Name + "_surface")
     if FreeCAD.GuiUp and obj.ViewObject is not None:
         # affichage : le maillage d'origine (léger) ; la surface, utilisée pour les calculs, reste masquée

@@ -118,5 +118,29 @@ class TestRoundFit(unittest.TestCase):
         self.assertAlmostEqual(info["box"].ZMax, 0.0, places=9)
 
 
+class TestMeshSurfaceInChunks(unittest.TestCase):
+    """Gros maillage importé en surface 3D : converti par blocs (l'interface reprend la main entre deux blocs ;
+    d'un bloc, 578 000 triangles figeaient Fraiz 35 s, fermé par Windows), mêmes faces que d'un seul bloc."""
+
+    def test_same_faces_as_one_block(self):
+        import Mesh
+        from cam2027.project import importers
+
+        mesh = Mesh.createSphere(10.0, 40)
+        points, facets = mesh.Topology
+        one = Part.Shape()
+        one.makeShapeFromMesh((points, facets), 0.05, False)
+        old = importers.MESH_SURFACE_CHUNK
+        importers.MESH_SURFACE_CHUNK = 300
+        try:
+            chunked = importers._surface_from_topology(points, facets, 0.05)
+        finally:
+            importers.MESH_SURFACE_CHUNK = old
+        self.assertGreater(len(facets), 3 * 300)
+        self.assertEqual(len(chunked.Faces), len(one.Faces))
+        self.assertAlmostEqual(chunked.Area, one.Area, places=6)
+        self.assertTrue(chunked.BoundBox.isInside(one.BoundBox.Center))
+
+
 if __name__ == "__main__":
     unittest.main()
