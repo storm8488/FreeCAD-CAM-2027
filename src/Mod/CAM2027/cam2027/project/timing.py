@@ -17,6 +17,7 @@ import math
 DEFAULT_ACCELERATION = 500.0  # mm/s²
 DEFAULT_RAPID = 3000.0  # mm/min
 DEFAULT_JUNCTION_DEVIATION = 0.01  # mm (GRBL $11)
+DEFAULT_A_RAPID = 3600.0  # deg/min
 
 
 def segment_time(length, v_in, v_out, v_max, accel):
@@ -179,13 +180,16 @@ def _cycle_moves(name, p, modal, pos, z_start, retract_mode, feed, rapid, timed)
     return out, (x, y, back)
 
 
-def path_moves(commands, rapid_mm_min, start=None, timed=None):
+def path_moves(commands, rapid_mm_min, start=None, timed=None, a_moves=None):
     """``(p0, p1, avance mm/s)`` d'une liste de commandes Path (F en mm/s, unité interne de FreeCAD, modale ;
     arcs découpés par ``sim.path_segments``), et la position finale. Un seul passage sur les commandes (lire
     ``Parameters`` coûte : l'estimation est faite à chaque export).
 
     Mouvements en temps inverse (G93, axe A continu) : F est l'inverse de la durée (1 / min, donc 1 / s dans
-    l'unité interne) ; leur durée est ajoutée à la liste ``timed`` (secondes) au lieu d'un segment."""
+    l'unité interne) ; leur durée est ajoutée à la liste ``timed`` (secondes) au lieu d'un segment.
+
+    ``a_moves`` (liste) reçoit chaque mouvement qui écrit A : ``(rapide, A, Z pendant la rotation ou None,
+    distance XYZ mm)`` ; la durée des rotations rapides est ajoutée par ``estimate``."""
     from . import sim
 
     rapid = rapid_mm_min / 60.0
@@ -221,6 +225,13 @@ def path_moves(commands, rapid_mm_min, start=None, timed=None):
         p = c.Parameters
         if "F" in p:
             feed = float(p["F"])
+        if a_moves is not None and "A" in p:
+            if pos is None:
+                a_moves.append((bool(rapid_move), float(p["A"]), None, 0.0))
+            else:
+                end = (p.get("X", pos[0]), p.get("Y", pos[1]), p.get("Z", pos[2]))
+                a_moves.append((bool(rapid_move), float(p["A"]), min(pos[2], end[2]),
+                                math.sqrt(sum((e - b) ** 2 for e, b in zip(end, pos)))))
         if pos is None:
             pos = (p.get("X", 0.0), p.get("Y", 0.0), p.get("Z", 0.0))
             continue
@@ -260,20 +271,45 @@ def estimate(project):
     "without_accel": s}`` (le dernier : distance / avance, pour comparaison)."""
     from . import dressups as dressupmod
 
+    from . import export as exportmod
+
     accel, rapid, assumed = machine_settings(project.machine)
     rows, total, naive = [], 0.0, 0.0
     pos = None
+    a_moves, a_rows = [], []  # mouvements qui écrivent A, ligne (opération) de chacun
     for op in project.operations():
         base = dressupmod.base_operation(op)
         if getattr(base, "Active", True) is False:
             continue
         timed = []
-        moves, pos_end = path_moves(op.Path.Commands, rapid, pos, timed)
+        n_a = len(a_moves)
+        moves, pos_end = path_moves(op.Path.Commands, rapid, pos, timed, a_moves)
+        a_rows.extend([len(rows)] * (len(a_moves) - n_a))
         t = plan_time(moves, accel) + sum(timed)
-        rows.append((op.Label, t))
+        rows.append([op.Label, t])
         total += t
         naive += naive_time(moves) + sum(timed)
         pos = pos_end
+    # rotations rapides de A : durée max(distance XYZ / rapide, |ΔA| / vitesse A), angles comme à l'export
+    # (``export.shorten_a_rapids``) ; la machine part de A0
+    a_rate = getattr(project.machine.rotary, "max_feed_deg_min", None)
+    a_rate_assumed = not a_rate
+    a_rate = float(a_rate or DEFAULT_A_RAPID) / 60.0
+    offsets = exportmod.a_turn_offsets([m[:3] for m in a_moves], exportmod.a_turn_limits(project.machine, getattr(project, "job", None))
+                                       if a_moves else None)
+    a_prev = 0.0
+    for (is_rapid, a, _z, dist), off, row in zip(a_moves, offsets, a_rows):
+        if is_rapid:
+            extra = max(0.0, abs(a + off - a_prev) / a_rate - dist / (rapid / 60.0))
+            if extra > 0.0:
+                rows[row][1] += extra
+                total += extra
+                naive += extra
+                if a_rate_assumed:
+                    assumed.append("A rapid %g deg/min" % DEFAULT_A_RAPID)
+                    a_rate_assumed = False
+        a_prev = a + off
+    rows = [tuple(r) for r in rows]
     return {"operations": rows, "total": total, "assumed": assumed, "without_accel": naive,
             "acceleration": accel, "rapid": rapid}
 
