@@ -53,7 +53,7 @@ class BulkParseTest(unittest.TestCase):
     def test_rejected(self):
         from cam2027.project.bulkedit import parse
         for kind, text in (("int", "2.7"), ("float", "0.5abc"), ("float", "3 mm"), ("percent", "50abc"),
-                           ("int", "3x")):
+                           ("int", "3x"), ("int", "1e309"), ("float", "1e309"), ("float", "-1e309")):
             with self.assertRaises(ValueError, msg="%s %r" % (kind, text)):
                 parse(kind, text)
 
@@ -101,6 +101,21 @@ class BulkApplyTest(unittest.TestCase):
             bulkedit.apply(proj, ops, {"StepOver": 0, "ClearanceHeight": 40.0})
         self.assertEqual([(float(o.ClearanceHeight.getValueAs("mm")), float(o.StepOver)) for o in ops], before)
         self.assertEqual(json.dumps(proj.registry, sort_keys=True, default=str), reg_before)
+        # opérations passées en itérateur : vérifiées puis écrites (Astra)
+        bulkedit.apply(proj, iter(ops), {"ClearanceHeight": 41.0})
+        self.assertEqual([float(o.ClearanceHeight.getValueAs("mm")) for o in ops], [41.0, 41.0])
+        # recouvrement réel (3D) d'abord, entier (poche) ensuite : la ligne prend le genre le plus strict (Astra)
+        surf = proj.add_operation("surface3d", "Surface", asm.id, pid, base=[(clone, [])])[0]
+        kinds = {}
+        from cam2027.project import operations as opsmod
+        for op in (surf, ops[0]):
+            kinds[op.Label] = opsmod.param_kind(op, "StepOver")[0]
+        row = next((r for r in bulkedit.compare(proj, [surf, ops[0]]) if r["name"] == "StepOver"), None)
+        self.assertEqual(sorted(kinds.values()), ["float", "percent"])  # cas visé présent
+        self.assertIsNotNone(row)
+        self.assertEqual(row["kind"], "percent", kinds)
+        bulkedit.apply(proj, [surf, ops[0]], {"StepOver": bulkedit.parse(row["kind"], "12")})
+        self.assertEqual(int(ops[0].StepOver), 12)
 
 
 def _reference_stats(path):

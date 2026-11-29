@@ -9,17 +9,20 @@
   début de projet s'ouvre, comme le bouton du navigateur.
 """
 
+import shutil
 import tempfile
 import traceback
 
 import FreeCADGui
 
 G = None
+_TMP = []  # dossiers d'essai, supprimés à la fin de chaque scénario
 
 
 def _build(scenario, kinds):
     G.new_project(scenario, scenario)
-    G.driver.open_files.append(G._s3()._two_pocket_part(tempfile.mkdtemp()))
+    _TMP.append(tempfile.mkdtemp(prefix="cam2027-c6-"))
+    G.driver.open_files.append(G._s3()._two_pocket_part(_TMP[-1]))
     G.run_command(scenario, "CAM2027_ImportModel")
     G.run_command(scenario, "CAM2027_StockFixture")
     for k in kinds:
@@ -132,6 +135,9 @@ def _run(scenario, fn):
         fn()
     except Exception:
         G.problem(scenario, "scenario crashed:\n%s" % traceback.format_exc())
+    finally:
+        while _TMP:
+            shutil.rmtree(_TMP.pop(), ignore_errors=True)
 
 
 def scenarios(h, files, tmp):

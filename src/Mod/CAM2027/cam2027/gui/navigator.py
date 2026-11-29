@@ -28,13 +28,19 @@ _STATE_ICONS = {"inactive": "visibility", "todo": "calculate", "stale": "recalcu
 COL_NAME, COL_STATE, COL_TOOL, COL_TIME, COL_SHOW = range(5)
 
 
-def _compute(proj):
+def _compute(proj, action=None):
     """Recalcul après une action du navigateur, derrière la fenêtre de progression et « Arrêter le calcul »
-    (comme les commandes du menu) : sans elle, l'interface restait figée sans moyen d'arrêter."""
+    (comme les commandes du menu) : sans elle, l'interface restait figée sans moyen d'arrêter. ``action`` (qui
+    peut elle-même calculer : copie d'une gravure enroulée) passe derrière la même fenêtre ; retourne son résultat,
+    None si le calcul a été arrêté pendant elle."""
     from .commands import busy
 
+    result = None
     with busy(tr("Computing the toolpaths..."), stoppable=proj):
+        if action is not None:
+            result = action()
         proj.compute()
+    return result
 
 
 def _warn(text):
@@ -956,13 +962,13 @@ class Navigator(QtWidgets.QWidget):
             return
         try:
             with undo.transaction(proj.doc, tr("Duplicate")):
-                new, _rec = proj.duplicate_operation(op)
-                _compute(proj)
+                copy = _compute(proj, lambda: proj.duplicate_operation(op))
         except Exception as exc:
             _warn(tr_msg(exc))
             return
         self.refresh()
-        self._reselect(new.Name)
+        if copy is not None:
+            self._reselect(copy[0].Name)
 
     def delete_selected(self):
         proj, op = self._selected()

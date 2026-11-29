@@ -48,6 +48,9 @@ def compare(project, ops):
     order = {g: i for i, (g, _l) in enumerate(paramspec.GROUPS)}
     for name in names or []:
         kind, choices = opsmod.param_kind(ops[0], name)
+        kinds = set(opsmod.param_kind(op, name)[0] for op in ops)
+        if len(kinds) > 1:  # réel ici, entier là (StepOver 3D / poche) : le plus strict, sinon pas de ligne commune
+            kind = "percent" if kinds <= {"float", "percent"} else "int" if kinds <= {"float", "int"} else "other"
         if kind in ("other", "vector"):
             continue
         values = [opsmod.read_params(op, [name]).get(name) for op in ops]
@@ -100,6 +103,7 @@ def parse(kind, text, choices=()):
 
 def apply(project, ops, changes):
     """Écrit ``changes`` = ``{paramètre: valeur}`` sur chaque opération ; retourne ``{opération: [ignorés]}``."""
+    ops = list(ops)
     for op in ops:  # tout vérifier avant d'écrire : une valeur refusée par l'une n'en modifie aucune
         project.check_operation(op, dict(changes))
     ignored = {}

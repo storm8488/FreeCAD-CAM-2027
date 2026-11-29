@@ -130,7 +130,7 @@ class BulkEditDialog(QtWidgets.QDialog):
         self.bad = None
         try:
             changes = self.changes()
-            for op in self.operations():
+            for op in self.operations() if changes else ():
                 self.proj.check_operation(op, dict(changes))
         except ValueError as exc:
             self.error.setText(tr_msg(exc))

@@ -89,7 +89,10 @@ def to_float(value, strict=False):
     m = _NUMBER.match(str(value))
     if not m or (strict and m.group(2)):
         raise ValueError("nombre illisible %r" % (value,))
-    return float(m.group(1).replace(",", "."))
+    number = float(m.group(1).replace(",", "."))
+    if strict and not math.isfinite(number):  # « 1e309 »
+        raise ValueError("nombre illisible %r" % (value,))
+    return number
 
 
 def fmt_mm(value, digits=3):
