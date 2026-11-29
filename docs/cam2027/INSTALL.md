@@ -41,8 +41,9 @@ powershell -ExecutionPolicy Bypass -File scripts\build-distribution.ps1
 powershell -ExecutionPolicy Bypass -File scripts\install-shortcut.ps1
 ```
 
-Fabrique le logiciel CAM2027 séparé dans `%USERPROFILE%\CAM2027` (sans les ateliers de modélisation,
-nom et icône CAM2027, réglages dans `%APPDATA%\CAM2027`) et crée les raccourcis vers `CAM2027.exe`.
+Fabrique le logiciel Fraiz séparé dans `%USERPROFILE%\Fraiz` (sans les ateliers de modélisation,
+nom et icône Fraiz, réglages dans `%APPDATA%\Fraiz`) et crée les raccourcis vers `Fraiz.exe` ; un ancien
+`%USERPROFILE%\CAM2027` est repris (déplacé si Fraiz ne tourne pas depuis lui).
 Détails : [DISTRIBUTION.md](DISTRIBUTION.md).
 
 ## Lanceur de développement (atelier dans FreeCAD complet)

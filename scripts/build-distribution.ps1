@@ -6,12 +6,15 @@
 #     dossier de réglages propre (%APPDATA%\Fraiz), réglages par défaut ;
 #   - exécutables Fraiz.exe (interface) et FraizCmd.exe (console).
 # Le FreeCAD source n'est jamais modifié.
+# Dossier par défaut : %USERPROFILE%\Fraiz. L'ancien dossier %USERPROFILE%\CAM2027 (-OldDest) est d'abord repris
+# (déplacé, puis reconstruit) si Fraiz n'existe pas encore et si Fraiz ne tourne pas depuis l'ancien dossier.
 #
 # Usage : powershell -ExecutionPolicy Bypass -File scripts\build-distribution.ps1 [-Source <dossier>] [-Dest <dossier>]
 
 param(
     [string]$Source = "$env:LOCALAPPDATA\CAM2027\FreeCAD-1.1.4\FreeCAD_1.1.4-Windows-x86_64-py311",
-    [string]$Dest = "$env:USERPROFILE\CAM2027",
+    [string]$Dest = "$env:USERPROFILE\Fraiz",
+    [string]$OldDest = "$env:USERPROFILE\CAM2027",
     [string[]]$KeepExtra = @()
 )
 
@@ -45,6 +48,17 @@ $Binaries = @{
 }
 
 if (-not (Test-Path "$Source\bin\FreeCAD.exe")) { throw "FreeCAD introuvable dans $Source" }
+. (Join-Path $PSScriptRoot "legacy-app.ps1")
+# un -Dest choisi sans -OldDest (dossier de préparation...) : l'ancien dossier de l'utilisateur n'est pas repris
+if (-not $PSBoundParameters.ContainsKey("Dest") -or $PSBoundParameters.ContainsKey("OldDest")) {
+    $null = Move-LegacyApp $OldDest $Dest
+}
+# $Dest est supprimé puis refait : refuser un dossier qui n'est pas le logiciel (projets, sources...)
+if ((Test-Path $Dest) -and (Get-ChildItem -Force $Dest | Select-Object -First 1) -and -not (Test-FraizApp $Dest) -and
+    -not (Test-Path (Join-Path $Dest "bin\FreeCAD.exe"))) {
+    throw "$Dest existe et n'est pas Fraiz (pas de bin\Fraiz.exe) : choisissez un autre -Dest."
+}
+if (Get-AppProcess $Dest) { throw "Fraiz tourne depuis $Dest : fermez-le avant de reconstruire." }
 
 Write-Host "Copie de FreeCAD vers $Dest (sans les modules supprimés)..."
 if (Test-Path $Dest) { Remove-Item -Recurse -Force $Dest }
