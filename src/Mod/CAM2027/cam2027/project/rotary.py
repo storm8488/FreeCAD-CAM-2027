@@ -28,7 +28,7 @@ coupe) et tracés par ``wrap.preview_polylines``.
 
 import math
 
-from ..i18n import UserError, tr
+from ..i18n import Msg, UserError, tr
 from . import wrap as wrapmod
 
 KINDS = {
@@ -286,18 +286,23 @@ def _tip(x, y, z, dy, radius):
     return x, dy * c + h * s, -dy * s + h * c
 
 
-def gcode_lines(moves, radius, center, sign, feed, plunge_feed):
+def gcode_lines(moves, radius, center, sign, feed, plunge_feed, max_a_rate=None, stats=None):
     """Lignes G-code d'un parcours enroulé ; mouvements avec décalage Y (parois radiales) : X, Y, Z et A
     ensemble en G93, F = avance / déplacement de la pointe sur la pièce. Sans décalage : ``wrap.wrap_moves``
-    (même sortie qu'avant)."""
+    (même sortie qu'avant). ``max_a_rate`` (deg/min) : coupes ralenties pour que A ne la dépasse pas, comptées
+    dans ``stats`` (``wrap.bounded_inverse_feed``)."""
+    stats = {} if stats is None else stats
     if not has_y_offset(moves):
-        return wrapmod.wrap_moves(moves, radius, center, sign, feed, plunge_feed)
+        return wrapmod.wrap_moves(moves, radius, center, sign, feed, plunge_feed, max_a_rate, stats)
     if radius <= 0:
         raise UserError("wrapping radius must be positive")
     cy, cz = center
 
     def machine(x, y, z, dy):
         return "X%.4f Y%.4f A%.4f" % (x, cy + dy, sign * math.degrees(y / radius)), "Z%.4f" % (cz + radius + z)
+
+    def a_of(y):
+        return float("%.4f" % (sign * math.degrees(y / radius)))
 
     lines, prev, inverse = ["G94"], None, False
     for m in moves:
@@ -308,7 +313,7 @@ def gcode_lines(moves, radius, center, sign, feed, plunge_feed):
             lines += ["G0 %s" % machine(x, y, max(z, 0.0), dy)[1], "G0 %s" % machine(x, y, z, dy)[0]]
             if z < 0:
                 lines.append("G0 %s" % machine(x, y, z, dy)[1])
-            prev = (x, y, z, dy)
+            prev, last_a = (x, y, z, dy), a_of(y)
             continue
         if kind == "rapid":
             if inverse:
@@ -316,7 +321,7 @@ def gcode_lines(moves, radius, center, sign, feed, plunge_feed):
                 inverse = False
             xya, zw = machine(x, y, z, dy)
             lines += ["G0 %s" % zw, "G0 %s" % xya] if z > prev[2] else ["G0 %s" % xya, "G0 %s" % zw]
-            prev = (x, y, z, dy)
+            prev, last_a = (x, y, z, dy), a_of(y)
             continue
         if feed <= 0 or plunge_feed <= 0:
             raise UserError("wrapping needs positive feeds")
@@ -338,7 +343,10 @@ def gcode_lines(moves, radius, center, sign, feed, plunge_feed):
             length = max(math.dist(tip, last), 0.25 * math.dist(top, last_top), 1e-3)
             last, last_top = tip, top
             xya, zw = machine(*q)
-            lines.append("G1 %s %s F%.4f" % (xya, zw, rate / length))
+            a = a_of(q[1])
+            f = wrapmod.bounded_inverse_feed(rate / length, a, last_a, max_a_rate, stats, length)
+            lines.append("G1 %s %s F%.4f" % (xya, zw, f))
+            last_a = a
         prev = (x, y, z, dy)
     if inverse:
         lines.append("G94")
@@ -863,7 +871,13 @@ def generate(project, op):
     if not moves:
         raise UserError("{op}: no toolpath (nothing to cut)", op=op.Label)
     values = rec["values"]
-    lines = gcode_lines(moves, radius, (cy, cz), sign, values["feed_mm_min"], values["plunge_feed_mm_min"])
+    max_a_rate = project.machine.rotary.max_feed_deg_min
+    stats = {}
+    lines = gcode_lines(moves, radius, (cy, cz), sign, values["feed_mm_min"], values["plunge_feed_mm_min"],
+                        max_a_rate, stats)
+    if stats.get("slowed"):
+        warnings.append(Msg("A axis max feed {m:.0f} deg/min: the feed is reduced on {n} of {t} cutting moves (down to {f:.0f} mm/min, near the axis)",  # noqa: E501
+                            m=max_a_rate, n=stats["slowed"], t=stats["cuts"], f=stats["min_feed"]))
     gcode = wrapmod.path_gcode(lines)
     same = kind == "rotary3d" and hit is not None and list(op.Gcode) == list(gcode)
     if not same:
@@ -874,10 +888,14 @@ def generate(project, op):
         shown.Label = tr("{name} (preview)", name=op.Label)
     else:
         project._wrap_preview(op, preview(moves, radius, (cy, cz)))
-    rec["warnings"] = [w for w in rec.get("warnings", []) if not w.startswith(("drawing Y", "drawing X"))] + warnings
+    rec["warnings"] = [w for w in rec.get("warnings", []) if not w.startswith(GENERATED_WARNINGS)] + warnings
     project._save_registry(reg)
     project.doc.recompute()
     return lines, moves
+
+
+#: débuts des avertissements que ``generate`` refait à chaque calcul (les anciens sont retirés)
+GENERATED_WARNINGS = ("drawing Y", "drawing X", "A axis max feed")
 
 
 def add_operation(project, kind, name, assembly_id, preset_id, base=None, params=None):

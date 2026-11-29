@@ -110,5 +110,87 @@ class TestTipStaysOnItsSide(unittest.TestCase):
         rotary.check_tip_above_axis([("rapid", 0.0, 0.0, 5.0), ("plunge", 0.0, 0.0, -25.0)], STOCK)
 
 
+def box_project(name, max_feed_deg_min=3600.0, size=(60.0, 30.0, 30.0)):
+    """Boîte centrée sur l'axe A dans un brut rond R25 x 100, profil grbl avec A (course ± 100 000°)."""
+    import os
+    import tempfile
+
+    from cam2027.project.machine import MachineProfile, RotaryAxis
+    from cam2027.project.project import Project
+    from cam2027.tools.library import starter_library
+
+    path = os.path.join(tempfile.mkdtemp(prefix="cam2027-rk1-"), "box.step")
+    lx, ly, lz = size
+    Part.makeBox(lx, ly, lz, V(-lx / 2.0, -ly / 2.0, -lz / 2.0)).exportStep(path)
+    lib = starter_library()
+    machine = MachineProfile("test", controller="grbl", post_processor="grbl",
+                             post_processor_args="--no-show-editor --precision=4")
+    machine.rotary = RotaryAxis(present=True, about="X", center_offset_mm=(0.0, 0.0), positive_direction="right_hand",
+                                min_deg=-100000.0, max_deg=100000.0, max_feed_deg_min=max_feed_deg_min)
+    proj = Project.create(name, lib, machine)
+    part = proj.import_model(path, label="Box").objects[0]
+    proj.create_job([part], stock={"kind": "cylinder_x", "radius": STOCK, "length": 100.0, "x_start": -50.0,
+                                   "center": (0.0, 0.0)})
+    ball = lib.search("6 mm ball end mill")[0]
+    return proj, lib.assemblies_for_tool(ball.id)[0], ball
+
+
+def a_rates(text):
+    """Vitesses de A (deg/min) des coupes G93 du G-code posté."""
+    import re
+
+    rates, inverse, a, motion = [], False, None, None
+    for raw in text.splitlines():
+        line = raw.split("(")[0].strip()
+        if "G93" in line:
+            inverse = True
+        if "G94" in line:
+            inverse = False
+        for g in re.findall(r"\bG0*([0-3])\b", line):
+            motion = g
+        words = dict((k, float(v)) for k, v in re.findall(r"([AF])(-?\d+\.?\d*)", line))
+        if "A" in words:
+            if inverse and motion == "1" and a is not None and "F" in words:
+                rates.append(abs(words["A"] - a) * words["F"])
+            a = words["A"]
+    return rates
+
+
+class TestAxisSpeed(unittest.TestCase):
+    """Constats 1 et 25 : en spirale, le F en temps inverse dépassait la vitesse maximale de A ; l'opération était
+    « calculée » sans avertissement, puis l'export bloqué (5730 deg/min sur la boîte, maximum 3600)."""
+
+    def test_spiral_feed_bounded_by_the_a_axis(self):
+        from cam2027.project import rotary
+
+        proj, asm, ball = box_project("K1 spiral A speed")
+        self.addCleanup(proj.close)
+        op, rec = rotary.add_operation(proj, "rotary3d", "Spiral", asm.id, ball.presets[0].id,
+                                       params={"stepover": 1.0, "sample": 0.25, "spiral": True})
+        self.assertTrue(any(w.startswith("A axis max feed 3600 deg/min") for w in rec["warnings"]), rec["warnings"])
+        text, analysis, issues = proj.preview_gcode()
+        self.assertNotIn("error", [lvl for lvl, _m in issues], issues)
+        rates = a_rates(text)
+        self.assertGreater(len(rates), 1000)
+        self.assertLessEqual(max(rates), 3600.0)
+        self.assertGreater(max(rates), 3500.0)  # ralenti juste ce qu'il faut
+        rotary.generate(proj, op)  # recalcul : l'avertissement n'est pas répété
+        self.assertEqual(sum(1 for w in proj.registry[op.Name]["warnings"] if w.startswith("A axis max feed")), 1)
+
+    def test_no_limit_no_change(self):
+        """Profil sans vitesse maximale de A : F inchangé (avance / longueur), aucun avertissement."""
+        from cam2027.project import wrap
+
+        moves = [("rapid", 0.0, 0.0, 5.0), ("plunge", 0.0, 0.0, -1.0), ("cut", 0.0, 10.0, -1.0)]
+        free = wrap.wrap_moves(moves, 20.0, (0.0, 0.0), 1, 1000.0, 300.0)
+        stats = {}
+        same = wrap.wrap_moves(moves, 20.0, (0.0, 0.0), 1, 1000.0, 300.0, 1.0e9, stats)
+        self.assertEqual(free, same)
+        self.assertNotIn("slowed", stats)
+        slow = wrap.wrap_moves(moves, 20.0, (0.0, 0.0), 1, 1000.0, 300.0, 600.0, stats)
+        self.assertEqual(stats["slowed"], len([ln for ln in slow if ln.startswith("G1") and "A0.0000" not in ln]))
+        self.assertLessEqual(max(a_rates("\n".join(slow))), 600.0)
+
+
 if __name__ == "__main__":
     unittest.main()
