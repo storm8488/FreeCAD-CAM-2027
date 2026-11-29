@@ -287,7 +287,8 @@ def top_tiles(surf, nx, ny, cells=TILE_CELLS):
     """Faces du dessus : la B-spline découpée en tuiles d'environ ``cells`` × ``cells`` points (même surface).
     OpenCascade triangule une grande face B-spline en un temps et une mémoire bien plus que proportionnels :
     à l'écart de la finition 3D (0,0025 mm), le relief 80 × 60 du test prenait 23 s et 3,1 Go d'un seul tenant,
-    0,3 s et 0,25 Go en 10 × 10 tuiles."""
+    0,3 s et 0,25 Go en 10 × 10 tuiles. La surface est d'abord coupée en bandes en u, puis chaque bande en
+    tuiles : couper la surface entière pour chaque tuile prenait 10 s à 400 × 300 points (1900 tuiles)."""
     import Part
 
     nu, nv = max(1, -(-(nx - 1) // cells)), max(1, -(-(ny - 1) // cells))
@@ -296,8 +297,10 @@ def top_tiles(surf, nx, ny, cells=TILE_CELLS):
     vs = [v0 + (v1 - v0) * k / float(nv) for k in range(nv + 1)]
     faces = []
     for a in range(nu):
+        band = surf.copy()
+        band.segment(us[a], us[a + 1], v0, v1)
         for b in range(nv):
-            tile = surf.copy()
+            tile = band.copy()
             tile.segment(us[a], us[a + 1], vs[b], vs[b + 1])
             faces.append(Part.Face(tile))
     return faces
