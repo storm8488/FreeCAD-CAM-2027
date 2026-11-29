@@ -110,7 +110,7 @@ class TestPencilDrop(unittest.TestCase):
 
         class Counting(object):
             def __init__(self):
-                self._pdc = ocl.PathDropCutter()
+                self._pdc = ocl.BatchDropCutter()  # nuit 5 (C3) : une seule chute groupée, mêmes points
 
             def setSTL(self, stl):
                 calls.append(1)
@@ -120,7 +120,7 @@ class TestPencilDrop(unittest.TestCase):
                 return getattr(self._pdc, name)
 
         class Proxy(object):
-            PathDropCutter = Counting
+            BatchDropCutter = Counting
 
             def __getattr__(self, name):
                 return getattr(ocl, name)

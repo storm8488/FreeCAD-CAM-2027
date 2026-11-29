@@ -156,8 +156,11 @@ class ZMap(object):
         elif len(P0):  # boule, torique, conique : à plat, le point le plus proche est le plus bas (profil croissant)
             level = P0[:, 2] == P1[:, 2]
             H0, H1 = P0[level], P1[level]
-            for z in np.unique(H0[:, 2]):
-                sel = np.nonzero(H0[:, 2] == z)[0]
+            # groupes de même hauteur par un seul tri (stable : chaque groupe dans l'ordre du lot), pas un
+            # parcours du lot par hauteur (3 500 coupes à des Z tous différents : 0,5 s au lieu de 4 ms)
+            order = np.argsort(H0[:, 2], kind="stable")
+            cuts = np.nonzero(np.diff(H0[order, 2]))[0] + 1
+            for sel in np.split(order, cuts) if len(order) else []:
                 for s0 in range(0, len(sel), BALL_LEVEL_SEGMENTS):
                     k = sel[s0:s0 + BALL_LEVEL_SEGMENTS]
                     self._sweep_ball_level(H0[k], H1[k], tool)
@@ -1057,12 +1060,25 @@ def _mesh_source(shape):
                 m = shape.Placement.multiply(src.Placement.inverse()).toMatrix()
                 R = np.array([[m.A11, m.A12, m.A13], [m.A21, m.A22, m.A23], [m.A31, m.A32, m.A33]])
                 pts = pts @ R.T + np.array([m.A14, m.A24, m.A34])
-                first = np.array([[v.X, v.Y, v.Z] for v in shape.getElement("Face1").Vertexes])
             except Exception:
                 return None
-            corners = pts[tri[0]]
-            if len(first) != 3 or max(np.abs(corners - p).max(axis=1).min() for p in first) > 1e-6:
-                return None  # maillage déplacé ou modifié depuis : triangulation de la surface
+            # première face de chaque morceau de la surface (``importers.MESH_SURFACE_CHUNK`` facettes) et dernière
+            # face : mêmes sommets que les facettes correspondantes du maillage, sinon maillage déplacé ou modifié
+            # depuis (ou autre découpage) : triangulation de la surface
+            try:
+                parts = shape.childShapes()
+                if all(part.ShapeType == "Face" for part in parts):
+                    parts = [shape]  # un seul morceau : ``Part.Compound`` en a gardé les faces
+                probes = [(k * importers.MESH_SURFACE_CHUNK, part.getElement("Face1")) for k, part in enumerate(parts)]
+                last = parts[-1].countElement("Face")
+                probes.append((len(tri) - 1, parts[-1].getElement("Face%d" % last)))
+            except Exception:
+                return None
+            for index, face in probes:
+                corners = np.array([[v.X, v.Y, v.Z] for v in face.Vertexes])
+                if (index >= len(tri) or len(corners) != 3
+                        or max(np.abs(pts[tri[index]] - p).max(axis=1).min() for p in corners) > 1e-6):
+                    return None
             return pts, tri
     return None
 

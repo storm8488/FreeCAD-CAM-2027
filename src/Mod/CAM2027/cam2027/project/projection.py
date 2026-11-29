@@ -38,7 +38,7 @@ def is_projection(obj):
 
 
 #: points gardés par l'objet de chute de ``SurfaceHeights`` avant d'en refaire un (recalculés à chaque appel)
-REUSE_POINTS = 20000
+REUSE_POINTS = 1500
 
 
 class SurfaceHeights(object):
@@ -115,9 +115,9 @@ def project_segments(segments, heights, zref, sample=DEFAULT_SAMPLE, tolerance=D
         return (x, y, s + (z - zref))
 
     out = []
-    for k, (kind, ps) in enumerate(plan):
+    for rank, (kind, ps) in enumerate(plan):
         if kind == "rapid":
-            out.append((True, mapped(ps[0], None, rapid=True), k) if with_source else (True, mapped(ps[0], None, rapid=True)))
+            out.append((True, mapped(ps[0], None, rapid=True), rank) if with_source else (True, mapped(ps[0], None, rapid=True)))
             continue
         chain = list(ps)
         for _round in range(max_depth):
@@ -141,7 +141,7 @@ def project_segments(segments, heights, zref, sample=DEFAULT_SAMPLE, tolerance=D
                 chain.insert(idx[k] + 1, mids[k])
         s = lookup(chain)
         for p, zs in zip(chain[1:], s[1:]):
-            out.append((False, mapped(p, zs), k) if with_source else (False, mapped(p, zs)))
+            out.append((False, mapped(p, zs), rank) if with_source else (False, mapped(p, zs)))
     return out
 
 

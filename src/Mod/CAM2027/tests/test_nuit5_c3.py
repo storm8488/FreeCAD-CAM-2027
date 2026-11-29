@@ -111,6 +111,25 @@ class TestProjectionFeeds(unittest.TestCase):
         return [(round(c.Parameters["X"], 3), round(c.Parameters["Y"], 3), round(c.Parameters["Z"], 3),
                  c.Parameters.get("F")) for c in out if c.Name == "G1"]
 
+    def test_feeds_kept_through_subdivision(self):
+        import numpy
+        import Path
+        from cam2027.project import projection
+
+        class Parabola(object):
+            top = 20.0
+
+            def __call__(self, xs, ys):
+                return numpy.asarray(xs, dtype=float) ** 2
+
+        cmds = [Path.Command("G0", {"X": 0.0, "Y": 0.0, "Z": 2.0}),
+                Path.Command("G1", {"X": 0.0, "Y": 0.0, "Z": -1.0, "F": 100.0}),
+                Path.Command("G1", {"X": 4.0, "F": 900.0})]
+        out = projection.projected_commands(cmds, Parabola(), 0.0, sample=2.0, tolerance=0.01)
+        lateral = [c.Parameters.get("F") for c in out if c.Name == "G1" and c.Parameters["X"] > 1e-9]
+        self.assertGreater(len(lateral), 2)  # subdivisions sur la parabole
+        self.assertEqual(set(lateral), {900.0})
+
     def test_plunge_and_cut_feeds_kept(self):
         import Path
 
@@ -400,6 +419,17 @@ class TestMeshSurfaceTriangles(unittest.TestCase):
         ok = numpy.isfinite(slow)
         self.assertGreater(ok.sum(), 1000)
         numpy.testing.assert_allclose(fast[ok], slow[ok], atol=1e-9)
+
+    def test_edited_mesh_not_used(self):
+        import Mesh
+
+        points, facets = self.mesh.Mesh.Topology
+        points = [V(p) for p in points]
+        k = facets[-1][0]
+        points[k] = points[k] + V(0, 0, 6)  # dernière facette relevée après la conversion
+        self.mesh.Mesh = Mesh.Mesh([[points[i] for i in f] for f in facets])
+        self.mesh.Placement = FreeCAD.Placement()  # Topology : placement déjà compris dans les points
+        self.assertIsNone(sim._mesh_source(self.clone.Shape))
 
     def test_moved_mesh_not_used(self):
         self.mesh.Placement = FreeCAD.Placement(V(9, 0, 0), FreeCAD.Rotation())
