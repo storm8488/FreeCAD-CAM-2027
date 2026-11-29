@@ -141,5 +141,67 @@ class TestProbeTravel(unittest.TestCase):
         self.assertEqual([lvl for lvl, _m in issues], ["warning"], issues)
 
 
+def rotary_machine():
+    from cam2027.project.machine import RotaryAxis
+
+    m = machine()
+    m.rotary = RotaryAxis(present=True, about="X", center_offset_mm=(0.0, 0.0), positive_direction="right_hand",
+                          min_deg=-720.0, max_deg=720.0)
+    return m
+
+
+class _Case(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def lib(self):
+        from cam2027.tools.library import starter_library
+
+        return starter_library()
+
+    def tool(self, lib, name="3 mm flat end mill"):
+        t = lib.search(name)[0]
+        return lib.assemblies_for_tool(t.id)[0].id, t.presets[0].id
+
+
+class TestWrapOutsideX(_Case):
+    """[22] dessin enroulé qui dépasse un bout du brut rond en X : avertissement (gravure, poche, contour)."""
+
+    def project(self, x0, x1):
+        import Part
+        from cam2027.project.project import Project
+
+        step = os.path.join(self.tmp, "r.step")
+        Part.makeCylinder(15, 60, FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(1, 0, 0)).exportStep(step)
+        lib = self.lib()
+        proj = Project.create("wx", lib, rotary_machine())
+        self.addCleanup(proj.close)
+        part = proj.import_model(step, label="R").objects[0]
+        proj.create_job([part], stock={"kind": "cylinder_x", "radius": 20.0, "length": 64.0, "x_start": -2.0,
+                                       "center": (0.0, 0.0)})
+        V = FreeCAD.Vector
+        dr = proj.doc.addObject("Part::Feature", "Unrolled")
+        dr.Shape = Part.makePolygon([V(x0, 5, 0), V(x1, 5, 0), V(x1, 40, 0), V(x0, 40, 0), V(x0, 5, 0)])
+        proj.doc.recompute()
+        return proj, lib, dr
+
+    def test_warned(self):
+        from cam2027.project import rotary
+
+        proj, lib, dr = self.project(-30.0, 10.0)
+        asm, pre = self.tool(lib)
+        _op, rec = proj.add_wrapped_engraving("W", asm, pre, [(dr, [])], -1.0, 0.5)
+        self.assertTrue([w for w in rec["warnings"] if w.startswith("drawing X")], rec["warnings"])
+        for kind in ("wrap_pocket", "wrap_contour"):
+            _o, r2 = rotary.add_operation(proj, kind, kind, asm, pre, base=[(dr, [])], params={"depth": -1.0})
+            self.assertTrue([w for w in r2["warnings"] if w.startswith("drawing X")], (kind, r2["warnings"]))
+
+    def test_inside_not_warned(self):
+        proj, lib, dr = self.project(5.0, 50.0)
+        asm, pre = self.tool(lib)
+        _op, rec = proj.add_wrapped_engraving("W", asm, pre, [(dr, [])], -1.0, 0.5)
+        self.assertFalse([w for w in rec["warnings"] if w.startswith("drawing")], rec["warnings"])
+
+
 if __name__ == "__main__":
     unittest.main()

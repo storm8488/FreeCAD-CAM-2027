@@ -584,13 +584,14 @@ class Project(object):
                 raise UserError("wrapped engraving {op}: drawing object {name} not found", op=op.Label, name=name)
             base.append((obj, subs))
         wires = wrapmod.drawing_wires(base)
-        warnings = wrapmod.check_layout(wires, radius)
+        tool_r = self.library.tool(rec["tool_id"]).geometry.diameter / 2.0
+        warnings = wrapmod.check_layout(wires, radius, wrapmod.stock_x_range(self.job), tool_r)
         moves = wrapmod.flat_engrave_moves(wires, p["depth"], p["step_down"], p["safe_margin"])
         values = rec["values"]
         lines = wrapmod.wrap_moves(moves, radius, (cy, cz), sign, values["feed_mm_min"], values["plunge_feed_mm_min"])
         op.Gcode = wrapmod.path_gcode(lines)
         self._wrap_preview(op, wrapmod.preview_polylines(moves, radius, (cy, cz)))
-        rec["warnings"] = [w for w in rec.get("warnings", []) if not w.startswith("drawing Y")] + warnings
+        rec["warnings"] = [w for w in rec.get("warnings", []) if not w.startswith(("drawing Y", "drawing X"))] + warnings
         self._save_registry(reg)
         self.doc.recompute()
         return lines

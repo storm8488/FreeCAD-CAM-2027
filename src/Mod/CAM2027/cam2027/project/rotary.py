@@ -621,7 +621,7 @@ def generate(project, op):
                 raise UserError("wrapped machining {op}: drawing object {name} not found", op=op.Label, name=name)
             base.append((obj, subs))
         wires = wrapmod.drawing_wires(base)
-        warnings += wrapmod.check_layout(wires, radius)
+        warnings += wrapmod.check_layout(wires, radius, wrapmod.stock_x_range(project.job), tool_r)
         radial = bool(p.get("radial_walls"))
         if radial and tool.tool_type != "endmill":
             raise UserError("radial walls need a flat end mill (the side of the tool follows the wall)")
@@ -656,7 +656,7 @@ def generate(project, op):
     lines = gcode_lines(moves, radius, (cy, cz), sign, values["feed_mm_min"], values["plunge_feed_mm_min"])
     op.Gcode = wrapmod.path_gcode(lines)
     project._wrap_preview(op, preview(moves, radius, (cy, cz)))
-    rec["warnings"] = [w for w in rec.get("warnings", []) if not w.startswith("drawing Y")] + warnings
+    rec["warnings"] = [w for w in rec.get("warnings", []) if not w.startswith(("drawing Y", "drawing X"))] + warnings
     project._save_registry(reg)
     project.doc.recompute()
     return lines, moves
