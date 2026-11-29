@@ -97,6 +97,28 @@ def click_side(scenario, side, when):
             side, when, gap, sw.samples.get(start, "")[:200]))
 
 
+def rows_after_reading(scenario, when):
+    """[F3] La bascule laisse les parcours pas encore lus au panneau Projet (lus par tranches) : la liste des
+    opérations est complétée ensuite, sans pause de l'interface au-delà de ``FREEZE_S``."""
+    import time
+
+    from tests import gui_scenarios_c2 as c2
+
+    p = G.panel()
+    t0 = time.perf_counter()
+    with c2.Heartbeat() as hb, c2.StackWatch(hb) as sw:
+        while (p._reread or p._warm_timer.isActive()) and time.perf_counter() - t0 < 20.0:
+            G.pump(0.05)
+    tips = [p.tree.topLevelItem(i).toolTip(1) for i in range(p.tree.topLevelItemCount())]
+    G.log("  RV %s: toolpaths read in %.2f s, longest interface pause %.2f s, rows %s" % (
+        when, time.perf_counter() - t0, hb.worst, [t.splitlines()[3] for t in tips]))
+    if p._reread or any("..." in t for t in tips):
+        G.problem(scenario, "%s: operation rows not completed after reading the toolpaths" % when)
+    for start, gap in hb.long:
+        G.problem(scenario, "%s: interface not refreshed for %.2f s while reading the toolpaths %s" % (
+            when, gap, sw.samples.get(start, "")[:200]))
+
+
 def _pick_grid(view, n=24):
     """Ce qu'un clic donne en chaque point d'une grille de la vue : ``[((x, y), info)]``."""
     w, h = view.getSize()
@@ -396,6 +418,9 @@ def scenario_rv_bittray(scenario, tmp):
     proj.save(saved)
     FreeCAD.closeDocument(proj.doc.Name)
     G.pump(0.5)
+    from cam2027.project import operations as opsmod
+
+    opsmod._PATH_STATS.clear()  # [F3] comme une nouvelle session : aucun parcours déjà lu
     FreeCAD.openDocument(saved)
     G.pump(1.0)
     proj = G.project()
@@ -404,6 +429,7 @@ def scenario_rv_bittray(scenario, tmp):
         return
     check_display(scenario, proj, "side B after reopening")
     click_side(scenario, "A", "reopened project")
+    rows_after_reading(scenario, "side A after the switch")
     check_display(scenario, G.project(), "side A after the switch")
     from tests import gui_scenarios_b3 as b3
 

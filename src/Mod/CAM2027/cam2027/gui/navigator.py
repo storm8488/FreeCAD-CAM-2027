@@ -143,6 +143,10 @@ def _section_title(text):
     return label
 
 
+#: statistiques d'un parcours pas encore lu (bascule de face) : la ligne est complétée dès qu'il l'est
+_UNREAD_STATS = {"commands": "...", "cutting": 1, "feeds": [], "axes": [], "gcodes": [], "bbox": {}, "length_mm": 0.0}
+
+
 class Navigator(QtWidgets.QWidget):
     SPACES = ("prepare", "draw", "machine", "verify")
 
@@ -195,6 +199,14 @@ class Navigator(QtWidgets.QWidget):
 
         self.side_bar = tsgui.SideBar(self._switch_side)  # recto-verso : bascule face A / face B
         lay.addWidget(self.side_bar)
+        # parcours de l'autre face lus par tranches quand l'interface est libre (``_warm_tick``)
+        self._warm_names = []
+        self._warm_step = None
+        self._defer_reads = False  # bascule de face : parcours pas encore lus laissés à ``_warm_tick``
+        self._reread = False  # une ligne attend son parcours : rafraîchir quand ils sont tous lus
+        self._warm_timer = QtCore.QTimer(self)
+        self._warm_timer.setInterval(0)
+        self._warm_timer.timeout.connect(self._warm_tick)
         self.stack = QtWidgets.QStackedWidget()
         self.pages = {}
         for key, builder in (("prepare", self._build_prepare), ("draw", self._build_draw),
@@ -468,6 +480,49 @@ class Navigator(QtWidgets.QWidget):
             self._refresh()
         finally:
             self._updating = False
+        self._warm_paths()
+
+    def _warm_paths(self):
+        """Lit en tâche de fond (par tranches) les parcours des opérations des deux faces : sur un projet rouvert,
+        ceux de l'autre face n'ont jamais été lus et la bascule de face les relisait d'un coup (1 à 2 s)."""
+        from ..project import twosided
+
+        proj = state.active_project()
+        if proj is None or not proj.has_job:
+            self._warm_names = []
+            return
+        self._warm_names = [(proj.doc.Name, o.Name) for o in proj.operations() + twosided.all_operations(proj)]
+        if not self._warm_timer.isActive():
+            self._warm_timer.start()
+
+    def _warm_tick(self):
+        from ..project import operations
+
+        if self._warm_step is not None:
+            try:
+                next(self._warm_step)
+                return
+            except StopIteration:
+                pass
+            except Exception:  # opération supprimée ou document fermé entre deux tranches
+                pass
+            self._warm_step = None
+        while self._warm_names:
+            doc_name, name = self._warm_names.pop(0)
+            doc = FreeCAD.listDocuments().get(doc_name)
+            obj = doc.getObject(name) if doc is not None else None
+            if obj is not None and "Path" in obj.PropertiesList:
+                self._warm_step = operations.warm_op_path_stats(obj)
+                return
+        self._warm_timer.stop()
+        if self._reread:
+            self._reread = False
+            items = self.tree.selectedItems()
+            name = items[0].data(COL_NAME, QtCore.Qt.UserRole) if items else None
+            self.refresh()
+            for i in range(self.tree.topLevelItemCount()):  # sélection gardée : la liste vient d'être complétée
+                if name is not None and self.tree.topLevelItem(i).data(COL_NAME, QtCore.Qt.UserRole) == name:
+                    self.tree.setCurrentItem(self.tree.topLevelItem(i))
 
     def steps_done(self):
         """{étape: fait} : pièce, brut, opérations, export (lecture seule)."""
@@ -496,7 +551,8 @@ class Navigator(QtWidgets.QWidget):
             from ..project import twosided as ts
 
             ts.sync_display(proj)  # recto-verso : la vue montre la face courante seule (Ctrl+Z, réouverture)
-        from ..project.operations import toolpath_summary, STRATEGIES, COMPUTE_STATES, compute_state, op_path_stats
+        from ..project.operations import toolpath_summary, STRATEGIES, COMPUTE_STATES, compute_state, op_path_stats, \
+            has_op_path_stats
         from ..project import indexing, sheet as sheetmod
         from .opeditor import extra_label  # gravure enroulée, angles vifs, palpage, Photo V-Carve, décors
         from .panels import _seconds, _hms
@@ -557,7 +613,12 @@ class Navigator(QtWidgets.QWidget):
         for op in ops:
             # [T4] parcours lu une fois par ligne : copier ``op.Path`` et calculer l'empreinte du cache coûtent
             # 0,24 s sur 270 000 commandes, et le résumé puis l'état le faisaient chacun
-            st = op_path_stats(op)  # [N4] lecture sans fuite (FreeCAD 1.1.4), relue seulement si le parcours a changé
+            if self._defer_reads and not has_op_path_stats(op):
+                # [F3] bascule de face : ce parcours (300 000 commandes) est lu par tranches, la ligne complétée après
+                st = dict(_UNREAD_STATS)
+                self._reread = True
+            else:
+                st = op_path_stats(op)  # [N4] lecture sans fuite (FreeCAD 1.1.4), relue seulement si le parcours a changé
             s = toolpath_summary(op, st)
             total_seconds += _seconds(s["cycle_time"])
             base = proj.base_operation(op)
@@ -588,7 +649,7 @@ class Navigator(QtWidgets.QWidget):
             # N5 : le nom complet et l'état dans chaque info-bulle (nom élidé dans un navigateur étroit)
             row_tip = "%s\n%s\n%s\n%s : %s" % (op.Label, tr("State: {state}", state=tr(state_label)), strategy_text,
                                                tr("Commands"), s["commands"] if base.Active else tr("(inactive)"))
-            if s["commands"]:
+            if s["commands"] and s["zmin"] is not None:
                 row_tip += "\nZ (mm) : %.2f .. %.2f" % (s["zmin"] or 0, s["zmax"] or 0)
             for col in (COL_STATE, COL_TOOL, COL_TIME):
                 item.setToolTip(col, row_tip)
@@ -693,7 +754,7 @@ class Navigator(QtWidgets.QWidget):
             self.problems.addItem(item)
 
         # ---- Préparer : prochaine étape
-        self._refresh_next(proj, ops)
+        self._refresh_next(proj, ops, states)
         # résumé compact (tous les espaces)
         bits = []
         if proj.has_job:
@@ -728,7 +789,7 @@ class Navigator(QtWidgets.QWidget):
         item.setToolTip({"error": tr("Blocking"), "warning": tr("Warning"), "info": tr("Information")}[level] + " - " + tr("click to open the related setting"))
         self.problems.addItem(item)
 
-    def _refresh_next(self, proj, ops):
+    def _refresh_next(self, proj, ops, states):
         from ..project import jobsetup, twosided
 
         if not proj.has_job and not self._steps["model"]:
@@ -742,7 +803,7 @@ class Navigator(QtWidgets.QWidget):
         elif not ops:
             text, label, slot = tr("Add the first operation in the Machining space."), tr("Go to Machining"), lambda: self._go("machine")
         elif self._steps["export"] and self._steps["ops"] and not any(
-                st in ("todo", "stale") for st in (proj.operation_state(o) for o in ops)):
+                st in ("todo", "stale") for _l, st in states):  # [F3] états de la liste : ne relit aucun parcours
             # N5 : après l'export, « Ensuite » redisait « exportez le G-code »
             text, label, slot = tr("G-code exported. Save the project to keep its settings."), tr("Save the project"),                 lambda: _run("Std_Save")
         else:
@@ -832,7 +893,11 @@ class Navigator(QtWidgets.QWidget):
         proj = state.active_project()
         if proj is not None:
             tsgui.switch_side(proj, side)
-        self.refresh()
+        self._defer_reads = True
+        try:
+            self.refresh()
+        finally:
+            self._defer_reads = False
 
     def _selected(self, quiet=False):
         proj = state.active_project()
