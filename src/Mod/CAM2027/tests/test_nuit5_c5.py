@@ -220,5 +220,33 @@ class ProjectExportTest(unittest.TestCase):
             job.PostProcessorOutputFile = old
 
 
+class TwoSidedInactiveTest(unittest.TestCase):
+    """Constat 31 en recto-verso (point d'Astra) : une face toute désactivée n'est pas écrite, l'autre l'est ;
+    les deux désactivées : refus avant d'écrire un fichier."""
+
+    def test_inactive_side_skipped(self):
+        from cam2027.project import twosided
+        from tests.test_nuit_s3 import TestTwoSided
+
+        helper = TestTwoSided("test_single_side_unchanged")
+        TestTwoSided.setUpClass()
+        proj, lib = helper._project("C5 two sides")
+        try:
+            op_a, op_b, _asm, _tool = helper._pockets(proj, lib)
+            tmp = TestTwoSided.tmp
+            op_a.Active = False
+            out = twosided.export(proj, os.path.join(tmp, "c5.nc"))
+            self.assertEqual(sorted(out), ["B"])
+            self.assertFalse(os.path.exists(os.path.join(tmp, "c5-A.nc")))
+            self.assertTrue(os.path.exists(os.path.join(tmp, "c5-B.nc")))
+            op_b.Active = False
+            with self.assertRaises(UserError) as cm:
+                twosided.export(proj, os.path.join(tmp, "none.nc"))
+            self.assertIn("no active operation", str(cm.exception))
+            self.assertFalse([f for f in os.listdir(tmp) if f.startswith("none")])
+        finally:
+            proj.close()
+
+
 if __name__ == "__main__":
     unittest.main()
