@@ -5,6 +5,9 @@
 - ``r-rotary-figurine`` : figurine importée dans un brut rond d'axe X, profil machine avec l'axe A ; « Usinage
   rotatif », finition 3D rotative, fraise boule 6 mm, comme l'utilisateur : durée, plus longue pause de l'interface
   (horloge Qt de 50 ms), durée des étapes, mémoire de pointe, empreinte du G-code ;
+- ``r-rotary-check`` : brut rond R 25 x 100, finition 3D rotative avec ébauche (passe radiale 2 mm), puis
+  « Simulation » : contrôle matière 4 axes de Fraiz (jamais le simulateur de FreeCAD, qui ignore A) : durée,
+  pauses, mémoire ; ``r-rotary-check-stop`` : la même, « Arrêter le calcul » pendant le contrôle ;
 - ``r-rotary-stop`` : la même, « Arrêter le calcul » cliqué ``R_STOP_AFTER`` s après le début : délai avant que la
   main revienne, opération sans parcours (à recalculer, comme les autres stratégies), aucun processus de calcul
   restant.
@@ -76,8 +79,8 @@ class _Stages(object):
         return False
 
 
-def _figurine_round(scenario, tmp):
-    """Figurine importée dans un brut rond d'axe X (rayon 40) ; profil machine avec l'axe A."""
+def _figurine_round(scenario, tmp, radius=40.0, length=124.0, fit=False):
+    """Figurine importée dans un brut rond d'axe X (rayon 40 par défaut) ; profil machine avec l'axe A."""
     if not os.path.isfile(f5.FIGURINE):
         G.log("  R %s: %s not found, skipped" % (scenario, f5.FIGURINE))
         return None
@@ -87,9 +90,18 @@ def _figurine_round(scenario, tmp):
     proj = G.new_project(scenario, "R figurine")
     if proj is None:
         return None
-    proj.create_job([], stock={"kind": "cylinder_x", "radius": 40.0, "length": 124.0, "x_start": -62.0,
+    proj.create_job([], stock={"kind": "cylinder_x", "radius": radius, "length": length, "x_start": -length / 2.0,
                                "center": (0.0, 0.0)})
-    G.driver.handlers[G.tr("Import a 3D model")] = lambda page: True
+    def drive(page):  # comme l'utilisateur : « Position », « Ajuster la taille au brut », puis « Importer »
+        page.primary_button.click()
+        G.pump(0.2)
+        page.fit_size_button.click()
+        G.pump(0.2)
+        page.primary_button.click()
+        G.pump(0.3)
+        return False  # déjà appliquée
+
+    G.driver.handlers[G.tr("Import a 3D model")] = drive if fit else (lambda page: True)
     G.driver.open_files.append(copy)
     t0 = time.time()
     G.run_command(scenario, "CAM2027_ImportModel")
@@ -109,7 +121,7 @@ def _fingerprint(op):
     return len(op.Gcode), hashlib.md5(text.encode()).hexdigest()[:12]
 
 
-def measure(scenario, proj, stop_after=None):
+def measure(scenario, proj, stop_after=None, step_down=None):
     """« Usinage rotatif » > finition 3D rotative, fraise boule 6 mm, OK : mesures ; ``stop_after`` : « Arrêter le
     calcul » cliqué après ce délai (s)."""
     import gc
@@ -134,6 +146,8 @@ def measure(scenario, proj, stop_after=None):
         dlg.asm.user_chose = True
         dlg.asm.set_assembly(asm)
         dlg._fill_presets()
+        if step_down is not None:
+            dlg.step_down.setValue(step_down)  # ébauche : passe radiale
         seen["t0"] = time.time()
         if stop_after is not None:
             QtCore.QTimer.singleShot(int(stop_after * 1000), click_stop)
@@ -236,6 +250,113 @@ def _run(scenario, fn):
         G.problem(scenario, "scenario crashed:\n%s" % traceback.format_exc())
 
 
+class _CheckStages(_Stages):
+    """Étapes du contrôle matière 4 axes (carte de rayon enroulée)."""
+
+    def __enter__(self):
+        from cam2027.project import project, sim_rotary
+
+        def wrap_fn(fn, name):
+            def inner(*a, **k):
+                prev, self.current = self.current, name
+                t = time.time()
+                try:
+                    return fn(*a, **k)
+                finally:
+                    self.total[name] = self.total.get(name, 0.0) + time.time() - t
+                    self.current = prev
+            return inner
+
+        for owner, name in ((sim_rotary.RadialStock, "sweep_states"), (sim_rotary.RadialStock, "part_radius"),
+                            (sim_rotary.RadialStock, "compare"), (sim_rotary.RadialStock, "surface_mesh"),
+                            (sim_rotary, "material_check"), (project.Project, "compute")):
+            fn = owner.__dict__.get(name)
+            if fn is not None:
+                self.saved.append((owner, name, fn))
+                setattr(owner, name, wrap_fn(fn, name))
+        return self
+
+
+def measure_simulate(scenario, proj, stop_after=None):
+    """« Simulation » (Vérifier et exporter) sur le job à finition 3D rotative : durée, pauses, mémoire ;
+    ``stop_after`` : « Arrêter le calcul » cliqué après ce délai (s)."""
+    import gc
+
+    from PySide import QtCore, QtWidgets
+
+    seen = {}
+
+    def click_stop():
+        dlg = QtWidgets.QApplication.activeModalWidget()
+        seen["stop_at"] = time.time()
+        button = dlg.findChild(QtWidgets.QPushButton) if isinstance(dlg, QtWidgets.QProgressDialog) else None
+        if button is not None:
+            button.click()
+        else:
+            seen["no_dialog"] = repr(dlg)
+
+    gc.collect()
+    before = f5._memory()
+    stages = _CheckStages()
+    with stages:
+        gaps = f5._Gaps(stages)
+        if stop_after is not None:
+            QtCore.QTimer.singleShot(int(stop_after * 1000), click_stop)
+        with f5._Sampler() as mem:
+            t0 = time.time()
+            msgs = G.run_command(scenario, "CAM2027_Simulate")
+            seen["end"] = time.time()
+            G.pump(1.0)
+        gaps.timer.stop()
+    seen.update(t0=t0, seconds=seen["end"] - t0, worst=gaps.worst, msgs=msgs,
+                simulator=bool(FreeCADGui.Control.activeDialog()), report=proj.last_check())
+    G.log("  R %s: simulate %.1f s, longest pause %.2f s in %s, pauses > 0.3 s: %s, FreeCAD simulator open %s" % (
+        scenario, seen["seconds"], gaps.worst[0], gaps.worst[1], gaps.pauses[:12], seen["simulator"]))
+    G.log("  R %s: stages %s, memory MB before %s peak %s after %s" % (
+        scenario, {k: round(v, 2) for k, v in sorted(stages.total.items())}, tuple(round(v) for v in before),
+        tuple(round(v) for v in mem.peak), tuple(round(v) for v in f5._memory())))
+    FreeCADGui.Control.closeDialog()
+    G.pump(0.5)
+    return seen
+
+
+def scenario_check(scenario, tmp, stop_after=None):
+    """Brut rond R 25 x 100, finition 3D rotative avec ébauche (passe radiale 2 mm, boule 6 mm), puis
+    « Simulation » : le contrôle matière 4 axes de Fraiz (le simulateur de FreeCAD ignore A et se figeait)."""
+    proj = _figurine_round(scenario, tmp, radius=25.0, length=100.0, fit=True)
+    if proj is None:
+        return
+    measure(scenario, proj, step_down=2.0)
+    ops = proj.wrapped_operations()
+    if len(ops) != 1:
+        G.problem(scenario, "rotary 3D finishing with roughing not created")
+        return
+    G.log("  R %s: info %s, G-code lines %d" % (scenario, proj.registry[ops[0].Name].get("info"), len(ops[0].Gcode)))
+    seen = measure_simulate(scenario, proj, stop_after)
+    if seen["simulator"]:
+        G.problem(scenario, "the FreeCAD simulator (no A axis) was opened on a rotary job")
+    if stop_after is None:
+        rep = seen["report"] or {}
+        G.log("  R %s: report rotary %s, simulated %s, gouge max %s, cells %s" % (
+            scenario, rep.get("rotary"), rep.get("simulated"), rep.get("gouge_max"), rep.get("cells")))
+        if not rep.get("rotary") or not rep.get("simulated"):
+            G.problem(scenario, "no 4-axis material check report after Simulate")
+        if seen["worst"][0] > f5.MAX_PAUSE:
+            G.problem(scenario, "interface paused %.2f s (> %.1f s) in %s" % (seen["worst"][0], f5.MAX_PAUSE,
+                                                                              seen["worst"][1]))
+    elif "stop_at" in seen:
+        delay = seen["end"] - seen["stop_at"]
+        G.log("  R %s: stopped after %.1f s, control back %.2f s after the click" % (
+            scenario, seen["stop_at"] - seen["t0"], delay))
+        if delay > f5.MAX_STOP_DELAY:
+            G.problem(scenario, "control came back %.2f s after Stop the computation (> %.1f s)" % (
+                delay, f5.MAX_STOP_DELAY))
+    else:
+        G.problem(scenario, "Stop the computation not clicked (%s)" % seen.get("no_dialog", "timer never fired"))
+    FreeCAD.closeDocument(proj.doc.Name)
+    G.pump(0.3)
+
+
 def scenarios(h, files, tmp):
     global G
     import types
@@ -245,4 +366,7 @@ def scenarios(h, files, tmp):
     return (
         ("r-rotary-figurine", lambda: _run("r-rotary-figurine", lambda: scenario_figurine("r-rotary-figurine", tmp))),
         ("r-rotary-stop", lambda: _run("r-rotary-stop", lambda: scenario_stop("r-rotary-stop", tmp))),
+        ("r-rotary-check", lambda: _run("r-rotary-check", lambda: scenario_check("r-rotary-check", tmp))),
+        ("r-rotary-check-stop", lambda: _run("r-rotary-check-stop", lambda: scenario_check(
+            "r-rotary-check-stop", tmp, stop_after=float(os.environ.get("R_CHECK_STOP_AFTER", "15.0"))))),
     )
