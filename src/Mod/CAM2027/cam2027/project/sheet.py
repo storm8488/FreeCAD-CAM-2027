@@ -191,10 +191,9 @@ def expand_drawing_base(doc, kind, base):
         is_face_obj = source.Name.endswith(FACE_SUFFIX)
         # [C1] comptés, pas listés : ``Shape.Edges`` d'une surface de maillage (Part::Feature aussi) construisait
         # 1 million d'arêtes à chaque opération sur la figurine (28 s, 4 Go gardés jusqu'à la fermeture)
-        shape = source.Shape
-        is_vector = (not is_face_obj and source.TypeId in VECTOR_TYPES
-                     and not is_mesh_surface(source) and shape.countElement("Solid") == 0
-                     and shape.countElement("Face") == 0 and shape.countElement("Edge") > 0)
+        is_vector = (not is_face_obj and source.TypeId in VECTOR_TYPES and not is_mesh_surface(source)
+                     and source.Shape.countElement("Solid") == 0 and source.Shape.countElement("Face") == 0
+                     and source.Shape.countElement("Edge") > 0)
         if subs or not (is_vector or is_face_obj):
             out.append((obj, subs))
             continue
