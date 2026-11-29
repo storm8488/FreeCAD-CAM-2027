@@ -6,8 +6,8 @@
   rotatif », finition 3D rotative, fraise boule 6 mm, comme l'utilisateur : durée, plus longue pause de l'interface
   (horloge Qt de 50 ms), durée des étapes, mémoire de pointe, empreinte du G-code ;
 - ``r-rotary-check`` : brut rond R 25 x 100, finition 3D rotative avec ébauche (passe radiale 2 mm), puis
-  « Simulation » : contrôle matière 4 axes de Fraiz (jamais le simulateur de FreeCAD, qui ignore A) : durée,
-  pauses, mémoire ; ``r-rotary-check-stop`` : la même, « Arrêter le calcul » pendant le contrôle ;
+  « Contrôle matière » : contrôle matière 4 axes de Fraiz (jamais le simulateur de FreeCAD, qui ignore A ;
+  « Simulation » ouvre la simulation animée, scénario ``rs-sim-figurine``) : durée, pauses, mémoire ; ``r-rotary-check-stop`` : la même, « Arrêter le calcul » pendant le contrôle ;
 - ``r-rotary-stop`` : la même, « Arrêter le calcul » cliqué ``R_STOP_AFTER`` s après le début : délai avant que la
   main revienne, opération sans parcours (à recalculer, comme les autres stratégies), aucun processus de calcul
   restant.
@@ -278,7 +278,7 @@ class _CheckStages(_Stages):
 
 
 def measure_simulate(scenario, proj, stop_after=None):
-    """« Simulation » (Vérifier et exporter) sur le job à finition 3D rotative : durée, pauses, mémoire ;
+    """« Contrôle matière » (Vérifier et exporter) sur le job à finition 3D rotative : durée, pauses, mémoire ;
     ``stop_after`` : « Arrêter le calcul » cliqué après ce délai (s)."""
     import gc
 
@@ -304,13 +304,13 @@ def measure_simulate(scenario, proj, stop_after=None):
             QtCore.QTimer.singleShot(int(stop_after * 1000), click_stop)
         with f5._Sampler() as mem:
             t0 = time.time()
-            msgs = G.run_command(scenario, "CAM2027_Simulate")
+            msgs = G.run_command(scenario, "CAM2027_MaterialCheck")
             seen["end"] = time.time()
             G.pump(1.0)
         gaps.timer.stop()
     seen.update(t0=t0, seconds=seen["end"] - t0, worst=gaps.worst, msgs=msgs,
                 simulator=bool(FreeCADGui.Control.activeDialog()), report=proj.last_check())
-    G.log("  R %s: simulate %.1f s, longest pause %.2f s in %s, pauses > 0.3 s: %s, FreeCAD simulator open %s" % (
+    G.log("  R %s: material check %.1f s, longest pause %.2f s in %s, pauses > 0.3 s: %s, FreeCAD simulator open %s" % (
         scenario, seen["seconds"], gaps.worst[0], gaps.worst[1], gaps.pauses[:12], seen["simulator"]))
     G.log("  R %s: stages %s, memory MB before %s peak %s after %s" % (
         scenario, {k: round(v, 2) for k, v in sorted(stages.total.items())}, tuple(round(v) for v in before),
@@ -322,7 +322,7 @@ def measure_simulate(scenario, proj, stop_after=None):
 
 def scenario_check(scenario, tmp, stop_after=None):
     """Brut rond R 25 x 100, finition 3D rotative avec ébauche (passe radiale 2 mm, boule 6 mm), puis
-    « Simulation » : le contrôle matière 4 axes de Fraiz (le simulateur de FreeCAD ignore A et se figeait)."""
+    « Contrôle matière » : le contrôle matière 4 axes de Fraiz (le simulateur de FreeCAD ignore A et se figeait)."""
     proj = _figurine_round(scenario, tmp, radius=25.0, length=100.0, fit=True)
     if proj is None:
         return
@@ -337,10 +337,11 @@ def scenario_check(scenario, tmp, stop_after=None):
         G.problem(scenario, "the FreeCAD simulator (no A axis) was opened on a rotary job")
     if stop_after is None:
         rep = seen["report"] or {}
-        G.log("  R %s: report rotary %s, simulated %s, gouge max %s, cells %s" % (
-            scenario, rep.get("rotary"), rep.get("simulated"), rep.get("gouge_max"), rep.get("cells")))
-        if not rep.get("rotary") or not rep.get("simulated"):
-            G.problem(scenario, "no 4-axis material check report after Simulate")
+        rapids = (rep.get("status") or {}).get("rapids")  # « not_checked » : aucune opération simulée
+        G.log("  R %s: report rotary %s, rapids %s, gouge max %s" % (
+            scenario, rep.get("rotary"), rapids, rep.get("gouge_max")))
+        if not rep.get("rotary") or rapids not in ("ok", "collision"):
+            G.problem(scenario, "no 4-axis material check report after the material check")
         if seen["worst"][0] > f5.MAX_PAUSE:
             G.problem(scenario, "interface paused %.2f s (> %.1f s) in %s" % (seen["worst"][0], f5.MAX_PAUSE,
                                                                               seen["worst"][1]))

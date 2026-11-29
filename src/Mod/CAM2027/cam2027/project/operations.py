@@ -2304,15 +2304,25 @@ def warm_op_path_stats(obj, chunk=STATS_CHUNK):
         entry["stats"] = (feeds, stats)
 
 
-def path_digest(obj):
+def path_digest(obj, commands=None):
     """SHA-1 du G-code du parcours de ``obj``, relu seulement quand ``Path`` a changé (``toGCode`` : 0,6 s sur
-    370 000 commandes, 5 s en fin de longue session)."""
+    370 000 commandes, 5 s en fin de longue session). ``commands`` : ``obj.Path.Commands`` déjà lues, même
+    empreinte calculée commande par commande (un seul appel ``toGCode`` figeait l'interface 4,7 s sur le
+    million de commandes de la figurine ; ainsi l'horloge de l'interface passe entre deux)."""
     import hashlib
 
     entry = path_cache(obj)
     digest = entry.get("digest")
     if digest is None:
-        digest = entry["digest"] = hashlib.sha1(obj.Path.toGCode().encode()).digest()
+        if commands is None:
+            digest = hashlib.sha1(obj.Path.toGCode().encode()).digest()
+        else:
+            h = hashlib.sha1()
+            for c in commands:
+                h.update(c.toGCode().encode())
+                h.update(b"\n")
+            digest = h.digest()
+        entry["digest"] = digest
     return digest
 
 
