@@ -141,9 +141,9 @@ class RotaryPlayer(object):
         np = _np()
         return int(np.searchsorted(self.starts, i, "right") - 1)
 
-    def advance(self, target, budget=None):
+    def advance(self, target, budget=None, stop=None):
         """Balaye les états jusqu'à ``target`` (exclu) ; ``budget`` (s) : rend la main dès qu'il est dépassé (au
-        moins une tranche). Retourne ``done``."""
+        moins une tranche) ; ``stop`` : rend aussi la main après la tranche où il devient vrai. Retourne ``done``."""
         import bisect
 
         np = _np()
@@ -173,7 +173,7 @@ class RotaryPlayer(object):
             due = self.done in self.marks or self.work - self._last_snap >= SNAPSHOT_SECONDS
             if due and self.done not in self.snapshots:
                 self._store()
-            if stop_at is not None and time.perf_counter() >= stop_at:
+            if stop_at is not None and time.perf_counter() >= stop_at or stop is not None and stop():
                 break
         return self.done
 

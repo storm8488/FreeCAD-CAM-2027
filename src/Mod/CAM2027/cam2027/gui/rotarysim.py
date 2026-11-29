@@ -27,6 +27,10 @@ SPEEDS = (("x1", 25.0), ("x10", 250.0), ("x100", 2500.0), ("x1000", 25000.0), ("
 DEFAULT_SPEED = 2
 #: temps de calcul par image (s) : le reste de l'intervalle va au rendu
 BUDGET = 0.030
+#: « Aller à la fin » : temps de calcul par image (s), sous la pause maximale du contrôle matière (1 s) ; la vue
+#: du brut n'est redessinée qu'au plus toutes les ``REDRAW_S`` secondes, et à la fin
+END_BUDGET = 0.6
+REDRAW_S = 1.0
 TICK_MS = 15
 SLIDER_STEPS = 1000
 
@@ -243,6 +247,7 @@ class RotarySimulationPage(Page):
         self._ticking = False
         self.requests = 0
         self._stock_at = None
+        self._drawn = 0.0  # dernier dessin du brut (horloge)
         body = self.scrolled_body()
         lay = QtWidgets.QVBoxLayout(body)
         lay.setContentsMargins(10, 8, 10, 8)
@@ -349,13 +354,18 @@ class RotarySimulationPage(Page):
             self.goal = p.length if speed is None else min(p.length, self.goal + speed * dt)
         target = p.index_at(self.goal)
         request = self.requests
+        # « Aller à la fin » : longues tranches, vue redessinée rarement (le calcul, pas le rendu)
+        to_end = self.seeking and target >= p.count
         if self.playing or self.seeking:  # en pause : rien ne bouge
             p.seek(target)
             self._ticking = True
+            playing = self.playing
             try:
-                # un segment peut durer plus que le budget : l'interface garde la main (rendu, boutons)
+                # un segment peut durer plus que le budget : l'interface garde la main (rendu, boutons) ; un clic
+                # (barre, fin, lecture, fermeture) arrête la tranche en cours
                 with opsmod.GuiTicker():
-                    p.advance(target, BUDGET)
+                    p.advance(target, END_BUDGET if to_end else BUDGET, stop=lambda: (
+                        self._closed or self.requests != request or self.playing != playing))
             finally:
                 self._ticking = False
             if self._closed:
@@ -374,7 +384,7 @@ class RotarySimulationPage(Page):
         if self.playing and not self.seeking and self.shown >= p.length:
             self.playing = False
             self.play_button.setText(tr("Play"))
-        self._show()
+        self._show(lazy=to_end)
         spent = time.perf_counter() - now
         self.worst = max(self.worst, spent)
         self.frames.append(now)
@@ -384,7 +394,8 @@ class RotarySimulationPage(Page):
         f = self.frames
         return (len(f) - 1) / (f[-1] - f[0]) if len(f) > 1 and f[-1] > f[0] else 0.0
 
-    def _show(self):
+    def _show(self, lazy=False):
+        """Vue et panneau ; ``lazy`` : brut redessiné au plus toutes les ``REDRAW_S`` secondes (et à la fin)."""
         p = self.player
         if not p.count:
             self.where.setText(tr("No operation to simulate."))
@@ -393,8 +404,11 @@ class RotarySimulationPage(Page):
         label, profile = p.operation(i)
         if self.scene is not None:
             self.scene.place(pose, profile if profile is not None else self._last_profile(i), bool(p.rapid[i]))
-            if self._stock_at != (p.done, p.seeks):
+            now = time.perf_counter()
+            due = not lazy or p.done >= p.count or now - self._drawn >= REDRAW_S
+            if due and self._stock_at != (p.done, p.seeks):
                 self._stock_at = (p.done, p.seeks)
+                self._drawn = now
                 self.scene.refresh_stock()
         o = p.op_at(i)
         self.where.setText(tr("Operation {n}/{m}: {op} - command {c}", n=o + 1, m=len(p.ops), op=label,

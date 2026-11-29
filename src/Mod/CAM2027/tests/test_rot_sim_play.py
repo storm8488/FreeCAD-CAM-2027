@@ -275,8 +275,8 @@ class TestRotarySimulationPage(unittest.TestCase):
         page.slider.setValue(2)
         real = player.advance
 
-        def advance(target, budget=None):
-            done = real(target, budget)
+        def advance(target, budget=None, **kw):
+            done = real(target, budget, **kw)
             if not getattr(page, "_moved", False):
                 page._moved = True
                 page.go_to_end()  # clic pendant le balayage
@@ -291,6 +291,56 @@ class TestRotarySimulationPage(unittest.TestCase):
         self.assertEqual(player.done, player.count)
         self.assertFalse(page.seeking)
         self.assertEqual(page.shown, player.length)
+
+
+@unittest.skipIf(_app() is None, "no offscreen Qt application in FreeCADCmd")
+class TestGoToEnd(unittest.TestCase):
+    def test_long_slices_and_rare_redraws(self):
+        """« Aller à la fin » : budget de calcul long (sous la pause maximale) et vue du brut redessinée au plus
+        toutes les ``REDRAW_S`` secondes, puis à la fin ; la lecture garde le petit budget."""
+        from cam2027.gui import rotarysim
+        from cam2027.project import sim_rotary_play
+
+        self.assertGreater(rotarysim.END_BUDGET, 10 * rotarysim.BUDGET)
+        self.assertLess(rotarysim.END_BUDGET, 1.0)
+        stock, ops = _synthetic()
+        player = sim_rotary_play.RotaryPlayer(stock, ops, (0.0, 0.0), 1, snapshots=4)
+        page = rotarysim.RotarySimulationPage(player, view=None)
+        self.addCleanup(page.close_simulation)
+        redraws = []
+
+        class Scene(object):
+            def place(self, *a):
+                pass
+
+            def refresh_stock(self):
+                redraws.append(player.done)
+
+            def remove(self):
+                pass
+
+        page.scene = Scene()
+        budgets = []
+        real = player.advance
+
+        def advance(target, budget=None, **kw):
+            budgets.append(budget)
+            return real(min(target, player.done + 1), budget, **kw)  # un état par image : beaucoup d'images
+        player.advance = advance
+        page.play_button.click()
+        page.tick()
+        self.assertEqual(budgets[-1], rotarysim.BUDGET)
+        page.play_button.click()
+        del budgets[:], redraws[:]
+        page.go_to_end()
+        page._drawn = __import__("time").perf_counter()  # dernière vue : maintenant
+        for _ in range(player.count + 5):
+            page.tick()
+        self.assertEqual(player.done, player.count)
+        self.assertTrue(budgets and all(b == rotarysim.END_BUDGET for b in budgets))
+        self.assertGreater(len(budgets), 10)
+        self.assertLessEqual(len(redraws), 2)  # pas une par image
+        self.assertEqual(redraws[-1], player.count)  # la fin est montrée
 
 
 if __name__ == "__main__":
