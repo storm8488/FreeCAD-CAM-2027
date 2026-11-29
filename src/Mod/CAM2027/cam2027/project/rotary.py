@@ -411,6 +411,10 @@ class RotaryModel(object):
         return z
 
 
+#: couples (sommet, point) au-delà desquels le tri des facettes est sauté (environ 150 Mo de tableaux)
+MAX_FLOOR_PAIRS = 3000000
+
+
 def _above_floor(X, yr, zr, f, keep, tri_zmax, xs, R):
     """Facettes gardées qui peuvent porter la boule (rayon ``R``) en au moins un point de ``xs`` : résultat
     d'OpenCamLib inchangé, surface STL plus petite (finition 3D rotative : la reconstruire facette par facette
@@ -422,6 +426,8 @@ def _above_floor(X, yr, zr, f, keep, tri_zmax, xs, R):
     jamais la boule la première : elle est écartée."""
     np = _np()
     n = len(xs)
+    if n < 2 or np.any(np.diff(xs) < 0):  # fenêtres par ``searchsorted`` : points croissants seulement
+        return np.ones(len(f), dtype=bool)
     verts = np.unique(f[keep])
     vx, vy, vz = X[verts], yr[verts], zr[verts]
     near = np.abs(vy) < R
@@ -433,6 +439,8 @@ def _above_floor(X, yr, zr, f, keep, tri_zmax, xs, R):
         hi = np.searchsorted(xs, vx + half, "right")
         counts = hi - lo
         m = int(counts.sum())
+        if m > MAX_FLOOR_PAIRS:  # échantillonnage très fin : pas de tri (mémoire), OpenCamLib sur tout
+            return np.ones(len(f), dtype=bool)
         if m:
             k = np.repeat(np.arange(len(vx)), counts)
             smp = np.repeat(lo, counts) + (np.arange(m) - np.repeat(np.cumsum(counts) - counts, counts))
@@ -670,7 +678,9 @@ def generate(project, op):
                 raise UserError("wrapped machining {op}: drawing object {name} not found", op=op.Label, name=name)
             base.append((obj, subs))
         wires = wrapmod.drawing_wires(base)
-        warnings += wrapmod.check_layout(wires, radius, wrapmod.stock_x_range(project.job), tool_r)
+        # contour extérieur : la fraise passe à un rayon du dessin, son bord à deux rayons
+        reach_x = 2.0 * tool_r if kind == "wrap_contour" and p.get("side", "outside") == "outside" else tool_r
+        warnings += wrapmod.check_layout(wires, radius, wrapmod.stock_x_range(project.job), reach_x)
         radial = bool(p.get("radial_walls"))
         if radial and tool.tool_type != "endmill":
             raise UserError("radial walls need a flat end mill (the side of the tool follows the wall)")

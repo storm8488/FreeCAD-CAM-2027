@@ -129,7 +129,7 @@ def refresh_rotated(doc, machine):
         return 0
     done = 0
     for obj in list(doc.Objects):
-        if "_A" not in obj.Name or " @A" not in obj.Label or obj.TypeId != "Part::Feature":
+        if "_A" not in obj.Name or obj.TypeId != "Part::Feature":  # par le nom : le libellé peut être renommé
             continue
         source = source_of_rotated(doc, obj)
         if source is obj:

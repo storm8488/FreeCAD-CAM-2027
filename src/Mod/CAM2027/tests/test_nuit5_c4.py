@@ -139,6 +139,8 @@ class TestProbeTravel(unittest.TestCase):
         long_z = "G21\nG54\nM5\nG91\nG38.2 Z-40 F100\nG10 L20 P1 Z0\nG90\n"  # recherche Z plus longue : signalée
         issues = probe.verify({"probe": probe.analyze(long_z)}, m)
         self.assertEqual([lvl for lvl, _m in issues], ["warning"], issues)
+        issues = probe.verify({"probe": probe.analyze(long_z.replace("G38.2", "G38.20"))}, m)  # même code écrit autrement
+        self.assertEqual([lvl for lvl, _m in issues], ["warning"], issues)
 
 
 def rotary_machine():
@@ -246,6 +248,7 @@ class TestIndexCentre(_Case):
 
         copy = op.Base[0][0]
         self.assertTrue(same(copy.Shape.BoundBox, expected(0.0)))
+        copy.Label = "Right side"  # renommée par l'utilisateur : toujours refaite
         proj.set_machine(self.mach(5.0))  # le vrai centre de l'axe A, mesuré
         self.assertTrue(same(proj.doc.getObject(copy.Name).Shape.BoundBox, expected(5.0)))
         proj.set_operation_index(op, 0)
@@ -480,6 +483,11 @@ class TestRotaryHeightsCull(unittest.TestCase):
                 both = ~np.isnan(ref)
                 self.assertLess(float(np.abs(got[both] - ref[both]).max()), 1e-9, theta)
         self.assertGreater(sum(culled), 0)
+        xs = np.linspace(model.v[:, 0].min(), model.v[:, 0].max(), 41)
+        down = model.heights(0.7, xs[::-1], cutter, 3.5)[::-1]  # points décroissants : même résultat
+        up = model.heights(0.7, xs, cutter, 3.5)
+        self.assertTrue(np.array_equal(np.isnan(up), np.isnan(down)))
+        self.assertLess(float(np.nanmax(np.abs(up - down))), 1e-9)
 
 
 if __name__ == "__main__":

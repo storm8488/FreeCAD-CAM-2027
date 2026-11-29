@@ -66,7 +66,8 @@ class TwoSidedDialog(QtWidgets.QDialog):
         rec = self.proj.registry.get(reg.get("operation") or "")
         return (reg.get("kind") == "dowels" and rec is not None and rec["assembly_id"] == self.tool.currentData()
                 and rec["preset_id"] == self.preset.currentData()
-                and abs(float(reg.get("depth_below", 0.0)) - self.depth.value()) < 1e-6)
+                and abs(float(reg.get("depth_below", 0.0)) - self.depth.value()) < 1e-6
+                and not [m for _l, m in twosided.disable_check(self.proj) if "dowel" in m])  # brut changé : refaire
 
     def apply(self):
         """Face B créée (``outcome`` « created »), goujons ajoutés ou refaits sur un projet déjà recto-verso

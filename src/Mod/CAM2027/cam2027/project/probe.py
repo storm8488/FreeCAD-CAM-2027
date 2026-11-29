@@ -10,8 +10,9 @@ compte du rayon de la pointe et de l'épaisseur de la plaque de touche. Broche a
 GRBL n'a ni variables ni calculs : le centre d'un trou ne peut pas être la moyenne de deux contacts. Le centre
 est donc fixé par un contact par axe et le diamètre nominal du trou. Un contact X pris hors de l'axe Y du trou
 touche la paroi plus près du centre (départ à 3 mm de l'axe d'un trou Ø10, pointe Ø2 : 1,4 mm d'erreur) : le
-programme fait donc deux passes X puis Y, la seconde partant presque centrée (erreur < 0,05 mm pour un départ
-jusqu'à 3,5 mm du centre dans ce trou), plus la moitié de l'écart de diamètre.
+programme fait donc deux passes X puis Y, la seconde partant presque centrée (erreur < 0,01 mm pour un départ
+jusqu'à 3 mm du centre dans ce trou ; au-delà, le retour en G0 au premier centre trouvé frôle la paroi), plus la
+moitié de l'écart de diamètre.
 
 Coin extérieur : le palpeur part de ``inset`` mm à l'intérieur des deux bords (± ``clearance``) ; la descente à
 côté du bord est un palpage ``G38.3`` (pas un rapide) : si la pièce est dessous (départ trop loin du bord), il
@@ -169,7 +170,7 @@ def analyze(text):
                 no_feed += 1
             if spindle:
                 spindle_on += 1
-            if relative and "38.2" in gs:  # course = recherche en Z ; latéraux et descente G38.3 : longueurs de Fraiz
+            if relative and any(abs(float(g) - 38.2) < 1e-9 for g in gs):  # course = recherche en Z ; latéraux et descente G38.3 : longueurs de Fraiz
                 max_travel = max([max_travel] + [abs(float(n)) for letter, n in words if letter == "Z"])
         if "10" in gs:
             ls = [float(n) for letter, n in words if letter == "L"]

@@ -535,6 +535,30 @@ def default_dowel_positions(project, diameter, clearance=3.0):
     return [(a, cy), (b, cy)] if cfg["axis"] == "X" else [(cx, a), (cx, b)]
 
 
+def _remove_dowel_ops(project, job_a):
+    """Retire les opérations de goujons de la face A (et leurs contrôleur d'outil et ToolBit), sans toucher au
+    reste (``remove_operation`` refait aussi les positionnements A des deux faces)."""
+    from ..tools import bridge
+
+    reg = project.registry
+    names = [n for n, r in reg.items() if r.get("kind") == REG_KIND]
+    if not names:
+        return
+    job_a.Operations.Group = [o for o in job_a.Operations.Group if o.Name not in names]
+    for n in names:
+        rec = reg.pop(n)
+        if project.doc.getObject(n) is not None:
+            project.doc.removeObject(n)
+        tc = project.doc.getObject(rec.get("tool_controller") or "")
+        if tc is not None:
+            job_a.Tools.Group = [t for t in job_a.Tools.Group if t.Name != tc.Name]
+            project.doc.removeObject(tc.Name)
+        bit = project.doc.getObject(rec.get("toolbit") or "")
+        if bit is not None:
+            bridge.remove_toolbit(project.doc, bit)
+    project._save_registry(reg)
+
+
 def add_dowel_holes(project, assembly_id, preset_id, positions=None, depth_below=5.0, peck=3.0, name=None):
     """Trous de goujons percés depuis la face A, à travers le brut et ``depth_below`` mm dans le martyr.
 
@@ -590,9 +614,7 @@ def add_dowel_holes(project, assembly_id, preset_id, positions=None, depth_below
     previous = FreeCAD.ActiveDocument
     FreeCAD.setActiveDocument(project.doc.Name)
     try:
-        old = (cfg.get("registration") or {}).get("operation")
-        if old and project.doc.getObject(old) is not None:  # un seul jeu de goujons : le nouveau remplace l'ancien
-            project.remove_operation(project.doc.getObject(old))
+        _remove_dowel_ops(project, job_a)  # un seul jeu de goujons : le nouveau remplace les anciens
         toolbit, warnings = bridge.create_toolbit(project.doc, tool, label="%s (T%d)" % (tool.name, asm.output.tool_number))
         tc, _ = bridge.create_tool_controller(project.doc, asm, tool, values, toolbit=toolbit, label="TC: %s" % label)
         job_a.Proxy.addToolController(tc)
