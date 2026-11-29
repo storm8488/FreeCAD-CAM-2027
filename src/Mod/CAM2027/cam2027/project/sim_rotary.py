@@ -328,9 +328,10 @@ class RadialStock(object):
 # -- états machine depuis les opérations ------------------------------------------------------------------------
 
 
-def _states(commands, start, a_deg, center, sign):
+def _states(commands, start, a_deg, center, sign, index=None):
     """États ``(rapide, (X, dy, h, φ))`` des commandes G0 / G1 (A modal ; ``a_deg`` : angle avant) et arcs G2 / G3
-    (plan XY, découpés par ``sim.path_segments``). Retourne ``(états, dernière position (X, Y, Z, A))``."""
+    (plan XY, découpés par ``sim.path_segments``). Retourne ``(états, dernière position (X, Y, Z, A))`` ;
+    ``index`` (liste) reçoit le numéro de la commande de chaque état."""
     cy, cz = center
     pos = list(start) if start is not None else None
     a = a_deg
@@ -339,7 +340,7 @@ def _states(commands, start, a_deg, center, sign):
     def state(rapid, p, a):
         return rapid, (p[0], p[1] - cy, p[2] - cz, math.radians(a or 0.0) / sign)
 
-    for c in commands:
+    for n, c in enumerate(commands):
         name = c.Name.upper()
         p = c.Parameters
         if name not in ("G0", "G00", "G1", "G01", "G2", "G02", "G3", "G03"):
@@ -348,40 +349,30 @@ def _states(commands, start, a_deg, center, sign):
             pos = [p.get("X", 0.0), p.get("Y", cy), p.get("Z", cz + 1e6)]
             a = p.get("A", a)
             out.append(state(True, pos, a))
-            continue
-        if name in ("G2", "G02", "G3", "G03"):
+        elif name in ("G2", "G02", "G3", "G03"):
             segs, end = sim.path_segments([c], pos)
             for _rapid, _p0, p1 in segs:
                 out.append(state(False, p1, a))
             pos = list(end)
-            continue
-        pos = [p.get("X", pos[0]), p.get("Y", pos[1]), p.get("Z", pos[2])]
-        a = p.get("A", a)
-        out.append(state(name in ("G0", "G00"), pos, a))
+        else:
+            pos = [p.get("X", pos[0]), p.get("Y", pos[1]), p.get("Z", pos[2])]
+            a = p.get("A", a)
+            out.append(state(name in ("G0", "G00"), pos, a))
+        if index is not None:
+            index.extend([n] * (len(out) - len(index)))
     return out, (pos, a)
 
 
-def material_check(project, resolution=None, tolerance=0.02):
-    """Contrôle matière d'un projet sur brut rond (accroche de ``Project.material_check``) : même rapport que le
-    contrôle 3 axes (``rotary`` = True, positions d'entaille en X, Y, Z du repère pièce)."""
-    from .indexing import check_machine
+def operation_states(project, center, sign, skipped, approximations, index=False):
+    """États machine des opérations du job, dans l'ordre (calcul fait) : ``(libellé, profil, états, numéros)`` par
+    opération ; profil None = positionnement de A (rapides, aucune coupe). Les opérations non simulées vont dans
+    ``skipped``, les fraises approchées dans ``approximations`` ; ``index`` : numéro de commande de chaque état
+    (sinon None). Un générateur : les états d'une opération ne restent en mémoire que si l'appelant les garde."""
     from . import dressups as dressupmod
     from . import holes as holesmod
     from . import indexing
     from . import wrap as wrapmod
 
-    np = _np()
-    resolution = resolution or sim.DEFAULT_RESOLUTION
-    try:
-        cy, cz, sign = check_machine(project.machine)
-    except ValueError as exc:
-        raise UserError("material check on round stock: {error}", error=str(exc))
-    radius = wrapmod.radius_of_stock(project.job)
-    wrapmod.check_stock_axis(project.job, (cy, cz))
-    project.compute()
-    bb = project.job.Stock.Shape.BoundBox
-    stock = RadialStock(bb.XMin, bb.XMax, radius, resolution)
-    simulated, skipped, approximations = [], [], []
     pos, a_deg = None, 0.0
     for obj in project.operations():
         base = dressupmod.base_operation(obj)
@@ -389,8 +380,10 @@ def material_check(project, resolution=None, tolerance=0.02):
             continue
         rec = project.registry.get(base.Name) or {}
         commands = obj.Path.Commands
+        numbers = [] if index else None
         if indexing.is_index_op(obj):  # positionnement de A : rapides seulement
-            states, (pos, a_deg) = _states(commands, pos, a_deg, (cy, cz), sign)
+            states, (pos, a_deg) = _states(commands, pos, a_deg, center, sign, numbers)
+            yield obj.Label, None, states, numbers
             continue
         if rec.get("kind") == "probe":
             skipped.append((obj.Label, Msg("probing (no cut)")))
@@ -407,9 +400,37 @@ def material_check(project, resolution=None, tolerance=0.02):
             commands = holesmod.expand_cycles(commands)
         if not wrapmod.is_wrap_op(obj) and rec.get("index_deg") not in (None, 0, 0.0):
             a_deg = rec["index_deg"] * sign  # opération indexée : A écrit par l'index qui la précède
-        states, (pos, a_deg) = _states(commands, pos, a_deg, (cy, cz), sign)
-        stock.sweep_states(states, profile, tolerance)
-        simulated.append(obj.Label)
+        states, (pos, a_deg) = _states(commands, pos, a_deg, center, sign, numbers)
+        yield obj.Label, profile, states, numbers
+
+
+def rotary_stock(project, resolution):
+    """Brut rond plein du job (carte de rayon), centre (cy, cz) de l'axe A et sens ; parcours recalculés."""
+    from .indexing import check_machine
+    from . import wrap as wrapmod
+
+    try:
+        cy, cz, sign = check_machine(project.machine)
+    except ValueError as exc:
+        raise UserError("material check on round stock: {error}", error=str(exc))
+    radius = wrapmod.radius_of_stock(project.job)
+    wrapmod.check_stock_axis(project.job, (cy, cz))
+    project.compute()
+    bb = project.job.Stock.Shape.BoundBox
+    return RadialStock(bb.XMin, bb.XMax, radius, resolution), (cy, cz), sign
+
+
+def material_check(project, resolution=None, tolerance=0.02):
+    """Contrôle matière d'un projet sur brut rond (accroche de ``Project.material_check``) : même rapport que le
+    contrôle 3 axes (``rotary`` = True, positions d'entaille en X, Y, Z du repère pièce)."""
+    np = _np()
+    resolution = resolution or sim.DEFAULT_RESOLUTION
+    stock, (cy, cz), sign = rotary_stock(project, resolution)
+    simulated, skipped, approximations = [], [], []
+    for label, profile, states, _index in operation_states(project, (cy, cz), sign, skipped, approximations):
+        if profile is not None:
+            stock.sweep_states(states, profile, tolerance)
+            simulated.append(label)
     shapes = [o.Shape for o in project.job.Model.Group if getattr(o, "Shape", None) is not None]
     part = stock.part_radius(shapes, (cy, cz))
     report = stock.compare(part, tolerance)
