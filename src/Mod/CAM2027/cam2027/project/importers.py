@@ -391,9 +391,12 @@ def surface_clone(src):
     clone.Proxy.props_changed_clear()
     clone.purgeTouched()
     if FreeCAD.GuiUp:
-        from draftutils import gui_utils
+        import FreeCADGui
 
-        gui_utils.select(clone)  # comme ``Draft.clone`` : « Ajouter une opération » part de la sélection
+        # ``Draft.clone`` sélectionnait le clone (« Ajouter une opération » part de la sélection) : la sélection
+        # d'avant ne doit pas rester ; sélectionner les 578 000 faces figeait l'interface 2,4 s, sans sélection
+        # l'opération prend toute la pièce
+        FreeCADGui.Selection.clearSelection()
     return clone
 
 
