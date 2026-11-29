@@ -212,3 +212,52 @@ def lunyee_4040_nova():
         coolant_options=["none"],
         notes=tr("Controller assumed to be GRBL (driven by CNCjs): to be confirmed. Travel, maximum feeds, spindle range, collet and A axis: to be filled in."),
     )
+
+
+#: réglages GRBL lus dans un relevé ``$$`` -> champ du profil ; plusieurs numéros pour un champ : la plus faible
+#: valeur est gardée (avance et accélération XY : l'axe le plus lent limite)
+GRBL_SETTINGS = (
+    ("travel_x_mm", (130,)), ("travel_y_mm", (131,)), ("travel_z_mm", (132,)),
+    ("max_feed_xy_mm_min", (110, 111)), ("max_feed_z_mm_min", (112,)),
+    ("acceleration_mm_s2", (120, 121)),
+    ("spindle_max_rpm", (30,)), ("spindle_min_rpm", (31,)),
+)
+
+
+def parse_grbl_settings(text):
+    """Valeurs du profil lues dans un relevé GRBL ``$$`` (copié de la console CNCjs ou d'un fichier .txt).
+
+    Lignes ``$N=valeur`` (commentaire GRBL 0.9 « (x max travel, mm) », préfixe de console tolérés) ; les autres
+    lignes et les réglages non repris sont ignorés. Retourne ``{champ: float}`` pour les champs trouvés.
+    """
+    import re
+
+    raw = {}
+    for line in (text or "").splitlines():
+        m = re.search(r"\$(\d+)\s*=\s*([-+]?(?:\d+\.?\d*|\.\d+))", line)
+        if m:
+            raw[int(m.group(1))] = float(m.group(2))
+    values = {}
+    for field, numbers in GRBL_SETTINGS:
+        # course, avance, accélération, broche max nulles ou négatives : réglage absent ou faux, ignoré
+        found = [raw[n] for n in numbers if n in raw and (raw[n] > 0 or (n == 31 and raw[n] == 0))]
+        if found:
+            values[field] = min(found)
+    return values
+
+
+def grbl_changes(current, values):
+    """``[(champ, ancienne, nouvelle)]`` des valeurs de ``values`` différentes de ``current`` (``{champ: valeur}``,
+    nombre, texte ou None), dans l'ordre de ``GRBL_SETTINGS``."""
+    changes = []
+    for field, _numbers in GRBL_SETTINGS:
+        if field not in values:
+            continue
+        old = current.get(field)
+        try:
+            same = old is not None and str(old).strip() != "" and abs(float(str(old).replace(",", ".")) - values[field]) < 1e-9
+        except ValueError:
+            same = False
+        if not same:
+            changes.append((field, old, values[field]))
+    return changes

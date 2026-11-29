@@ -2139,5 +2139,17 @@
   "side A leaves no stock for side B": "la face A ne laisse aucun brut pour la face B",
   "Fit in the round stock": "Ajuster dans le brut rond",
   "Turn the model so that it fits best in the cylinder (its long side along the cylinder axis)": "Tourne le modèle pour qu'il tienne au mieux dans le cylindre (son grand côté le long de l'axe du cylindre)",
-  "No orientation fits completely: {over} mm still stick out. Reduce the model size.": "Aucune orientation ne tient entièrement : {over} mm dépassent encore. Réduisez la taille du modèle."
+  "No orientation fits completely: {over} mm still stick out. Reduce the model size.": "Aucune orientation ne tient entièrement : {over} mm dépassent encore. Réduisez la taille du modèle.",
+  "Read a GRBL $$ readout...": "Lire un relevé GRBL $$...",
+  "Paste the answer of GRBL to $$ (CNCjs console) or open a .txt file: travel, maximum feeds, acceleration and spindle range are filled in": "Collez la réponse de GRBL à $$ (console CNCjs) ou ouvrez un fichier .txt : courses, avances maximales, accélération et plage de broche sont remplies",
+  "Read a GRBL $$ readout": "Lire un relevé GRBL $$",
+  "Paste the lines GRBL prints for $$ (for example $130=400.000), or open a .txt file. Unknown lines are ignored.": "Collez les lignes que GRBL affiche pour $$ (par exemple $130=400.000), ou ouvrez un fichier .txt. Les lignes inconnues sont ignorées.",
+  "Open a .txt file...": "Ouvrir un fichier .txt...",
+  "Fill in the page": "Remplir la page",
+  "No GRBL setting recognised yet ($110-112, $120-121, $130-132, $30, $31).": "Aucun réglage GRBL reconnu pour l'instant ($110-112, $120-121, $130-132, $30, $31).",
+  "No change: the page already has these values.": "Aucun changement : la page a déjà ces valeurs.",
+  "Changes (written in the page, saved by Apply):": "Changements (écrits dans la page, enregistrés par Appliquer) :",
+  "Open a GRBL $$ readout": "Ouvrir un relevé GRBL $$",
+  "Text files": "Fichiers texte",
+  "Cannot read {path}: {error}": "Impossible de lire {path} : {error}"
 }
