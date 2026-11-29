@@ -185,7 +185,7 @@ def zero_reference(bounds):
     if abs(zmax) < eps:
         z = "top of the stock"
     elif abs(zmin) < eps:
-        z = "bottom of the stock (machine bed)"
+        z = "bottom of the stock"
     elif zmin < 0 < zmax:
         z = "%.2f mm above the stock bottom" % -zmin
     elif zmin > 0:
@@ -207,13 +207,21 @@ def _z_zero_short(job):
     if stock is None or stock.Shape.isNull():
         return None
     z = zero_reference(stock_bounds(job))[0]
-    return {"top of the stock": "on the stock top", "bottom of the stock (machine bed)": "on the machine bed"}.get(z)
+    return {"top of the stock": "on the stock top", "bottom of the stock": "on the stock bottom"}.get(z)
 
 
 def sheet_outputs(job):
     """Ligne « Output » d'une fiche faite sans export (fiche PDF) : le G-code du dernier export du job."""
+    import glob
+
     path = job.PostProcessorOutputFile
-    return [path] if path and "%" not in path else ["(not exported yet)"]
+    if not path or "%" in path:
+        return ["(not exported yet)"]
+    if os.path.isfile(path):
+        return [path]
+    root, ext = os.path.splitext(path)
+    parts = sorted(glob.glob(glob.escape(root) + "-*" + ext))  # une section par fichier (``write_gcode``)
+    return parts or ["(not exported yet)"]
 
 
 def flat_comments(gcode):
@@ -473,7 +481,8 @@ def analyze_gcode(text):
         if fs and not inverse_time:  # en G93, F n'est pas une vitesse en mm/min
             max_feed = max(max_feed, max(fs))
             feed = fs[-1]
-        if motion == "G1" and "Z" in values and feed and not inverse_time and not relative and not not_position and all(
+        if motion == "G1" and "Z" in values and feed and not inverse_time and not relative and not not_position \
+                and (pos["Z"] is None or abs(values["Z"] - pos["Z"]) >= 1e-6) and all(
 a not in values or (pos[a] is not None and abs(values[a] - pos[a]) < 1e-6) for a in "XY"):
             # plongée : X et Y absents ou répétés (le post grbl écrit « G1 X82.121 Y62.121 Z6 F600 »)
             max_feed_z = max(max_feed_z, feed)
@@ -625,6 +634,13 @@ def _is_active(op):
     import Path.Base.Util as PathUtil
 
     return PathUtil.opProperty(op, "Active") is not False
+
+
+def has_active_machining(operations):
+    """Au moins une opération active qui usine (les positionnements A seuls ne coupent rien)."""
+    from . import indexing
+
+    return any(_is_active(op) for op in operations if not indexing.is_index_op(op))
 
 
 def exported_records(project):

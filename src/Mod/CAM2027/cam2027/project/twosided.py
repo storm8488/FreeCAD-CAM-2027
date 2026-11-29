@@ -829,6 +829,11 @@ def export(project, path, **kwargs):
     sides = [side for side in ("A", "B") if list(js[side].Operations.Group)]
     if not sides:
         raise UserError("no operation to export")
+    from . import export as exportmod
+
+    sides = [side for side in sides if exportmod.has_active_machining(js[side].Operations.Group)]
+    if not sides:  # toutes désactivées : refusé avant d'écrire un fichier (sinon A écrit, puis refus en B)
+        raise UserError("no active operation to export: the G-code would contain no machining")
     bad = foreign_base_ops(project)
     if bad:  # jamais exportée : son parcours usine la pièce de l'autre face
         msg = foreign_message(*bad[0])

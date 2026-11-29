@@ -1479,7 +1479,7 @@ class Project(object):
         job = self.job
         if not self.operations():
             raise UserError("no operation to export")
-        if not any(exportmod._is_active(op) for op in self.operations() if not indexing.is_index_op(op)):
+        if not exportmod.has_active_machining(self.operations()):
             raise UserError("no active operation to export: the G-code would contain no machining")
         self.doc.recompute()
         if indexing.refresh(self):

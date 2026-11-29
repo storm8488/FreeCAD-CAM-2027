@@ -76,7 +76,7 @@ class ZeroReferenceTest(unittest.TestCase):
 
     def test_bed_and_corner(self):
         z, xy = exportmod.zero_reference(self.bounds(0.0, 0.0, 0.0))
-        self.assertEqual(z, "bottom of the stock (machine bed)")
+        self.assertEqual(z, "bottom of the stock")
         self.assertEqual(xy, "front left corner of the stock")
 
     def test_top_and_centre(self):
@@ -95,6 +95,40 @@ class ZeroReferenceTest(unittest.TestCase):
         self.assertEqual(stops, 1)
         self.assertIn("(Tool change: load T2, set Z zero again on the stock top, then resume)", out)
         self.assertLessEqual(max(len(line) for line in out.splitlines()), exportmod.GRBL_LINE_MAX)
+
+
+class AstraPointsTest(unittest.TestCase):
+    """Relecture d'Astra : Q quasi nul, arrêt du G86, sortie à l'avance du G89, G1 immobile, fichiers par section."""
+
+    def test_tiny_peck_terminates(self):
+        cmds = [_cmd("G0", X=0.0, Y=0.0, Z=5.0), _cmd("G83", X=0.0, Y=0.0, Z=-1.0, R=2.0, Q=1e-16, F=1.0)]
+        moves, end = timing.path_moves(cmds, 3000.0)
+        self.assertEqual(end, [0.0, 0.0, 5.0])
+
+    def test_g86_dwell_and_g89_feed_out(self):
+        timed = []
+        cmds = [_cmd("G0", X=0.0, Y=0.0, Z=12.0), _cmd("G98"), _cmd("G86", X=0.0, Y=0.0, Z=-5.0, R=2.0, P=10.0, F=1.0)]
+        timing.path_moves(cmds, 3000.0, timed=timed)
+        self.assertEqual(timed, [10.0])
+        cmds = [_cmd("G0", X=0.0, Y=0.0, Z=12.0), _cmd("G98"), _cmd("G89", X=0.0, Y=0.0, Z=-5.0, R=2.0, P=1.0, F=1.0)]
+        moves, _end = timing.path_moves(cmds, 3000.0)
+        self.assertEqual(moves[-1], ((0.0, 0.0, -5.0), (0.0, 0.0, 12.0), 1.0))
+
+    def test_motionless_g1_not_a_plunge(self):
+        a = exportmod.analyze_gcode("G21\nG90\nG0 X10 Y10 Z5\nG1 X10 Y10 Z5 F2500\n")
+        self.assertEqual(a["max_feed_z"], 0.0)
+
+    def test_split_outputs_listed(self):
+        class Job(object):
+            pass
+
+        tmp = tempfile.mkdtemp(prefix="c5-split-")
+        for name in ("part-Drill.nc", "part-Pocket.nc"):
+            open(os.path.join(tmp, name), "w").close()
+        job = Job()
+        job.PostProcessorOutputFile = os.path.join(tmp, "part.nc")
+        self.assertEqual(exportmod.sheet_outputs(job), [os.path.join(tmp, "part-Drill.nc"),
+                                                         os.path.join(tmp, "part-Pocket.nc")])
 
 
 class ProjectExportTest(unittest.TestCase):
@@ -169,7 +203,7 @@ class ProjectExportTest(unittest.TestCase):
     def test_sheet_states_the_zero(self):
         res = self.proj.export_gcode(os.path.join(self.tmp, "sheet.nc"))
         sheet = res["sheet_text"]
-        self.assertIn("- Z zero: bottom of the stock (machine bed)", sheet)
+        self.assertIn("- Z zero: bottom of the stock", sheet)
         self.assertIn("- XY origin: X0 2.00 mm from the left edge, Y0 2.00 mm from the front edge of the stock",
                       sheet)
 

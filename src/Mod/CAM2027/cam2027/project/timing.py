@@ -142,7 +142,7 @@ _CYCLES = ("G73", "G81", "G82", "G83", "G85", "G86", "G89")
 def _cycle_moves(name, p, modal, pos, z_start, retract_mode, feed, rapid, timed):
     """Mouvements ``(p0, p1, vitesse)`` d'un cycle de perçage (NIST RS274NGC 3.5.16) et la position finale :
     G0 en XY puis au plan R, descente à l'avance (par débourrages de Q en G73 / G83 : retour au plan R en G83,
-    petit recul en G73, reprise un peu au-dessus du fond précédent), arrêt P en G82 / G89 (ajouté à ``timed``),
+    petit recul en G73, reprise un peu au-dessus du fond précédent), arrêt P en G82 / G86 / G89 (ajouté à ``timed``),
     sortie à l'avance en G85 / G89, retrait G0 au plan R (G99) ou à la hauteur de départ (G98)."""
     modal.update({k: float(v) for k, v in p.items() if k in ("Z", "R", "Q", "P")})
     x, y = p.get("X", pos[0]), p.get("Y", pos[1])
@@ -159,7 +159,7 @@ def _cycle_moves(name, p, modal, pos, z_start, retract_mode, feed, rapid, timed)
     if r != pos[2]:
         go((x, y, r), rapid)
     q = modal.get("Q", 0.0) if name in ("G73", "G83") else 0.0
-    if q > 0 and zb < r:
+    if q >= 1e-3 and zb < r:  # Q quasi nul : une seule descente (sinon r - q == r, boucle sans fin)
         a_bit = min(0.5, 0.05 * q)  # « un peu » au-dessus du fond précédent (le post grbl prend 5 % de Q)
         z = r
         while z > zb:
@@ -172,12 +172,10 @@ def _cycle_moves(name, p, modal, pos, z_start, retract_mode, feed, rapid, timed)
                 go((x, y, z + a_bit if name == "G73" else r), rapid)
     else:
         go((x, y, zb), feed)
-    if name in ("G82", "G89") and timed is not None and modal.get("P", 0.0) > 0:
+    if name in ("G82", "G86", "G89") and timed is not None and modal.get("P", 0.0) > 0:
         timed.append(modal["P"])
     back = r if retract_mode == "G99" else max(z_start, r)
-    if name in ("G85", "G89"):
-        go((x, y, r), feed)
-    go((x, y, back), rapid)
+    go((x, y, back), feed if name in ("G85", "G89") else rapid)  # G85 / G89 : sortie à l'avance
     return out, (x, y, back)
 
 
