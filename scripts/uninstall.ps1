@@ -3,15 +3,17 @@
 #   - supprime les profils (%LOCALAPPDATA%\CAM2027\home du lanceur, %APPDATA%\Fraiz du logiciel et l'ancien
 #     %APPDATA%\CAM2027)
 #     après avoir copié leurs bibliothèques d'outils dans Documents\CAM2027-library-backup\<profil> ;
-#   - avec -RemoveApp, supprime aussi le logiciel autonome (%USERPROFILE%\CAM2027).
+#   - avec -RemoveApp, supprime aussi le logiciel autonome (%USERPROFILE%\Fraiz et l'ancien %USERPROFILE%\CAM2027),
+#     sauf un dossier depuis lequel Fraiz tourne encore (message, dossier gardé).
 # Les projets (.FCStd, .nc, bibliothèques exportées) ne sont jamais supprimés, ni aucun FreeCAD installé.
-# -ShortcutDirs, -Profiles, -Backup : dossiers visés (par défaut ceux de l'utilisateur ; les tests passent des dossiers
+# -App, -OldApp, -ShortcutDirs, -Profiles, -Backup : dossiers visés (par défaut ceux de l'utilisateur ; les tests passent des dossiers
 # temporaires).
 [CmdletBinding()]
 param(
     [switch]$KeepProfile,
     [switch]$RemoveApp,
-    [string]$App = "$env:USERPROFILE\CAM2027",
+    [string]$App = "$env:USERPROFILE\Fraiz",
+    [string]$OldApp = "$env:USERPROFILE\CAM2027",
     [string[]]$ShortcutDirs = @([Environment]::GetFolderPath("Desktop"), (Join-Path ([Environment]::GetFolderPath("StartMenu")) "Programs")),
     [string[]]$Profiles = @((Join-Path $env:LOCALAPPDATA "CAM2027\home"), (Join-Path $env:APPDATA "Fraiz"), (Join-Path $env:APPDATA "CAM2027")),
     [string]$Backup = (Join-Path ([Environment]::GetFolderPath("MyDocuments")) "CAM2027-library-backup")
@@ -43,8 +45,15 @@ if (-not $KeepProfile) {
         Write-Host "Profil supprimé : $profile"
     }
 }
-if ($RemoveApp -and ((Test-Path (Join-Path $App "bin\Fraiz.exe")) -or (Test-Path (Join-Path $App "bin\CAM2027.exe")))) {
-    Remove-Item -Recurse -Force $App
-    Write-Host "Logiciel supprimé : $App"
+. (Join-Path $PSScriptRoot "legacy-app.ps1")
+foreach ($dir in @($App, $OldApp)) {
+    if (-not ($RemoveApp -and (Test-FraizApp $dir))) { continue }
+    $running = Get-AppProcess $dir
+    if ($running) {
+        Write-Warning ("Fraiz tourne depuis {0} (PID {1}) : fermez-le puis relancez ; dossier gardé." -f $dir, (($running | ForEach-Object { $_.Id }) -join ", "))
+        continue
+    }
+    Remove-Item -Recurse -Force $dir
+    Write-Host "Logiciel supprimé : $dir"
 }
 Write-Host "Terminé. Les sources du dépôt et vos projets sont conservés."

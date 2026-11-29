@@ -1,15 +1,19 @@
 ﻿# Installe (par utilisateur) les raccourcis "Fraiz" sur le Bureau et dans le menu Démarrer.
-# Cible : le logiciel autonome fabriqué par build-distribution.ps1 (%USERPROFILE%\CAM2027\bin\Fraiz.exe).
+# Cible : le logiciel autonome fabriqué par build-distribution.ps1 (%USERPROFILE%\Fraiz\bin\Fraiz.exe).
+# Mise à jour : l'ancien dossier du logiciel %USERPROFILE%\CAM2027 est déplacé dans %USERPROFILE%\Fraiz si celui-ci
+# n'existe pas encore et si Fraiz ne tourne pas depuis l'ancien dossier (sinon message ; le raccourci vise alors
+# l'ancien dossier, qui marche toujours).
 # Repli : le lanceur de développement (scripts\cam2027.cmd) si la distribution n'existe pas.
 # Mise à jour depuis CAM2027 : l'ancien raccourci "CAM2027" qui visait ce logiciel (bin\CAM2027.exe, disparu) est retiré.
 # N'installe rien dans Program Files et ne touche à aucune installation FreeCAD.
 # Mise à jour depuis CAM2027 : les réglages de %APPDATA%\CAM2027 sont copiés dans %APPDATA%\Fraiz (nouveau dossier de
 # réglages) s'il n'existe pas encore ; l'ancien dossier est gardé.
-# -ShortcutDirs, -OldSettings, -Settings : dossiers visés (par défaut ceux de l'utilisateur ; les tests passent des
+# -App, -OldApp, -ShortcutDirs, -OldSettings, -Settings : dossiers visés (par défaut ceux de l'utilisateur ; les tests passent des
 # dossiers temporaires).
 [CmdletBinding()]
 param(
-    [string]$App = "$env:USERPROFILE\CAM2027",
+    [string]$App = "$env:USERPROFILE\Fraiz",
+    [string]$OldApp = "$env:USERPROFILE\CAM2027",
     [string[]]$ShortcutDirs = @([Environment]::GetFolderPath("Desktop"), (Join-Path ([Environment]::GetFolderPath("StartMenu")) "Programs")),
     [string]$OldSettings = (Join-Path $env:APPDATA "CAM2027"),
     [string]$Settings = (Join-Path $env:APPDATA "Fraiz")
@@ -18,6 +22,12 @@ param(
 # -File ne sait pas passer un tableau : plusieurs dossiers séparés par « ; » dans une seule valeur
 $ShortcutDirs = @($ShortcutDirs | ForEach-Object { $_ -split ';' } | Where-Object { $_ })
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
+. (Join-Path $PSScriptRoot "legacy-app.ps1")
+$legacy = @((Join-Path $App "bin\CAM2027.exe"), (Join-Path $OldApp "bin\CAM2027.exe"), (Join-Path $root "scripts\cam2027.cmd"))
+$null = Move-LegacyApp $OldApp $App
+if (-not (Test-Path (Join-Path $App "bin\Fraiz.exe")) -and (Test-Path (Join-Path $OldApp "bin\Fraiz.exe"))) {
+    $App = $OldApp  # ancien dossier gardé (Fraiz y tourne) : le raccourci continue de marcher
+}
 $exe = Join-Path $App "bin\Fraiz.exe"
 if (Test-Path $exe) {
     $target = $exe
@@ -35,7 +45,6 @@ if ((Test-Path $OldSettings) -and -not (Test-Path $Settings)) {
     Copy-Item -Recurse $OldSettings $Settings
     Write-Host "Réglages CAM2027 copiés : $OldSettings -> $Settings"
 }
-$legacy = @((Join-Path $App "bin\CAM2027.exe"), (Join-Path $root "scripts\cam2027.cmd"))
 $shell = New-Object -ComObject WScript.Shell
 foreach ($dir in $ShortcutDirs) {
     $old = Join-Path $dir "CAM2027.lnk"

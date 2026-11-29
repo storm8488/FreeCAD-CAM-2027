@@ -35,7 +35,7 @@ if (-not $vs) { throw "Visual Studio 2022 avec les outils C++ introuvable" }
 # icône des exécutables : celle de CAM2027 (même fabrication que la distribution)
 if (-not (Test-Path $Icon)) {
     $fc = "$env:LOCALAPPDATA\CAM2027\FreeCAD-1.1.4\FreeCAD_1.1.4-Windows-x86_64-py311\bin\FreeCADCmd.exe"
-    if (-not (Test-Path $fc)) { $fc = "$env:USERPROFILE\CAM2027\bin\FraizCmd.exe" }
+    if (-not (Test-Path $fc)) { $fc = "$env:USERPROFILE\Fraiz\bin\FraizCmd.exe" }
     $env:CAM2027_ICON_SRC = Join-Path $Root "src\Mod\CAM2027\Resources\branding\cam2027-icon.png"
     $env:CAM2027_ICON_OUT = $Icon
     & $fc (Join-Path $Root "scripts\make-icon.py") | Out-Null
