@@ -373,6 +373,64 @@ def scenario_import_round_stock(scenario, files, tmp):
     G.pump(0.3)
 
 
+def scenario_import_fit_size(scenario, files, tmp):
+    """« Ajuster la taille au brut » : une plaque de 10 x 10 x 2 dans un brut de 100 x 50 x 20 grandit à
+    50 x 50 x 10 (Y limite, proportions gardées) et s'importe à cette taille ; la figurine couchée dans le brut du
+    4e axe (R 40 x 140) grandit jusqu'à toucher le cylindre sans en dépasser."""
+    import Part
+
+    _t2().window_size()
+    proj = G.new_project(scenario, "Fit size")
+    if proj is None:
+        return
+    proj.create_job([], stock={"kind": "box", "length": 100.0, "width": 50.0, "height": 20.0, "origin": [0.0, 0.0, 0.0]})
+    plate = os.path.join(tmp, "fit-size-plate.step")
+    Part.makeBox(10, 10, 2).exportStep(plate)
+    fits = G.tr("The model fits in the stock.")
+    seen = {}
+
+    def drive_box(page):
+        page.fit_size_button.click()
+        G.pump(0.2)
+        seen["box"] = ([round(v, 2) for v in page._applied_sizes()], page.overflow_label.text())
+        return True
+
+    _import_page_in_stock(scenario, plate, drive_box)
+    G.log("  fit size, box stock: %s" % (seen.get("box"),))
+    if not seen.get("box") or seen["box"][0] != [50.0, 50.0, 10.0] or seen["box"][1] != fits:
+        G.problem(scenario, "fit size: plate not scaled to 50 x 50 x 10 inside the stock: %s" % (seen.get("box"),))
+    proj = G.project()
+    models = list(proj.job.Model.Group) if proj is not None and proj.has_job else []
+    if len(models) != 1 or abs(models[0].Shape.BoundBox.XLength - 50.0) > 1e-3:
+        G.problem(scenario, "fit size: imported plate not at the fitted size: %s" % [m.Shape.BoundBox for m in models])
+    FreeCAD.closeDocument(proj.doc.Name)
+    G.pump(0.3)
+
+    proj = G.new_project(scenario, "Fit size round")
+    if proj is None:
+        return
+    proj.create_job([], stock={"kind": "cylinder_x", "radius": 40.0, "length": 140.0, "x_start": -70.0,
+                               "center": (0.0, 0.0)})
+    figure = os.path.join(tmp, "fit-size-figure.step")
+    Part.makeBox(58, 49, 120).exportStep(figure)
+
+    def drive_round(page):
+        page.fit_size_button.click()
+        G.pump(0.2)
+        seen["round"] = ([round(v, 2) for v in page._applied_sizes()], page.overflow_label.text())
+        return True
+
+    _import_page_in_stock(scenario, figure, drive_round)
+    G.log("  fit size, round stock: %s" % (seen.get("round"),))
+    # couchée : section 49 x 58 (diagonale 75,93) -> Ø 80 limite, facteur 1,0536 : longueur 126,4
+    if not seen.get("round") or seen["round"][1] != fits or abs(seen["round"][0][0] - 126.43) > 0.05:
+        G.problem(scenario, "fit size: figure not grown to touch the cylinder: %s" % (seen.get("round"),))
+    proj = G.project()
+    if proj is not None:
+        FreeCAD.closeDocument(proj.doc.Name)
+    G.pump(0.3)
+
+
 def scenario_import_rotary_fit(scenario, files, tmp):
     """Brut du 4e axe (cylindre R 40 x 140 d'axe X) et figurine debout de 58 x 49 x 120 : la page d'import la
     couche le long de l'axe dès l'ouverture, centrée sur l'axe, sans dépassement ; « Dessus » la remet en
@@ -813,6 +871,7 @@ def scenarios(h, files, tmp):
         ("n5-focus-reactivate", lambda: _run("n5-focus-reactivate", lambda: scenario_focus_reactivate("n5-focus-reactivate", files, tmp))),
         ("n5-import-round-stock", lambda: _run("n5-import-round-stock", lambda: scenario_import_round_stock("n5-import-round-stock", files, tmp))),
         ("n5-import-rotary-fit", lambda: _run("n5-import-rotary-fit", lambda: scenario_import_rotary_fit("n5-import-rotary-fit", files, tmp))),
+        ("n5-import-fit-size", lambda: _run("n5-import-fit-size", lambda: scenario_import_fit_size("n5-import-fit-size", files, tmp))),
         ("n5-import-both-sides", lambda: _run("n5-import-both-sides", lambda: scenario_import_both_sides("n5-import-both-sides", files, tmp))),
         ("n5-journey", lambda: _run("n5-journey", lambda: scenario_journey("n5-journey", files, tmp))),
         ("n5-import-big-mesh", lambda: _run("n5-import-big-mesh", lambda: scenario_import_big_mesh("n5-import-big-mesh", files, tmp))),

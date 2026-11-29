@@ -281,6 +281,10 @@ class ImportPage(Page):
         self.apply_size_button = QtWidgets.QPushButton(tr("Apply the size"))
         self.apply_size_button.clicked.connect(self.apply_size)
         form.addRow(self.apply_size_button)
+        self.fit_size_button = QtWidgets.QPushButton(tr("Fit the size to the stock"))
+        self.fit_size_button.setToolTip(tr("Scale the model, proportions kept, so that it fills the stock without sticking out"))
+        self.fit_size_button.clicked.connect(lambda: self.fit_size())
+        form.addRow(self.fit_size_button)
         units = QtWidgets.QHBoxLayout()
         self.unit_mm = QtWidgets.QRadioButton(tr("mm"))
         self.unit_in = QtWidgets.QRadioButton(tr("inches"))
@@ -410,6 +414,23 @@ class ImportPage(Page):
         if fit["overflow"] > 1e-6 and not quiet:
             over = "∞" if fit["overflow"] == float("inf") else _n(fit["overflow"])
             _info(tr("No orientation fits completely: {over} mm still stick out. Reduce the model size.", over=over))
+        return fit
+
+    def fit_size(self):
+        """« Ajuster la taille au brut » : plus grande taille (proportions gardées) qui tient dans le brut, pose
+        courante, profondeur automatique."""
+        import numpy
+        from .commands import _info
+
+        if self.round is not None and self._points is None:
+            self._points = numpy.array([(v.x, v.y, v.z) for v in self.mesh.Topology[0]], dtype=float).reshape(-1, 3)
+        fit = modelplace.fit_size(self.box, self._points, self.spec(), self.stock, self.round,
+                                  discard=self.discard_check.isChecked())
+        if fit is None:
+            _info(tr("The model cannot fit in the stock."))
+            return None
+        self.scale, self.depth = fit["scale"], None
+        self._refresh()
         return fit
 
     def placement(self):
