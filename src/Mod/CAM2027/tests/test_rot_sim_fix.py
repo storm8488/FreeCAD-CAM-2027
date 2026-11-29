@@ -152,7 +152,7 @@ class TestPhantomGouge(unittest.TestCase):
             self.assertAlmostEqual(rep["gouge_max"], 2.0, delta=0.05)
 
     def test_floor_between_the_ball_and_its_cylinder(self):
-        """Figurine (bout X −45,8) : boule Ø6 pointe sur l'axe, rayons à 60..70° de sa verticale ; la paroi
+        """Figurine (bout X -45,8) : boule Ø6 pointe sur l'axe, rayons à 60..70° de sa verticale ; la paroi
         intérieure de la pièce (3,2) est hors de la boule mais sous la sortie du cylindre de la fraise (3/sin) :
         pas d'entaille (la sortie du rayon est celle de la boule, pas du cylindre)."""
         import Part
@@ -163,7 +163,7 @@ class TestPhantomGouge(unittest.TestCase):
         s, c = 30.0 * math.sin(math.pi / 3), 30.0 * math.cos(math.pi / 3)
         wedge = Part.Face(Part.makePolygon([v(-5, 0, 0), v(-5, s, c), v(-5, s, 40), v(-5, -s, 40), v(-5, -s, c),
                                             v(-5, 0, 0)])).extrude(v(30, 0, 0))
-        part_shape = tube.cut(wedge)  # sans le secteur |θ| < 60° autour du dessus
+        part_shape = tube.cut(wedge)  # sans le secteur |thêta| < 60° autour du dessus
         for dy in (0.0, 0.5):
             states = [(False, (2.0, dy, 0.0, 0.0)), (False, (18.0, dy, 0.0, 0.0))]
             for cls in (sim_rotary.RadialStock, SequentialStock):
@@ -230,8 +230,8 @@ class TestRapidFromTheAxis(unittest.TestCase):
 
 class TestLeftoverAtWalls(unittest.TestCase):
     def test_lamella_at_the_foot_of_a_steep_wall(self):
-        """Paroi radiale (pièce 9 sur θ 0..90°, 5 ailleurs), 0,3 mm de reste partout et une lamelle d'une cellule
-        au pied de la paroi restée à la hauteur du mur : reste ≈ 0,3 (avant : 4, la hauteur du mur)."""
+        """Paroi radiale (pièce 9 sur thêta 0..90°, 5 ailleurs), 0,3 mm de reste partout et une lamelle d'une cellule
+        au pied de la paroi restée à la hauteur du mur : reste ~ 0,3 (avant : 4, la hauteur du mur)."""
         import numpy as np
 
         st = sim_rotary.RadialStock(0.0, 20.0, 10.0, res=0.5)
