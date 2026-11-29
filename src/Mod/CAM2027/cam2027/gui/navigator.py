@@ -20,6 +20,7 @@ from .qt import QtCore, QtGui, QtWidgets
 from ..i18n import tr, tr_msg
 from ..tools import bridge
 from ..project import undo
+from ..project import wrap as wrapmod
 from . import state, theme, welcome
 
 _STATE_ICONS = {"inactive": "visibility", "todo": "calculate", "stale": "recalculate", "failed": "error",
@@ -646,6 +647,8 @@ class Navigator(QtWidgets.QWidget):
                 tool_text = "T%d Ø%.3g" % (v["tool_number"], v["diameter_mm"] or 0)
             # registre déjà lu : ``operation_state`` le relisait (JSON) pour chaque ligne
             op_state = proj.operation_state(op) if indexing.is_index_op(op) else compute_state(op, base, rec or None, st)
+            if op_state in ("computed", "warning") and rec and wrapmod.is_wrap_op(base) and wrapmod.is_stale(proj, rec):
+                op_state = "stale"  # dessin ou brut changés depuis le calcul (``Project.operation_state``)
             states.append((op.Label, op_state))
             valid = op_state not in ("failed",)
             if not valid:
@@ -685,7 +688,7 @@ class Navigator(QtWidgets.QWidget):
             item.setIcon(COL_SHOW, theme.icon("visibility") if shown else theme.icon("visibility-off"))
             item.setToolTip(COL_SHOW, tr("Toolpath shown") if shown else tr("Toolpath hidden (still exported if included)"))
             item.setData(COL_SHOW, QtCore.Qt.UserRole, shown)
-            tips = list(rec.get("warnings", []))
+            tips = [wrapmod.warning_text(rec, w) for w in rec.get("warnings", [])]
             if rec.get("ignored_params"):
                 tips.append(tr("ignored parameters") + ": " + ", ".join(rec["ignored_params"]))
             item.setIcon(COL_STATE, theme.icon(_STATE_ICONS[op_state]))
