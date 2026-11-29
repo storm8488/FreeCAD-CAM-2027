@@ -287,24 +287,43 @@ def shape_pack(items, width, height, spacing=0.0, angle_step=15.0, max_sheets=1,
     mx = max([m.shape[0] for m in usable] or [1])
     my = max([m.shape[1] for m in usable] or [1])
     fft_shape = (_fast_len(nx + mx), _fast_len(ny + my))
-    mask_ffts = {}
+    # [C2] transformées des masques de la seule géométrie en cours (les pièces triées par aire : les copies se
+    # suivent) ; gardées pour toutes, elles pesaient 7,9 Mo chacune sur un panneau 2440 × 1220, 2,4 Go pour 12 disques
+    mask_ffts, fft_geo, distinct_angles = {}, None, {}
     sheets = []
     order = sorted(items, key=lambda it: -it[1].Area)
     placed, unplaced = {}, []
     for key, face in order:
         g = geo_key(face)
+        if g != fft_geo:
+            mask_ffts, fft_geo = {}, g
+        # [C2] un seul essai par masque distinct (disque : 1 sur 24 angles) : à masque égal, le premier angle gagnait
+        # déjà (comparaison stricte), le placement est le même. Calculé une fois par géométrie et jeu d'angles
+        wanted = tuple(allowed.get(key, angles))
+        distinct = distinct_angles.get((g, wanted))
+        if distinct is None:
+            tried, distinct = set(), []
+            for angle in wanted:
+                mask = masks[(g, angle)][0]
+                if mask.shape[0] > nx or mask.shape[1] > ny:
+                    continue  # ne tient sur aucun panneau
+                sig = (mask.shape, mask.tobytes())
+                if sig not in tried:
+                    tried.add(sig)
+                    distinct.append(angle)
+            distinct_angles[(g, wanted)] = distinct
         best = None
         candidates = list(enumerate(sheets))
         if len(sheets) < max_sheets:
             candidates.append((len(sheets), _Sheet(nx, ny, fft_shape)))  # panneau neuf si aucun ouvert ne convient
         for s_index, target in candidates:
-            for angle in allowed.get(key, angles):
+            for angle in distinct:
                 mask, x0, y0 = masks[(g, angle)]
                 if mask.shape[0] > nx or mask.shape[1] > ny:
                     continue
-                mf = mask_ffts.get((g, angle))
+                mf = mask_ffts.get(angle)
                 if mf is None:
-                    mf = mask_ffts[(g, angle)] = _fft_module().rfft2(mask[::-1, ::-1].astype(float), s=fft_shape, **_WORKERS)
+                    mf = mask_ffts[angle] = _fft_module().rfft2(mask[::-1, ::-1].astype(float), s=fft_shape, **_WORKERS)
                 free = target.free_positions(mask, mf)
                 if free is None:
                     continue

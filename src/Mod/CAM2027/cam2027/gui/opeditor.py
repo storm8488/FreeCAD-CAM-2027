@@ -973,11 +973,13 @@ class OperationEditor(Page):
             return False
         text = []
         if summary:
-            text.append(tr("{n} commands, {length:.0f} mm, Z {zmin:.2f} to {zmax:.2f}",
-                           n=summary["commands"], length=summary["length_mm"],
-                           zmin=summary["zmin"] or 0.0, zmax=summary["zmax"] or 0.0))
             if not summary["valid"] or summary["commands"] == 0:
+                # [C2] sans le résumé : « 510 commandes » à côté de « aucun parcours valide » se contredisait
                 text.append(tr("No valid toolpath: check the geometry and the depths."))
+            else:
+                text.append(tr("{n} commands, {length:.0f} mm, Z {zmin:.2f} to {zmax:.2f}",
+                               n=summary["commands"], length=summary["length_mm"],
+                               zmin=summary["zmin"] or 0.0, zmax=summary["zmax"] or 0.0))
         if ignored:
             text.append(tr("Ignored parameters: {p}", p=", ".join(ignored)))
         self.status.setText("<br>".join(text))

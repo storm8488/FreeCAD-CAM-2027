@@ -595,6 +595,12 @@ def check_params(kind, params, op=None, bounds=None, tool_diameter=None):
         try:
             return float(getattr(v, "Value", v))
         except (TypeError, ValueError):
+            pass
+        try:  # [C2] « 30 mm » : texte avec unité, accepté par FreeCAD
+            import FreeCAD
+
+            return float(FreeCAD.Units.Quantity(str(v)).Value)
+        except Exception:
             return None
 
     from . import families
@@ -656,6 +662,13 @@ def check_params(kind, params, op=None, bounds=None, tool_diameter=None):
             if n > MAX_SAMPLES:
                 raise UserError("{what}: {n} surface samples with a {s} mm sample interval, increase the sample interval",
                                 what=Msg(name), n="%d" % n, s="%g" % si)
+    if "StartDepth" in (params or {}) or "FinalDepth" in (params or {}):
+        # [C2] profondeur finale saisie au-dessus du départ : remplacée en silence par une passe à pleine profondeur
+        # (contour, ébauche sur brut) ou usinage dans le vide (FreeCAD) ; refusée pour toutes les stratégies
+        top, bottom = value("StartDepth"), value("FinalDepth")
+        if top is not None and bottom is not None and bottom > top + 1e-6:
+            raise UserError("{what}: the final depth ({f} mm) is above the start depth ({s} mm)",
+                            what=Msg(name), f="%g" % bottom, s="%g" % top)
     step = value("StepDown") if "StepDown" in meta["params"] else None
     if step is None:
         return
@@ -1919,7 +1932,16 @@ def set_params(op, params):
     from .. import compat26
 
     ignored = []
-    for key, value in (params or {}).items():
+    items = list((params or {}).items())
+    if "StartDepth" in (params or {}) and "FinalDepth" in params and "FinalDepth" in op.PropertiesList:
+        # [C2] chaque profondeur posée relance opUpdateDepths : un départ posé sous l'ancienne finale passait un
+        # instant pour la valeur de repli de FreeCAD (départ 1) et les deux saisies étaient remplacées
+        try:
+            first = "FinalDepth" if float(getattr(params["StartDepth"], "Value", params["StartDepth"])) <= op.FinalDepth.Value else "StartDepth"
+            items.sort(key=lambda kv: kv[0] != first)
+        except (TypeError, ValueError):
+            pass
+    for key, value in items:
         if key not in op.PropertiesList:
             alias = compat26.param_alias(op, key)  # propriété renommée (FreeCAD 26) ; jamais sous 1.1.4
             if alias is None:

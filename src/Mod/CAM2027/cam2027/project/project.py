@@ -723,6 +723,13 @@ class Project(object):
         label = name or drawing.Label
         notes = []
         face_clone = self.drawing_clone(drawing, face=True)
+        source_face = face_clone.Shape.Faces[0]
+        if margin is None:
+            # la bande autour du bouchon doit recevoir la fraise plate entre les deux flancs en V
+            _fa, flat_tool, _fh = self.library.resolve_assembly(flat_assembly_id)
+            margin = 2 * inlay.vbit_reach(vbit, male_flat_depth) + flat_tool.geometry.diameter + 3.0
+        # [C2] avant toute opération femelle : un refus (forme qui disparaît) ne laisse rien derrière lui
+        outline, mirror_x = inlay.male_outline(source_face, vbit, male_start_depth, margin)
         fv, _r = self.add_operation("vcarve", tr("{name} - female V-carve", name=label), vbit_assembly_id, vbit_preset_id,
                                     base=[(face_clone, ["Face1"])],
                                     params={"StartDepth": 0.0, "FinalDepth": -float(female_depth)})
@@ -731,20 +738,17 @@ class Project(object):
             female[:0] = [o for o in self.add_flat_clearing(fv, flat_assembly_id, flat_preset_id) if o is not None]
         except ValueError as exc:
             notes.append(Msg("female: {why}", why=exc))
-        source_face = face_clone.Shape.Faces[0]
-        if margin is None:
-            # la bande autour du bouchon doit recevoir la fraise plate entre les deux flancs en V
-            _fa, flat_tool, _fh = self.library.resolve_assembly(flat_assembly_id)
-            margin = 2 * inlay.vbit_reach(vbit, male_flat_depth) + flat_tool.geometry.diameter + 3.0
-        outline, mirror_x = inlay.male_outline(source_face, vbit, male_start_depth, margin)
         male = Project.create(tr("{name} - male", name=label), self.library, self.machine)
         mobj = male.doc.addObject("Part::Feature", "InlayMale")
         mobj.Label = tr("{name} (male, mirrored)", name=label)
         mobj.Shape = outline
         male.doc.recompute()
         male.create_sheet_job([mobj], thickness=male_thickness, margin=5.0)
+        mclone = male.drawing_clone(mobj, face=True)
+        # [C2] toutes les faces : un dessin troué (anneau) donne la bande autour du bouchon et le disque du trou,
+        # tous deux à tailler (seule la première laissait le centre du bouchon plein)
         mv, _r = male.add_operation("vcarve", tr("{name} - male V-carve", name=label), vbit_assembly_id, vbit_preset_id,
-                                    base=[(male.drawing_clone(mobj, face=True), ["Face1"])],
+                                    base=[(mclone, ["Face%d" % (i + 1) for i in range(len(mclone.Shape.Faces))])],
                                     params={"StartDepth": 0.0, "FinalDepth": -float(male_flat_depth)})
         male_ops = [mv]
         try:
