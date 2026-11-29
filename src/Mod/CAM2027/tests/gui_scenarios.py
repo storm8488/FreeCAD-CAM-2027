@@ -974,7 +974,7 @@ def main():
             + __import__("tests.gui_scenarios_a", fromlist=["*"]).scenarios(globals(), files, tmp) \
             + __import__("tests.gui_scenarios_b", fromlist=["*"]).scenarios(globals(), files, tmp) \
             + __import__("tests.gui_scenarios_n5", fromlist=["*"]).scenarios(globals(), files, tmp) \
-            + __import__("tests.gui_scenarios_n5f4", fromlist=["*"]).scenarios(globals(), files, tmp) \
+            + __import__("tests.gui_scenarios_n5f4", fromlist=["*"]).scenarios(globals(), files, tmp)             + __import__("tests.gui_scenarios_n5c1", fromlist=["*"]).scenarios(globals(), files, tmp) \
             + __import__("tests.gui_scenarios_n3", fromlist=["*"]).scenarios(globals(), files, tmp) \
             + __import__("tests.gui_scenarios_rv", fromlist=["*"]).scenarios(globals(), files, tmp):
         if os.environ.get("CAM2027_SCENARIO_ONLY") and not name.startswith(os.environ["CAM2027_SCENARIO_ONLY"]):
