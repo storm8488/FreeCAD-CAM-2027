@@ -728,8 +728,11 @@ class Navigator(QtWidgets.QWidget):
             self.vrows["check"].set_state(False, tr("outdated: the toolpaths changed since the last check"))
         elif last["events"] or last["gouge_max"] > last["tolerance"]:
             self.vrows["check"].set_state(False, tr("{n} problem(s) found", n=len(last["events"]) + (1 if last["gouge_max"] > last["tolerance"] else 0)))
+        elif last.get("rotary") is None:  # contrôle enregistré avant que sa portée le soit
+            self.vrows["check"].set_state(True, tr("done: no gouge or collision found"))
         else:
-            self.vrows["check"].set_state(True, tr("done: no gouge or collision found (height map, 3 axes)"))
+            self.vrows["check"].set_state(True, tr("done: no gouge or collision found (radius map around the A axis)")
+                                          if last["rotary"] else tr("done: no gouge or collision found (height map, 3 axes)"))
         self.vrows["export"].set_state(self._steps["export"], proj.job.PostProcessorOutputFile if proj.has_job and proj.job.PostProcessorOutputFile
                                        else (("%s" % proj.job.PostProcessor) if proj.has_job else ""))
         self.vrows["sheet"].set_state(None, "")

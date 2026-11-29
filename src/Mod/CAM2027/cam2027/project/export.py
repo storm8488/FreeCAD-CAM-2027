@@ -956,6 +956,11 @@ def export_summary(project, analysis, issues):
     elif last["events"] or (last["gouge_max"] > last["tolerance"]):
         rows.append(("Material and collision check", "{n} problem(s) found", "error",
                      {"n": len(last["events"]) + (1 if last["gouge_max"] > last["tolerance"] else 0)}))
+    elif last.get("rotary") is None:  # contrôle enregistré avant que sa portée le soit
+        rows.append(("Material and collision check", "done: no gouge or collision found", "ok"))
+    elif last["rotary"]:
+        rows.append(("Material and collision check", "done: no gouge or collision found (radius map around the A axis)",
+                     "ok"))
     else:
         rows.append(("Material and collision check", "done: no gouge or collision found (height map, 3 axes)", "ok"))
     return [r if len(r) == 4 else r + ({},) for r in rows]

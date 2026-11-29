@@ -1100,7 +1100,7 @@ class Project(object):
                 "no_holder": col["no_holder"], "clamps_defined": col["clamps_defined"],
                 "not_run": [str(x) for x in col["not_run"]],
                 "gouge_max": report["gouge_max"], "gouge_at": list(report["gouge_at"]) if report["gouge_at"] else None,
-                "tolerance": report["tolerance"]}
+                "tolerance": report["tolerance"], "rotary": bool(report.get("rotary"))}
         if "MaterialCheck" not in self.info.PropertiesList:
             self.info.addProperty("App::PropertyString", "MaterialCheck", "CAM2027", "Last material / collision check (JSON)")
             self.info.setEditorMode("MaterialCheck", 1)

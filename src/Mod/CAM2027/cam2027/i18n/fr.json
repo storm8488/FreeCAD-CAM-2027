@@ -2175,5 +2175,7 @@
   "The FreeCAD simulator does not handle the A axis ({ops}): Fraiz runs its material check instead, which removes the material around the A axis.": "Le simulateur de FreeCAD ne gère pas l'axe A ({ops}) : Fraiz lance à la place son contrôle matière, qui enlève la matière autour de l'axe A.",
   "max feed unknown: inverse-time (G93) moves up to {f:.0f} mm/min along X/Y/Z not checked": "avance maximale inconnue : mouvements en temps inverse (G93) jusqu'à {f:.0f} mm/min en X/Y/Z non vérifiés",
   "inverse-time (G93) moves reach {f:.0f} mm/min along X/Y/Z, above the machine maximum {m:.0f}": "des mouvements en temps inverse (G93) atteignent {f:.0f} mm/min en X/Y/Z, au-delà du maximum machine {m:.0f}",
-  "inverse-time (G93) plunges reach {f:.0f} mm/min, above the machine Z maximum {m:.0f}": "des plongées en temps inverse (G93) atteignent {f:.0f} mm/min, au-delà du maximum Z de la machine {m:.0f}"
+  "inverse-time (G93) plunges reach {f:.0f} mm/min, above the machine Z maximum {m:.0f}": "des plongées en temps inverse (G93) atteignent {f:.0f} mm/min, au-delà du maximum Z de la machine {m:.0f}",
+  "done: no gouge or collision found": "fait : aucune entaille ni collision trouvée",
+  "done: no gouge or collision found (radius map around the A axis)": "fait : aucune entaille ni collision trouvée (carte de rayon autour de l'axe A)"
 }
