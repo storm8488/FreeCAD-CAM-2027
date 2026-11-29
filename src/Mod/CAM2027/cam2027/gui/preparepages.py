@@ -569,6 +569,10 @@ class MachinePage(Page):
         form = QtWidgets.QFormLayout()
         form.setFieldGrowthPolicy(QtWidgets.QFormLayout.ExpandingFieldsGrow)
         form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)  # libellé long : champ dessous (150 %, anglais)
+        grbl = QtWidgets.QPushButton(tr("Read a GRBL $$ readout..."))
+        grbl.setToolTip(tr("Paste the answer of GRBL to $$ (CNCjs console) or open a .txt file: travel, maximum feeds, acceleration and spindle range are filled in"))
+        grbl.clicked.connect(self._read_grbl)
+        outer.addWidget(grbl)
         outer.addLayout(form)
         self.widgets = {}
         from ..project.machine import FIELD_LABELS, default_machine
@@ -628,6 +632,74 @@ class MachinePage(Page):
         theme.apply(self)
         self._snapshot = self._state()
 
+    def _read_grbl(self):
+        """Relevé GRBL ``$$`` collé ou lu dans un .txt : les changements sont montrés, puis écrits dans les cases
+        de la page (« Appliquer » les enregistre)."""
+        from . import commands
+        from ..project.machine import FIELD_LABELS, grbl_changes, parse_grbl_settings
+
+        dlg = QtWidgets.QDialog(self)
+        dlg.setWindowTitle(tr("Read a GRBL $$ readout"))
+        lay = QtWidgets.QVBoxLayout(dlg)
+        intro = QtWidgets.QLabel(tr("Paste the lines GRBL prints for $$ (for example $130=400.000), or open a .txt file. Unknown lines are ignored."))
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+        dlg.text = QtWidgets.QPlainTextEdit()
+        dlg.text.setPlaceholderText("$110=3000.000\n$120=200.000\n$130=400.000")
+        lay.addWidget(dlg.text, 1)
+        pick = QtWidgets.QPushButton(tr("Open a .txt file..."))
+        lay.addWidget(pick, 0, QtCore.Qt.AlignLeft)
+        dlg.changes = QtWidgets.QLabel()
+        dlg.changes.setWordWrap(True)
+        lay.addWidget(dlg.changes)
+        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        buttons.button(QtWidgets.QDialogButtonBox.Ok).setText(tr("Fill in the page"))
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        lay.addWidget(buttons)
+
+        def current():
+            return {k: w.text() for k, w in self.widgets.items()}
+
+        def show(_=None):
+            values = parse_grbl_settings(dlg.text.toPlainText())
+            changes = grbl_changes(current(), values)
+            if not values:
+                dlg.changes.setText(tr("No GRBL setting recognised yet ($110-112, $120-121, $130-132, $30, $31)."))
+            elif not changes:
+                dlg.changes.setText(tr("No change: the page already has these values."))
+            else:
+                rows = ["%s: %s → %s" % (tr(FIELD_LABELS[f]), old.strip() or tr("to fill in"), _number_text(new))
+                        for f, old, new in changes]
+                dlg.changes.setText(tr("Changes (written in the page, saved by Apply):") + "\n" + "\n".join(rows))
+            buttons.button(QtWidgets.QDialogButtonBox.Ok).setEnabled(bool(changes))
+
+        def open_file():
+            path, _f = QtWidgets.QFileDialog.getOpenFileName(dlg, tr("Open a GRBL $$ readout"), "",
+                                                             tr("Text files") + " (*.txt *.log);;* (*)")
+            if not path:
+                return
+            try:
+                with open(path, "rb") as f:
+                    data = f.read()
+                # « > grbl.txt » de Windows PowerShell 5.1 écrit en UTF-16
+                utf16 = data[:2] in (b"\xff\xfe", b"\xfe\xff")
+                dlg.text.setPlainText(data.decode("utf-16" if utf16 else "utf-8-sig", errors="replace"))
+            except OSError as exc:
+                dlg.changes.setText(tr("Cannot read {path}: {error}", path=path, error=str(exc)))
+
+        dlg.text.textChanged.connect(show)
+        pick.clicked.connect(open_file)
+        dlg.open_file = open_file
+        show()
+        if commands.exec_dialog(dlg) != QtWidgets.QDialog.Accepted:
+            return False
+        changes = grbl_changes(current(), parse_grbl_settings(dlg.text.toPlainText()))
+        for field, _old, new in changes:
+            self.widgets[field].setText(_number_text(new))
+            self.widgets[field].setCursorPosition(0)
+        return bool(changes)
+
     def _state(self):
         return (tuple(w.text() for w in self.widgets.values()), self.rot.isChecked(), self.direction.currentIndex(),
                 tuple(w.text() for w in self.a_fields.values()))
@@ -685,6 +757,11 @@ class MachinePage(Page):
                     _warn(tr_msg(exc))
         _after_change()
         return True
+
+
+def _number_text(value):
+    """400.0 -> « 400 », 2.5 -> « 2.5 » (valeurs GRBL écrites dans les cases)."""
+    return str(int(value)) if float(value).is_integer() else repr(float(value))
 
 
 def open_stock(proj, new_project=False):
