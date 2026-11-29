@@ -590,12 +590,10 @@ def _start(loop):
     return best[1] if best else 0.0
 
 
-def place_tabs(loop, count, width, radius, height, s0, keep_out, s_out=None, back=0.0):
+def place_tabs(loop, count, width, radius, height, s0, keep_out, blocked=None):
     """Centres des attaches : répartis sur le périmètre depuis le départ, chacun calé au milieu du plus proche
     segment droit assez long (plateau + pentes), hors de la zone de départ ``[s0 - keep_out[0], s0 + keep_out[1]]``
-    (arc d'entrée) et de la même zone autour de ``s_out`` (arc de sortie, au bout de la rampe). [C2] La rampe
-    elle-même passe au-dessus des attaches (``walk``) ; seul le retour par la saignée (``back`` mm après le départ,
-    à un niveau intermédiaire sous le dessus des attaches) les couperait : cette longueur est exclue aussi."""
+    et des abscisses ``c`` où ``blocked(c, pied de l'attache)`` est vrai (arc de sortie, retour par la saignée)."""
     if count <= 0 or loop.length <= 0:
         return []
     P = loop.length
@@ -606,14 +604,11 @@ def place_tabs(loop, count, width, radius, height, s0, keep_out, s_out=None, bac
         if s[0] == "L" and L >= foot:
             straights.append((loop.cum[i], L))
 
-    back = back % P if back > 0 else 0.0
-
     def excluded(c):
         d = (c - s0) % P
-        if d < keep_out[1] + back + foot / 2.0 or d > P - keep_out[0] - foot / 2.0:
+        if d < keep_out[1] + foot / 2.0 or d > P - keep_out[0] - foot / 2.0:
             return True
-        e = (c - s_out) % P if s_out is not None else None
-        return e is not None and (e < keep_out[1] + foot / 2.0 or e > P - keep_out[0] - foot / 2.0)
+        return blocked is not None and blocked(c, foot)
 
     def apart(c, chosen):
         return all(gap(c, o) >= foot for o in chosen)
@@ -846,22 +841,42 @@ def plan(faces, radius, start, final, step_down, side="Outside", climb=True, lea
         R = lead_radius or radius
         keep = (2.0 * R + radius, 2.0 * R + radius)  # arcs d'entrée et de sortie
         starts = {id(fl): _start(fl) for fl in fin_loops}
-        tab_xy = {}
-        for fl in fin_loops:
-            s_f = starts[id(fl)]
-            centres = place_tabs(fl, tab_count, tab_width, radius, tab_height, s_f, keep,
-                                 None if helix else s_f + ramp, back) if tab_top is not None else []
-            missing += max(0, tab_count - len(centres))
-            tab_xy[id(fl)] = [fl.point(c) for c in centres]
+        pairs = []  # (contour d'ébauche, contour de finition le plus proche, départ de l'ébauche)
         for rl in rough_loops:
             fl = _nearest(fin_loops, rl)
             if fl is not None:
                 s_f = starts[id(fl)]
                 anchor = _add(fl.point(s_f), fl.free_normal(s_f), rl.offset - fl.offset)
-                s0 = rl.project(anchor)
-                centres = [rl.project(p) for p in tab_xy[id(fl)]]
+                pairs.append((rl, fl, rl.project(anchor)))
             else:
-                s0, centres = _start(rl), []
+                pairs.append((rl, None, _start(rl)))
+
+        def blocked(c, foot, fl):
+            # [C2] sur chaque contour d'ébauche (ses abscisses : la rampe y fait plus d'un tour quand elle est plus
+            # longue que lui) : arc de sortie au bout de la rampe, retour par la saignée sur sa longueur. La rampe
+            # elle-même passe au-dessus des attaches (``walk``), elle n'est plus exclue
+            p = fl.point(c)
+            for rl, f, s0r in pairs:
+                if f is not fl or rl.length <= 0:
+                    continue
+                Pr = rl.length
+                u = rl.project(p)
+                if back > 0 and (u - s0r) % Pr < back % Pr + foot / 2.0:
+                    return True
+                if not helix:
+                    e = (u - s0r - ramp) % Pr
+                    if e < keep[1] + foot / 2.0 or e > Pr - keep[0] - foot / 2.0:
+                        return True
+            return False
+
+        tab_xy = {}
+        for fl in fin_loops:
+            centres = place_tabs(fl, tab_count, tab_width, radius, tab_height, starts[id(fl)], keep,
+                                 lambda c, foot, fl=fl: blocked(c, foot, fl)) if tab_top is not None else []
+            missing += max(0, tab_count - len(centres))
+            tab_xy[id(fl)] = [fl.point(c) for c in centres]
+        for rl, fl, s0 in pairs:
+            centres = [rl.project(p) for p in tab_xy[id(fl)]] if fl is not None else []
             tabs = Tabs(rl, centres, tab_width / 2.0 + radius, tab_top) if centres else None
             rough.append((rl, guard, tabs, s0))
             if leave > 1e-6 and finishing and fl is not None:
@@ -966,7 +981,7 @@ class ObjectContour(PathOp.ObjectOp):
         obj.OpFinalDepth = min(bottoms)
         # valeur de repli de FreeCAD (départ 1) sous la finale ; jamais une saisie de l'utilisateur, refusée ou
         # signalée par le calcul [C2]
-        if obj.StartDepth.Value <= obj.FinalDepth.Value + 1e-6 and abs(obj.StartDepth.Value - 1.0) < 1e-6:
+        if obj.StartDepth.Value < obj.FinalDepth.Value - 1e-6 and abs(obj.StartDepth.Value - 1.0) < 1e-6:
             obj.StartDepth = tops[0]
             obj.FinalDepth = min(bottoms)
 

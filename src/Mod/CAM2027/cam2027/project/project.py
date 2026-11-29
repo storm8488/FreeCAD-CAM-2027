@@ -737,8 +737,11 @@ class Project(object):
         mobj.Shape = outline
         male.doc.recompute()
         male.create_sheet_job([mobj], thickness=male_thickness, margin=5.0)
+        mclone = male.drawing_clone(mobj, face=True)
+        # [C2] toutes les faces : un dessin troué (anneau) donne la bande autour du bouchon et le disque du trou,
+        # tous deux à tailler (seule la première laissait le centre du bouchon plein)
         mv, _r = male.add_operation("vcarve", tr("{name} - male V-carve", name=label), vbit_assembly_id, vbit_preset_id,
-                                    base=[(male.drawing_clone(mobj, face=True), ["Face1"])],
+                                    base=[(mclone, ["Face%d" % (i + 1) for i in range(len(mclone.Shape.Faces))])],
                                     params={"StartDepth": 0.0, "FinalDepth": -float(male_flat_depth)})
         male_ops = [mv]
         try:

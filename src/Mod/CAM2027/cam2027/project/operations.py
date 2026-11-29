@@ -595,6 +595,12 @@ def check_params(kind, params, op=None, bounds=None, tool_diameter=None):
         try:
             return float(getattr(v, "Value", v))
         except (TypeError, ValueError):
+            pass
+        try:  # [C2] « 30 mm » : texte avec unité, accepté par FreeCAD
+            import FreeCAD
+
+            return float(FreeCAD.Units.Quantity(str(v)).Value)
+        except Exception:
             return None
 
     from . import families
@@ -1926,7 +1932,16 @@ def set_params(op, params):
     from .. import compat26
 
     ignored = []
-    for key, value in (params or {}).items():
+    items = list((params or {}).items())
+    if "StartDepth" in (params or {}) and "FinalDepth" in params and "FinalDepth" in op.PropertiesList:
+        # [C2] chaque profondeur posée relance opUpdateDepths : un départ posé sous l'ancienne finale passait un
+        # instant pour la valeur de repli de FreeCAD (départ 1) et les deux saisies étaient remplacées
+        try:
+            first = "FinalDepth" if float(getattr(params["StartDepth"], "Value", params["StartDepth"])) <= op.FinalDepth.Value else "StartDepth"
+            items.sort(key=lambda kv: kv[0] != first)
+        except (TypeError, ValueError):
+            pass
+    for key, value in items:
         if key not in op.PropertiesList:
             alias = compat26.param_alias(op, key)  # propriété renommée (FreeCAD 26) ; jamais sous 1.1.4
             if alias is None:

@@ -24,6 +24,22 @@ def polygon(pts, z=0.0):
     return Part.Face(Part.makePolygon([V(x, y, z) for x, y in pts + [pts[0]]]))
 
 
+def lowest_near(out, x, y, d):
+    """Z le plus bas du parcours (segments échantillonnés, arcs par leur corde) à moins de ``d`` de (x, y)."""
+    low, prev = None, None
+    for m in out:
+        if m[1] is None:
+            continue
+        if prev is not None and m[0] in ("G1", "G2", "G3"):
+            for k in range(41):
+                t = k / 40.0
+                px, py, pz = (prev[i] + (m[i + 1] - prev[i]) * t for i in range(3))
+                if math.hypot(px - x, py - y) < d:
+                    low = pz if low is None else min(low, pz)
+        prev = (m[1], m[2], m[3])
+    return low
+
+
 class TestPocketPieces(unittest.TestCase):
     """[C2-5] une zone qui se coupe en morceaux : chaque morceau a son hélice, usiné l'un après l'autre."""
 
@@ -77,9 +93,35 @@ class TestContourTabs(unittest.TestCase):
             for loop, centres in captured:
                 for c in centres:
                     x, y = loop.point(c)
-                    near = [m for m in mv.out if m[0] in ("G1", "G2", "G3") and math.hypot(m[1] - x, m[2] - y) < 5.5 + 0.05]  # plateau : 2,5 + rayon 3
-                    self.assertTrue(near)
-                    self.assertGreaterEqual(min(m[3] for m in near), top - 1e-6, (step, helix, x, y))  # attache intacte
+                    low = lowest_near(mv.out, x, y, 5.0)  # plateau : 2,5 + rayon 3 de chaque côté du centre
+                    self.assertIsNotNone(low)
+                    self.assertGreaterEqual(low, top - 1e-6, (step, helix, x, y))  # attache intacte
+
+    def test_return_through_slot_spares_tab(self):
+        # Astra : rampe à 0,5° (456 mm, plusieurs tours d'un contour d'ébauche plus long que la finition),
+        # niveau -8 sous le dessus de l'attache (-7,5) : le retour par la saignée ne doit pas la couper
+        sq = polygon([(0, 0), (25, 0), (25, 20), (0, 20)])
+        captured = []
+        orig = contour.place_tabs
+
+        def spy(*a, **k):
+            res = orig(*a, **k)
+            captured.append((a[0], res))
+            return res
+
+        contour.place_tabs = spy
+        try:
+            mv, st = contour.plan([sq], 3.0, 0.0, -12.0, 4.0, side="Outside", leave=2.0, ramp_angle=0.5,
+                                  tab_count=1, tab_width=5.0, tab_height=4.5)
+        finally:
+            contour.place_tabs = orig
+        self.assertEqual(st["tabs"] + st["tabs_missing"], 1)
+        for loop, centres in captured:
+            for c in centres:
+                x, y = loop.point(c)
+                low = lowest_near(mv.out, x, y, 4.0)  # ébauche à 2 mm du contour : 3,5 mm le long du plateau
+                self.assertIsNotNone(low)
+                self.assertGreaterEqual(low, -7.5 - 1e-6, (x, y))
 
     def test_missing_tabs_reported(self):
         small = Part.Face(Part.Wire(Part.makeCircle(5.0)))
@@ -151,6 +193,17 @@ class TestInlayHoles(unittest.TestCase):
         self.assertEqual(len(lengths), 3, lengths)
         self.assertAlmostEqual(lengths[0], 2 * math.pi * (15 + g), delta=0.3)
         self.assertAlmostEqual(lengths[1], 2 * math.pi * (40 - g), delta=0.3)
+        # le disque du trou est taillé aussi (Astra) : la V-carving mâle porte sur toutes les faces du dessin miroir
+        vc = res["male_ops"][-1]
+        clone, subs = vc.Base[0]
+        self.assertEqual(len(clone.Shape.Faces), 2)
+        self.assertEqual(sorted(subs), ["Face1", "Face2"])
+        for r in male.compute():
+            self.assertTrue(r["valid"] and r["commands"] > 5, r)
+        disk = min(clone.Shape.Faces, key=lambda f: f.Area).CenterOfMass  # SVG : Y retourné
+        pts = [(c.Parameters.get("X"), c.Parameters.get("Y"), c.Parameters.get("Z")) for op in res["male_ops"]
+               for c in op.Path.Commands if c.Name in ("G1", "G2", "G3") and "X" in c.Parameters]
+        self.assertTrue(any(math.hypot(x - disk.x, y - disk.y) < 15 + g - 1.0 and z < -1.0 for x, y, z in pts))
         male.close()
         proj.close()
 
@@ -206,7 +259,7 @@ class TestFinalAboveStart(unittest.TestCase):
             op, _rec = proj.add_operation(kind, kind, asm.id, tool.presets[0].id, base=base, params=params)
             proj.compute()
             before = (op.StartDepth.Value, op.FinalDepth.Value)
-            for bad in ({"FinalDepth": 30.0}, {"StartDepth": before[1] - 1.0}):
+            for bad in ({"FinalDepth": 30.0}, {"FinalDepth": "30 mm"}, {"StartDepth": before[1] - 1.0}):
                 with self.assertRaises(UserError, msg="%s %s" % (kind, bad)):
                     proj.update_operation(op, bad)
                 self.assertEqual((op.StartDepth.Value, op.FinalDepth.Value), before, kind)
@@ -235,6 +288,13 @@ class TestFinalAboveStart(unittest.TestCase):
             res = {r["name"]: r for r in proj.compute()}[kind]
             self.assertEqual(op.FinalDepth.Value, 30.0, kind)
             self.assertFalse(res["valid"] and res["commands"] > 5, (kind, res))
+            opsmod.set_params(op, {"StartDepth": 1.0, "FinalDepth": 1.0})  # Astra : 1 mm saisi n'est pas le repli
+            res = {r["name"]: r for r in proj.compute()}[kind]
+            self.assertEqual((op.StartDepth.Value, op.FinalDepth.Value), (1.0, 1.0), kind)
+            self.assertFalse(res["valid"] and res["commands"] > 5, (kind, res))
+            opsmod.set_params(op, {"StartDepth": 21.0, "FinalDepth": 5.0})
+            proj.update_operation(op, {"StartDepth": 1.0, "FinalDepth": 0.0})  # départ sous l'ancienne finale
+            self.assertEqual((op.StartDepth.Value, op.FinalDepth.Value), (1.0, 0.0), kind)
         proj.close()
 
 

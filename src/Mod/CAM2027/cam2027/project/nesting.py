@@ -289,7 +289,7 @@ def shape_pack(items, width, height, spacing=0.0, angle_step=15.0, max_sheets=1,
     fft_shape = (_fast_len(nx + mx), _fast_len(ny + my))
     # [C2] transformées des masques de la seule géométrie en cours (les pièces triées par aire : les copies se
     # suivent) ; gardées pour toutes, elles pesaient 7,9 Mo chacune sur un panneau 2440 × 1220, 2,4 Go pour 12 disques
-    mask_ffts, fft_geo = {}, None
+    mask_ffts, fft_geo, distinct_angles = {}, None, {}
     sheets = []
     order = sorted(items, key=lambda it: -it[1].Area)
     placed, unplaced = {}, []
@@ -298,14 +298,20 @@ def shape_pack(items, width, height, spacing=0.0, angle_step=15.0, max_sheets=1,
         if g != fft_geo:
             mask_ffts, fft_geo = {}, g
         # [C2] un seul essai par masque distinct (disque : 1 sur 24 angles) : à masque égal, le premier angle gagnait
-        # déjà (comparaison stricte), le placement est le même
-        tried, distinct = set(), []
-        for angle in allowed.get(key, angles):
-            mask = masks[(g, angle)][0]
-            sig = (mask.shape, mask.tobytes())
-            if sig not in tried:
-                tried.add(sig)
-                distinct.append(angle)
+        # déjà (comparaison stricte), le placement est le même. Calculé une fois par géométrie et jeu d'angles
+        wanted = tuple(allowed.get(key, angles))
+        distinct = distinct_angles.get((g, wanted))
+        if distinct is None:
+            tried, distinct = set(), []
+            for angle in wanted:
+                mask = masks[(g, angle)][0]
+                if mask.shape[0] > nx or mask.shape[1] > ny:
+                    continue  # ne tient sur aucun panneau
+                sig = (mask.shape, mask.tobytes())
+                if sig not in tried:
+                    tried.add(sig)
+                    distinct.append(angle)
+            distinct_angles[(g, wanted)] = distinct
         best = None
         candidates = list(enumerate(sheets))
         if len(sheets) < max_sheets:
