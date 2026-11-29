@@ -33,6 +33,21 @@ def active_previews():
     return [p for p in _previews if p.attached]
 
 
+def _set_indices(field, facets):
+    """Indices des triangles (``a, b, c, -1``) dans un SoMFInt32. [C1] Pas par ``setValues`` : pivy (FreeCAD
+    1.1.4) n'y rend jamais le tableau converti, 4 octets par indice perdus à chaque appel (vu : 12 Mo à chaque
+    ouverture de la page d'import pour la figurine, et à chaque mise à jour du rouge). Le texte d'Inventor
+    passe par Coin seul."""
+    import numpy
+
+    if not len(facets):
+        field.setNum(0)
+        return
+    index = numpy.hstack((numpy.array(facets, dtype=numpy.int64).reshape(-1, 3),
+                          numpy.full((len(facets), 1), -1, dtype=numpy.int64))).ravel()
+    field.set("[" + ",".join(map(str, index.tolist())) + "]")
+
+
 class _Preview(object):
     """Maillage du modèle dans la vue 3D : transformation = matrice du placement ; plan de coupe (rejet sous le
     plan zéro) ; dépassements du brut en rouge (coordonnées du projet)."""
@@ -97,10 +112,7 @@ class _Preview(object):
         coords.point.setValues(0, len(points), [(p.x, p.y, p.z) for p in points])
         sep.addChild(coords)
         faces = coin.SoIndexedFaceSet()
-        index = []
-        for a, b, c in facets:
-            index.extend((a, b, c, -1))
-        faces.coordIndex.setValues(0, len(index), index)
+        _set_indices(faces.coordIndex, facets)
         sep.addChild(faces)
         return sep
 
@@ -636,6 +648,8 @@ class ImportPage(Page):
         if discard:  # seulement ce qui est gardé : sommets au-dessus du plan zéro et bord coupé
             points = modelplace.kept_points(self._placed_points(m), self._triangles(), info["zero_z"])
             box = modelplace.kept_box(points)
+            if box is not None and box.ZLength <= 1e-6:  # [C1] modèle sous le plan : seul son dessus, au ras
+                box = None
         if box is None:
             over = {}
         elif self.round is not None:
@@ -676,14 +690,18 @@ class ImportPage(Page):
             self.preview.set_overflow(None)
             return
         m, info = self._last
-        mesh = self.mesh.copy()
-        mesh.transform(m)
-        if self.discard_check.isChecked():
-            mesh = modelplace.keep_above(mesh, info["zero_z"])
-        if self.round is not None:
-            self.preview.set_overflow(modelplace.overflow_mesh_round(mesh, self.round))
-        else:
-            self.preview.set_overflow(modelplace.overflow_mesh(mesh, self.stock))
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)  # [C1] 0,6 à 2 s pour la figurine
+        try:
+            mesh = self.mesh.copy()
+            mesh.transform(m)
+            if self.discard_check.isChecked():
+                mesh = modelplace.keep_above(mesh, info["zero_z"])
+            if self.round is not None:
+                self.preview.set_overflow(modelplace.overflow_mesh_round(mesh, self.round))
+            else:
+                self.preview.set_overflow(modelplace.overflow_mesh(mesh, self.stock))
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
 
     # -- étapes et boutons -----------------------------------------------------------------------------------
 

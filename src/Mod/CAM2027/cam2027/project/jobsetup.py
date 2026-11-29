@@ -281,6 +281,7 @@ def add_models(proj, models):
     job = proj.job
     clones = [PathJob.createModelResourceClone(job, m) for m in models]
     job.Model.addObjects(clones)
+    proj.light_surface_clones()  # [C1] forme du clone d'une surface de maillage non enregistrée
     proj.doc.recompute()
     if FreeCAD.GuiUp:
         if getattr(job.Stock, "ViewObject", None) is not None:

@@ -4,13 +4,13 @@
 Formats et état :
 
 - STEP (``.step``/``.stp``) : solides via ``Part`` — testé automatiquement.
-- STL / OBJ / 3MF : maillage via ``Mesh`` — testé automatiquement (STL, 3MF écrit par FreeCAD). Un maillage
+- STL / OBJ / 3MF / PLY / OFF / AST : maillage via ``Mesh`` — testé automatiquement (STL, 3MF écrit par FreeCAD). Un maillage
   n'est pas un solide : seules les opérations 3D sur maillage (Surface, OCL)
   peuvent l'utiliser ; la conversion en solide est proposée pour les petits
   maillages fermés.
 - SVG : vecteurs via ``importSVG`` (module Draft) — testé automatiquement.
 - DXF : vecteurs via ``importDXF`` (module Draft) — testé automatiquement.
-- BRep / FCStd : via ``Part`` / ``FreeCAD.openDocument`` (copie des objets).
+- BRep : via ``Part``.
 """
 
 import contextlib
@@ -226,8 +226,12 @@ def import_file(doc, path, label=None, matrix=None, keep_above_z=None):
             if not hasattr(o, "Group") and (shape is None or shape.isNull() or not shape.Edges):  # groupes, calques : non
                 warnings.append(Msg("{name}: no geometry (text or unsupported element), not usable as a drawing: convert texts to paths in the drawing program",
                                     name=o.Label))
+    emptied = []  # [C1] tout sous le plan zéro : objets vidés par la coupe, retirés
     if matrix is not None and kind != "vector":
+        empty = {o.Name for o in objects if _is_empty(o)}  # vides dès le fichier : pas l'affaire de la coupe
         objects = _place(doc, objects, matrix, keep_above_z, kind)
+        if keep_above_z is not None:
+            objects, emptied = _drop_emptied(doc, objects, empty, keep_above_z, before)
     if kind == "mesh":
         objects, mesh_warnings = meshes_to_solids(doc, objects)
         if matrix is not None and keep_above_z is not None:
@@ -237,11 +241,17 @@ def import_file(doc, path, label=None, matrix=None, keep_above_z=None):
                 if getattr(o, "Shape", None) is not None and o.Shape.Solids:
                     o.Shape = modelplace.keep_above_shape(o.Shape, keep_above_z)
             doc.recompute()
+            objects, more = _drop_emptied(doc, objects, set(), keep_above_z, before)
+            emptied += more
         warnings.extend(mesh_warnings)
         if any(getattr(o, "Shape", None) is not None and o.Shape.Solids for o in objects):
             kind = "solid"
         elif any(is_mesh_surface(o) for o in objects):
             kind = "surface"
+    if emptied and not [o for o in objects if not _is_empty(o)
+                        and (hasattr(o, "Mesh") or o.isDerivedFrom("Part::Feature"))]:  # une partie gardée : rien à dire
+        warnings.append(Msg("{file}: the whole model is below the zero plane, nothing was kept (uncheck “Discard what is below the zero plane”)",
+                            file=os.path.basename(path)))
     if kind == "solid":
         # repères, axes, plans et groupes du fichier STEP : ce ne sont pas des pièces, ne rien en dire
         parts = [o for o in objects if o.TypeId.startswith("Part::")]
@@ -249,9 +259,42 @@ def import_file(doc, path, label=None, matrix=None, keep_above_z=None):
         for o in solids:
             if not o.Shape.isValid():
                 warnings.append(Msg("{name}: invalid shape", name=o.Label))
-        if not solids:
+        if not solids and not emptied:
             warnings.append(Msg("no solid in {file} (surfaces or wires only)", file=os.path.basename(path)))
     return ImportResult(kind, objects, warnings)
+
+
+def _is_empty(o):
+    mesh = getattr(o, "Mesh", None)
+    if mesh is not None:
+        return not mesh.CountFacets
+    shape = getattr(o, "Shape", None)
+    return shape is not None and o.isDerivedFrom("Part::Feature") and shape.isNull()
+
+
+def _drop_emptied(doc, objects, skip, z, before):
+    """Objets vidés par « rejeter ce qui est sous le plan ``z`` » (forme nulle, maillage sans triangle ou dont il
+    ne reste que des triangles dans le plan, comme la forme : rien au-dessus), sauf ceux de ``skip`` (noms) :
+    retirés du document avec le maillage d'origine d'un solide créé par cet import (pas un objet de ``before``).
+    Retourne ``(gardés, libellés des retirés)``."""
+    old = {o.Name for o in before}
+    kept, gone = [], []
+    for o in objects:
+        mesh = getattr(o, "Mesh", None)
+        flat = mesh is not None and mesh.CountFacets and mesh.BoundBox.ZMax <= z + 1e-6
+        if o.Name not in skip and (_is_empty(o) or flat):
+            gone.append(o.Label)
+            source = None
+            if mesh is None and o.Name.endswith("_solid") and o.Name[:-len("_solid")] not in old:
+                source = doc.getObject(o.Name[:-len("_solid")])
+            doc.removeObject(o.Name)
+            if source is not None and hasattr(source, "Mesh"):
+                doc.removeObject(source.Name)
+        else:
+            kept.append(o)
+    if gone:
+        doc.recompute()
+    return kept, gone
 
 
 def _place(doc, objects, matrix, keep_above_z, kind):
@@ -390,6 +433,7 @@ def surface_clone(src):
     clone.Shape = Part.getShape(src, noElementMap=True)
     clone.Proxy.props_changed_clear()
     clone.purgeTouched()
+    light_surface_clone(clone)
     if FreeCAD.GuiUp:
         import FreeCADGui
 
@@ -398,6 +442,47 @@ def surface_clone(src):
         # l'opération prend toute la pièce
         FreeCADGui.Selection.clearSelection()
     return clone
+
+
+def light_surface_clone(clone):
+    """[C1] Forme du clone d'une surface de maillage non enregistrée (``Transient``) : le projet gardait deux fois
+    les faces (``<nom>_surface.Shape.brp`` et ``Clone.Shape.brp``, 491 Mo chacune pour la figurine, plusieurs
+    minutes par enregistrement). Rouvert, le clone reçoit de nouveau la forme de la surface (partagée, sans
+    copie ni recalcul) ; le document ne passe pas pour modifié. Retourne True si la forme a été remise."""
+    import Part
+
+    if "Transient" not in clone.getPropertyStatus("Shape"):
+        clone.setPropertyStatus("Shape", "Transient")
+    objects = getattr(clone, "Objects", None) or []
+    if len(objects) != 1 or not clone.Shape.isNull() or objects[0].Shape.isNull():
+        return False
+    src = objects[0]
+    gdoc = None
+    if FreeCAD.GuiUp:
+        import FreeCADGui
+
+        gdoc = FreeCADGui.getDocument(clone.Document.Name)
+    modified = gdoc.Modified if gdoc is not None else None
+    placement = clone.Placement  # le clone garde son placement, comme le recalcul du clone Draft
+    shape = Part.getShape(src, noElementMap=True)
+    scale = getattr(clone, "Scale", FreeCAD.Vector(1, 1, 1))
+    if (scale - FreeCAD.Vector(1, 1, 1)).Length > 1e-12:  # clone Draft mis à l'échelle (jamais fait par Fraiz)
+        shape = shape.copy()
+        inner = shape.Placement
+        shape.Placement = FreeCAD.Placement()
+        m = FreeCAD.Matrix()
+        m.scale(scale)
+        shape.transformShape(m, False, True)
+        shape.Placement = inner
+    clone.Shape = shape
+    clone.Placement = placement
+    proxy = getattr(clone, "Proxy", None)
+    if hasattr(proxy, "props_changed_clear"):
+        proxy.props_changed_clear()
+    clone.purgeTouched()
+    if gdoc is not None:
+        gdoc.Modified = modified
+    return True
 
 
 def is_mesh_surface(obj):
@@ -432,4 +517,5 @@ def mesh_to_solid(doc, mesh_obj, tolerance=0.05):
     return obj
 
 
-SUPPORTED_EXTENSIONS = (".step", ".stp", ".brep", ".brp", ".iges", ".igs", ".stl", ".obj", ".3mf", ".svg", ".dxf")
+SUPPORTED_EXTENSIONS = (".step", ".stp", ".brep", ".brp", ".iges", ".igs", ".stl", ".obj", ".3mf", ".ast", ".ply",
+                        ".off", ".svg", ".dxf")

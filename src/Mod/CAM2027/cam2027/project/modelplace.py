@@ -562,11 +562,34 @@ def fit_size(box, points, spec, stock, cyl=None, discard=False, rel=1e-6, facets
     return {"scale": tuple(s * lo for s in base), "factor": lo}
 
 
-def overflow_mesh_round(mesh, cyl, tol=1e-6, levels=6):
+def _away_from_axis(tris, cyl, tol=1e-6):
+    """Triangles (numpy (n, 3, 3)) entièrement à plus de ``rayon`` de l'axe : distance de l'axe au triangle
+    projeté sur le plan normal à l'axe (0 si l'axe le traverse, sinon distance au plus proche côté)."""
+    import numpy
+
+    a = numpy.array((cyl["axis"].x, cyl["axis"].y, cyl["axis"].z))
+    u = numpy.cross(a, (1.0, 0.0, 0.0) if abs(a[0]) < 0.9 else (0.0, 1.0, 0.0))
+    u /= numpy.linalg.norm(u)
+    w = numpy.cross(a, u)
+    d = tris - numpy.array((cyl["base"].x, cyl["base"].y, cyl["base"].z))
+    p = numpy.stack((d.dot(u), d.dot(w)), axis=2)  # (n, 3, 2)
+    q = numpy.roll(p, -1, axis=1)
+    e = q - p
+    ll = (e * e).sum(axis=2)
+    t = numpy.clip(-(p * e).sum(axis=2) / numpy.where(ll > 0, ll, 1.0), 0.0, 1.0)
+    near = numpy.sqrt(((p + t[..., None] * e) ** 2).sum(axis=2)).min(axis=1)
+    cross = p[..., 0] * e[..., 1] - p[..., 1] * e[..., 0]  # signe : de quel côté de chaque côté est l'axe
+    around = (cross > 0).all(axis=1) | (cross < 0).all(axis=1)  # triangle vu sur la tranche : jamais autour
+    return (near > cyl["radius"] + tol) & ~around
+
+
+def overflow_mesh_round(mesh, cyl, tol=1e-6, levels=6, cap=200000):
     """Parties d'un maillage placé hors du brut rond (autour de l'axe ou au-delà d'un bout) : ce qui est montré
-    en rouge. Un triangle aux trois sommets dedans est dedans (le cylindre est convexe) ; les autres (un grand
-    triangle aux sommets dehors peut traverser le cylindre) sont découpés en quatre jusqu'à ``levels`` fois
-    (côtés < rayon / 40), puis gardés si leur centre est dehors."""
+    en rouge. Un triangle aux trois sommets dedans est dedans (le cylindre est convexe) ; un triangle sûrement
+    dehors (au-delà d'un même bout, ou loin de l'axe sur toute sa surface) est gardé entier ; seuls ceux qui
+    traversent la paroi sont découpés en quatre, jusqu'à ``levels`` fois (côtés < rayon / 40), puis gardés si
+    leur centre est dehors. [C1] Au-delà de ``cap`` triangles, le découpage s'arrête et ceux qui traversent
+    restent rouges entiers (vu avant : 1,8 million de triangles rouges et 24 s d'interface figée, figurine)."""
     import Mesh
     import numpy
 
@@ -577,22 +600,33 @@ def overflow_mesh_round(mesh, cyl, tol=1e-6, levels=6):
     pts = numpy.array([(v.x, v.y, v.z) for v in points], dtype=float)
     tris = pts[numpy.array(facets, dtype=int)]  # (n, 3, 3)
 
-    def outside(p):
+    def where(p):
         dist, along = _radial(p.reshape(-1, 3), cyl)
-        return (dist > cyl["radius"] + tol) | (along < -tol) | (along > cyl["length"] + tol)
+        return (dist > cyl["radius"] + tol) | (along < -tol) | (along > cyl["length"] + tol), along
 
     keep = []
     limit = cyl["radius"] / 40.0
     for level in range(levels + 1):
         if not len(tris):
             break
-        tris = tris[outside(tris).reshape(-1, 3).any(axis=1)]
+        out_v, along = where(tris)
+        out_v, along = out_v.reshape(-1, 3), along.reshape(-1, 3)
+        tris, along = tris[out_v.any(axis=1)], along[out_v.any(axis=1)]
+        if not len(tris):
+            break
+        sure = (along < -tol).all(axis=1) | (along > cyl["length"] + tol).all(axis=1)
+        sure[~sure] = _away_from_axis(tris[~sure], cyl, tol)
+        keep.append(tris[sure])
+        tris = tris[~sure]
         if not len(tris):
             break
         longest = numpy.max(numpy.linalg.norm(tris - numpy.roll(tris, 1, axis=1), axis=2), axis=1)
-        small = longest <= limit if level < levels else numpy.ones(len(tris), dtype=bool)
+        if level < levels and sum(len(k) for k in keep) + 4 * len(tris) > cap:
+            keep.append(tris)  # plafond : ceux qui traversent la paroi restent rouges entiers (rien de caché)
+            break
+        small = numpy.ones(len(tris), dtype=bool) if level == levels else longest <= limit
         done = tris[small]
-        keep.append(done[outside(done.mean(axis=1))])  # assez petit : le centre décide
+        keep.append(done[where(done.mean(axis=1))[0]])  # assez petit : le centre décide
         tris = tris[~small]
         if not len(tris):
             break

@@ -2165,5 +2165,6 @@
   "two-sided: change the stock on side A (side B uses the same stock, turned over)": "recto-verso : changez le brut sur la face A (la face B reprend le même brut, retourné)",
   "two-sided: side B was turned over about the centre of an older stock": "recto-verso : la face B a été retournée autour du centre d'un ancien brut",
   "two-sided: the dowel holes are no longer on the flip axis (stock changed): add the dowel pins again": "recto-verso : les trous de goujons ne sont plus sur l'axe de retournement (brut changé) : ajoutez de nouveau les goujons",
-  "{what}: the final depth ({f} mm) is above the start depth ({s} mm)": "{what} : la profondeur finale ({f} mm) est au-dessus de la profondeur de départ ({s} mm)"
+  "{what}: the final depth ({f} mm) is above the start depth ({s} mm)": "{what} : la profondeur finale ({f} mm) est au-dessus de la profondeur de départ ({s} mm)",
+  "{file}: the whole model is below the zero plane, nothing was kept (uncheck “Discard what is below the zero plane”)": "{file} : tout le modèle est sous le plan zéro, rien n'a été gardé (décochez « Rejeter ce qui est sous le plan zéro »)"
 }

@@ -174,6 +174,8 @@ def expand_drawing_base(doc, kind, base):
     générée (``Face1``) pour une stratégie à faces, ou toutes ses arêtes sinon. Une face générée
     sélectionnée entière devient ``Face1``. Le reste est inchangé.
     """
+    from .importers import is_mesh_surface
+
     out = []
     for obj, subs in base or []:
         subs = list(subs)
@@ -187,8 +189,11 @@ def expand_drawing_base(doc, kind, base):
                 source = inner
                 break
         is_face_obj = source.Name.endswith(FACE_SUFFIX)
-        is_vector = (not is_face_obj and source.TypeId in VECTOR_TYPES and source.Shape.Edges
-                     and not source.Shape.Solids and not source.Shape.Faces)
+        # [C1] comptés, pas listés : ``Shape.Edges`` d'une surface de maillage (Part::Feature aussi) construisait
+        # 1 million d'arêtes à chaque opération sur la figurine (28 s, 4 Go gardés jusqu'à la fermeture)
+        is_vector = (not is_face_obj and source.TypeId in VECTOR_TYPES and not is_mesh_surface(source)
+                     and source.Shape.countElement("Solid") == 0 and source.Shape.countElement("Face") == 0
+                     and source.Shape.countElement("Edge") > 0)
         if subs or not (is_vector or is_face_obj):
             out.append((obj, subs))
             continue
