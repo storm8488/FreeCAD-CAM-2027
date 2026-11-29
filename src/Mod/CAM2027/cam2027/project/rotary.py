@@ -213,6 +213,21 @@ def contour_moves(wires, radius, tool_radius, side, depth, step_down, safe_z, st
     return moves
 
 
+#: contours fermés au-delà desquels la poche enroulée est refusée : ses faces (îlots compris) et chacun de ses
+#: décalages sont des appels d'OpenCascade d'un seul tenant, ni interrompus ni arrêtables, qui croissent comme le
+#: carré du nombre de contours (200 carrés : 0,6 s pour les faces, 0,4 s par décalage ; 1 000 carrés : 14 s)
+MAX_POCKET_CONTOURS = 250
+
+
+def check_pocket_contours(wires, base):
+    """Refuse (``wrap.DrawingRefused``) une poche enroulée de plus de ``MAX_POCKET_CONTOURS`` contours fermés."""
+    n = sum(1 for w in wires if w.isClosed())
+    if n > MAX_POCKET_CONTOURS:
+        raise wrapmod.DrawingRefused("{name}: {n} closed contours, more than {max} for a wrapped pocket: split the drawing into several pockets, or use a wrapped contour",  # noqa: E501
+                                     name=", ".join(o.Label for o, _s in base if o is not None), n=n,
+                                     max=MAX_POCKET_CONTOURS)
+
+
 def pocket_moves(wires, radius, tool_radius, stepover, depth, step_down, safe_z, start=0.0, radial_walls=False):
     """Poche enroulée : anneaux décalés vers l'intérieur (rayon d'outil puis pas), du centre vers les parois,
     à chaque niveau ; décalages calculés dans le plan réel au rayon du niveau. ``radial_walls`` : à chaque niveau,
@@ -768,6 +783,7 @@ def generate(project, op):
             moves = contour_moves(wires, radius, tool_r, p["side"], p["depth"], p["step_down"], safe, p["start"],
                                   radial_walls=radial)
         else:
+            check_pocket_contours(wires, base)
             moves = pocket_moves(wires, radius, tool_r, p["stepover"] * tool.geometry.diameter, p["depth"],
                                  p["step_down"], safe, p["start"], radial_walls=radial)
     elif kind == "rotary3d":
@@ -841,6 +857,10 @@ def add_operation(project, kind, name, assembly_id, preset_id, base=None, params
     check_machine(project.machine)
     if kind != "rotary3d" and not base:
         raise UserError("wrapped machining: select the unrolled drawing")
+    if kind != "rotary3d":
+        wrapmod.check_drawing(base)  # modèle 3D ou dessin démesuré : refusé avant de créer quoi que ce soit
+    if kind == "wrap_pocket":
+        check_pocket_contours(wrapmod.drawing_wires(base), base)
     job = project.job
     asm, tool, holder = project.library.resolve_assembly(assembly_id)
     if kind == "rotary3d":

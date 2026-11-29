@@ -30,6 +30,34 @@ MAX_SEGMENT_DEG = 2.0
 _PATH_FEED_SCALE = 1.0 / 60.0
 
 
+#: arêtes au-delà desquelles un dessin déroulé est refusé (un dessin 2D, même chargé, en a quelques milliers ;
+#: la surface de la figurine en a 870 000 : listées et triées, 12 Go et un calcul sans fin)
+MAX_DRAWING_EDGES = 20000
+
+
+class DrawingRefused(UserError):
+    """Dessin d'une opération enroulée refusé avant tout calcul (modèle 3D, dessin démesuré)."""
+
+
+def check_drawing(base):
+    """Refuse tôt (``DrawingRefused``) un dessin déroulé qui n'est pas un dessin 2D : maillage, surface d'un
+    maillage ou son clone, solide, ou plus de ``MAX_DRAWING_EDGES`` arêtes. Rien n'est listé : comptes seulement."""
+    from .importers import is_mesh_model
+
+    for obj, subs in base:
+        if obj is None:
+            continue
+        shape = getattr(obj, "Shape", None)
+        solid = shape is not None and not shape.isNull() and shape.countElement("Solid")
+        if obj.TypeId.startswith("Mesh::") or is_mesh_model(obj) or shape is None or solid:
+            raise DrawingRefused("{name}: the drawing of a wrapped operation must be a 2D drawing (here a 3D model); to machine a 3D model around the A axis, use Rotary 3D finishing",  # noqa: E501
+                                 name=obj.Label)
+        count = len(subs) if subs else (0 if shape.isNull() else shape.countElement("Edge"))
+        if count > MAX_DRAWING_EDGES:
+            raise DrawingRefused("{name}: the drawing has {n} edges, more than {max} for a wrapped operation: simplify it, or to machine a 3D model around the A axis use Rotary 3D finishing",  # noqa: E501
+                                 name=obj.Label, n=count, max=MAX_DRAWING_EDGES)
+
+
 def is_wrap_op(obj):
     return obj.Name.startswith(WRAP_PREFIX)
 
@@ -181,9 +209,10 @@ def path_gcode(lines):
 
 
 def drawing_wires(base):
-    """Fils (contours) des objets / sous-éléments du dessin déroulé."""
+    """Fils (contours) des objets / sous-éléments du dessin déroulé (``check_drawing`` d'abord)."""
     import Part
 
+    check_drawing(base)
     wires = []
     for obj, subs in base:
         shape = obj.Shape
@@ -194,8 +223,12 @@ def drawing_wires(base):
             if edges:
                 wires.extend(Part.Wire(group) for group in Part.sortEdges(edges))
         else:
-            wires.extend(shape.Wires)
-            loose = [e for e in shape.Edges if not any(e.isSame(we) for w in shape.Wires for we in w.Edges)]
+            own = shape.Wires
+            wires.extend(own)
+            # arêtes hors des fils : ``hashCode`` (même forme, même placement, comme ``isSame``) au lieu de
+            # comparer chaque arête à toutes celles des fils (quadratique : sans fin sur un gros dessin)
+            in_wires = {we.hashCode() for w in own for we in w.Edges}
+            loose = [e for e in shape.Edges if e.hashCode() not in in_wires]
             if loose:
                 wires.extend(Part.Wire(group) for group in Part.sortEdges(loose))
     return wires

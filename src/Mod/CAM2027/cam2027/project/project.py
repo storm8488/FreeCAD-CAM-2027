@@ -17,7 +17,7 @@ import os
 
 import FreeCAD
 
-from ..i18n import Msg, UserError, tr
+from ..i18n import Msg, UserError, tr, tr_msg
 import Path.Main.Job as PathJob
 
 from ..version import __version__, DATA_VERSION
@@ -525,6 +525,7 @@ class Project(object):
         import Path.Op.Custom as Custom
 
         indexing.check_machine(self.machine)
+        wrapmod.check_drawing(base)  # modèle 3D ou dessin démesuré : refusé avant de créer quoi que ce soit
         job = self.job
         asm, tool, holder = self.library.resolve_assembly(assembly_id)
         preset = tool.preset(preset_id)
@@ -611,6 +612,18 @@ class Project(object):
         self._save_registry(reg)
         self.doc.recompute()
         return lines
+
+    def _wrap_failed(self, op, exc):
+        """Opération enroulée dont le dessin est refusé (``wrap.DrawingRefused``) : parcours vidé (état « en
+        échec »), aperçu retiré, raison traduite dans ses avertissements ; les autres opérations sont calculées."""
+        op.Gcode = []
+        if self.doc.getObject(op.Name + "_Preview") is not None:
+            self.doc.removeObject(op.Name + "_Preview")
+        reg = self.registry
+        if op.Name in reg:
+            reg[op.Name]["warnings"] = [tr_msg(exc)]
+            self._save_registry(reg)
+        FreeCAD.Console.PrintWarning("CAM2027: %s: %s\n" % (op.Label, exc))
 
     def _wrap_preview(self, op, polylines):
         """Objet d'aperçu (hors job) : trajet réel de la fraise autour de la pièce."""
@@ -1488,7 +1501,10 @@ class Project(object):
     def compute(self):
         """Recalcule le document et retourne un résumé par opération."""
         for op in self.wrapped_operations():
-            self._generate_wrap(op)  # le dessin ou le brut ont pu changer
+            try:
+                self._generate_wrap(op)  # le dessin ou le brut ont pu changer
+            except wrapmod.DrawingRefused as exc:  # projet existant : modèle 3D pris pour dessin
+                self._wrap_failed(op, exc)
         opsmod.patch_adaptive_slicing()  # projet rouvert : l'adaptative n'est pas encore passée par strategy_module
         opsmod.patch_surface_keepalive()
         opsmod.patch_pocket()
