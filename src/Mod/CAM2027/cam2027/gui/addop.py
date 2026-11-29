@@ -251,6 +251,57 @@ class AddOperationPage(Page):
                                     self.preset.currentData(), list(self.base), index_deg)
 
 
+class _IndexView:
+    """Pièce vue à l'angle de l'index pour la géométrie automatique et les fonds par hauteur (fonds qui regardent
+    +Z à cet angle, pas à A0) : objets du modèle remplacés par leur copie tournée, et retour. Sans index (ou sans
+    géométrie automatique pour la stratégie), rien ne change."""
+
+    def __init__(self, proj, k, index_deg):
+        from ..project import indexing, operations as opsmod
+
+        self.proj = proj
+        self.angle = None
+        self.to_turned, self.to_model = {}, {}
+        if index_deg is None or abs(float(index_deg)) < 1e-9 or opsmod.auto_geometry(k, []) is None:
+            return
+        try:
+            indexing.check_machine(proj.machine)
+            indexing.check_angle(proj.machine, float(index_deg))
+        except ValueError:  # refus donné par ``add_operation`` avec son message
+            return
+        self.angle = float(index_deg)
+
+    def _turn(self, obj):
+        from ..project import indexing
+
+        if self.angle is None or obj not in list(self.proj.job.Model.Group):
+            return obj
+        if obj.Name not in self.to_turned:
+            copy = indexing.rotated_model(self.proj.job, self.proj.machine, indexing.source_of(obj), self.angle)
+            self.to_turned[obj.Name] = copy
+            self.to_model[copy.Name] = obj
+        return self.to_turned[obj.Name]
+
+    def objects(self, models):
+        return [self._turn(m) for m in models]
+
+    def pairs(self, base):
+        return [(self._turn(o), list(subs)) for o, subs in (base or [])]
+
+    def back(self, base):
+        return [(self.to_model.get(o.Name, o), list(subs)) for o, subs in (base or [])]
+
+    def purge(self):
+        from ..project import indexing
+
+        if self.to_turned:
+            indexing.purge_rotated(self.proj.doc)
+
+
+def _index_view(proj, k, index_deg):
+    return _IndexView(proj, k, index_deg)
+
+
 def create_operation(proj, k, label, asm_id, preset_id, base, index_deg=None):
     """Crée l'opération (géométrie automatique, une par fond de poche), calcule, ouvre l'éditeur ; retourne True
     si une page d'édition a été ouverte ou un message donné (la page de création peut se fermer)."""
@@ -265,10 +316,15 @@ def create_operation(proj, k, label, asm_id, preset_id, base, index_deg=None):
     if k == "millface" and base and all(not subs for _o, subs in base):
         base = []  # pièce sélectionnée en entier : comme sans sélection (faces du dessus, sinon dessus du brut)
     explicit = bool(base)
+    turned = _index_view(proj, k, index_deg)
     if not base:
         models = list(proj.job.Model.Group)  # toute la pièce : chaque objet du modèle, pas seulement le premier
         with busy(tr("Computing the toolpaths...")) as b:
-            auto = opsmod.auto_geometry(k, models)  # fonds des alvéoles d'un plateau : 0,5 s
+            auto = opsmod.auto_geometry(k, turned.objects(models))  # fonds des alvéoles d'un plateau : 0,5 s
+        if auto:  # cherchée à l'angle de l'index, reportée sur la pièce (``add_operation`` la tourne)
+            auto = turned.back(auto)
+        else:
+            turned.purge()
         if b.stopped:
             return True
         if auto is None:
@@ -290,15 +346,16 @@ def create_operation(proj, k, label, asm_id, preset_id, base, index_deg=None):
     # fonds de poche à plusieurs hauteurs : chacun jusqu'à son fond, comme Fusion. FreeCAD les usine jusqu'au
     # plus haut ; avec le plus bas comme profondeur finale, il descend partout (entailles de 1 mm sur le
     # disque WobbleRing, 40 mm sur le chauffage) : une opération par hauteur.
-    groups = opsmod.floor_groups(base) if k in ("pocket", "pocket2d", "adaptive") else None
+    # à un index, les hauteurs sont celles de la pièce tournée (à A0, ces fonds sont verticaux)
+    groups = opsmod.floor_groups(turned.pairs(base)) if k in ("pocket", "pocket2d", "adaptive") else None
     if groups and len(groups) > 1:
-        parts = [(tr("{name} (Z {z} mm)", name=label, z="%.2f" % z), group) for z, group in groups]
+        parts = [(tr("{name} (Z {z} mm)", name=label, z="%.2f" % z), turned.back(group)) for z, group in groups]
     try:
         added_ops = []
         for part_label, part_base in parts:
             part_params = dict(params)
-            if (not explicit and k in ("pocket2d", "adaptive") and opsmod.floor_groups(part_base)
-                    and not opsmod.floors_have_islands(part_base)):
+            if (not explicit and k in ("pocket2d", "adaptive") and opsmod.floor_groups(turned.pairs(part_base))
+                    and not opsmod.floors_have_islands(turned.pairs(part_base))):
                 part_params.setdefault("UseOutline", True)  # trous débouchants laissés ouverts (Fusion)
             added_ops.append(proj.add_operation(k, part_label, a.id, preset_id, base=part_base,
                                                 params=part_params, index_deg=index_deg))
@@ -322,7 +379,7 @@ def create_operation(proj, k, label, asm_id, preset_id, base, index_deg=None):
         _info(tr("Left out, no toolpath with this tool (too narrow?): {names}", names=", ".join(skipped)))
     if not added_ops:
         _after_change()
-        fit = opsmod.largest_tool_for(base) if k in ("pocket", "pocket2d", "adaptive") else None
+        fit = opsmod.largest_tool_for(turned.pairs(base)) if k in ("pocket", "pocket2d", "adaptive") else None
         if fit is not None and fit < tool.geometry.diameter:
             _warn(tr("The {d} mm tool is too large for the pockets found on the part (largest tool that fits: {fit} mm): choose a smaller tool, or select the faces to machine.",
                      d="%g" % tool.geometry.diameter, fit="%.1f" % fit))
