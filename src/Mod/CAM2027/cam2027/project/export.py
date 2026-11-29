@@ -12,6 +12,7 @@ lui-même.
 
 import datetime
 import contextlib
+import math
 import os
 import re
 
@@ -272,6 +273,10 @@ def tool_change_stops(gcode, z_zero=None):
     return "".join(out), stops
 
 
+#: marge au-dessus du rayon balayé pour raccourcir une rotation (rayon lu sur des arêtes échantillonnées)
+A_TURN_MARGIN_MM = 1.0
+
+
 def a_turn_limits(machine, job):
     """``(A min, A max, Z sûr)`` pour raccourcir les rotations rapides de A (``a_turn_offsets``), ``None`` si le
     profil ne le permet pas : axe A absent, centre ou plage inconnus, angle ramené à 0..360 par le firmware. Le Z
@@ -288,7 +293,7 @@ def a_turn_limits(machine, job):
         radius = max(radius, 0.5 * float(rot.chuck_diameter_mm))
     if radius <= 0.0:
         return None
-    return float(rot.min_deg), float(rot.max_deg), cz + radius
+    return float(rot.min_deg), float(rot.max_deg), cz + radius + A_TURN_MARGIN_MM
 
 
 def a_turn_offsets(moves, limits):
@@ -296,6 +301,8 @@ def a_turn_offsets(moves, limits):
     rotation ou None)`` : chaque rapide qui change A choisit l'angle équivalent le plus proche de l'angle courant
     (une passe ou une opération ne revient plus à l'angle brut du dessin par un tour presque complet), et tous les
     A qui suivent, jusqu'au prochain rapide qui change A, reçoivent le même décalage (même position de la pièce).
+    Une entrée ``None`` (retour machine, décalage, palpage, changement de repère) remet le décalage à zéro et
+    l'angle courant à inconnu : la suite est écrite comme dans le programme d'origine.
 
     Le choix n'est fait qu'avec la fraise au-dessus du Z sûr, et si la suite décalée reste dans la plage A du
     profil ; sinon le décalage courant est gardé : la rotation est alors exactement celle du programme d'origine."""
@@ -304,44 +311,61 @@ def a_turn_offsets(moves, limits):
     if limits is None or not n:
         return offsets
     a_min, a_max, clear_z = limits
-    # début de chaque bloc (rapide qui change A) et plage des A du bloc
-    starts, prev = [], None
-    for i, (rapid, a, _z) in enumerate(moves):
+    # début de chaque bloc (rapide qui change A) et plage des A du bloc (jusqu'au bloc suivant ou à une remise à zéro)
+    starts, ends, prev = [], [], None
+    for i, m in enumerate(moves):
+        if m is None:
+            if len(ends) < len(starts):
+                ends.append(i)
+            prev = None
+            continue
+        rapid, a, _z = m
         if rapid and prev is not None and abs(a - prev) > 1e-9:
+            if len(ends) < len(starts):
+                ends.append(i)
             starts.append(i)
         prev = a
+    ends += [n] * (len(starts) - len(ends))
     span = {}
-    for k, i in enumerate(starts):
-        block = [m[1] for m in moves[i:starts[k + 1] if k + 1 < len(starts) else n]]
+    for i, j in zip(starts, ends):
+        block = [m[1] for m in moves[i:j] if m is not None]
         span[i] = (min(block), max(block))
     off, prev_out = 0.0, None
-    for i, (_rapid, a, z) in enumerate(moves):
+    for i, m in enumerate(moves):
+        if m is None:
+            off, prev_out = 0.0, None
+            continue
+        _rapid, a, z = m
         if i in span and z is not None and z > clear_z + 1e-6:
             lo, hi = span[i]
-            k0 = round((prev_out - a) / 360.0)
-            for k in sorted((k0 - 1, k0, k0 + 1), key=lambda k: abs(a + 360.0 * k - prev_out)) + [off / 360.0, 0.0]:
-                if lo + 360.0 * k >= a_min - 1e-6 and hi + 360.0 * k <= a_max + 1e-6:
-                    off = 360.0 * k
-                    break
+            k_lo = math.ceil((a_min - lo) / 360.0 - 1e-9)  # tours qui gardent tout le bloc dans la plage
+            k_hi = math.floor((a_max - hi) / 360.0 + 1e-9)
+            if k_lo <= k_hi:
+                off = 360.0 * min(max(round((prev_out - a) / 360.0), k_lo), k_hi)
         offsets[i] = off
         prev_out = a + off
     return offsets
 
 
 _A_WORD = re.compile(r"(A\s*)([-+]?\d*\.?\d+)", re.IGNORECASE)
+#: G qui changent le repère ou la position de travail sans rapide suivi : décalage remis à zéro après eux
+_RESET_G = (10.0, 28.0, 30.0, 53.0, 92.0)
 
 
 def shorten_a_rapids(gcode, limits):
     """G-code dont les rotations rapides de A vont à l'angle équivalent le plus proche (``a_turn_offsets``). Rien
-    n'est changé si ``limits`` est None, ou en présence de G91 ou de mots A hors position de travail (G92, G10,
-    G28, G30, G53) : positions de A non suivies."""
+    n'est changé si ``limits`` est None, en G91, avec des mots A hors position de travail (G92, G10, G28, G30, G53)
+    ou du texte G-code après un commentaire : positions de A non suivies. Après un retour machine, un décalage, un
+    palpage ou un changement de repère (G54...), la suite reprend les angles du programme d'origine."""
     if limits is None or not re.search(r"A\s*[-+]?\.?\d", gcode, re.IGNORECASE):
         return gcode
     lines = gcode.splitlines(True)
-    moves, where = [], []  # (rapide, A, Z pendant la rotation), (indice de ligne)
+    moves, where = [], []  # (rapide, A, Z pendant la rotation) ou None (remise à zéro), indice de ligne
     motion, z = None, None
     for idx, raw in enumerate(lines):
         code = re.split(r"[(;]", raw, 1)[0]
+        if ("(" in raw or ";" in raw) and _COMMENT.sub("", raw.split(";")[0]).strip() != code.strip():
+            return gcode  # mots après ou dans un commentaire : non suivis
         values, gs = {}, []
         for letter, number in _WORD.findall(code):
             letter = letter.upper()
@@ -349,16 +373,20 @@ def shorten_a_rapids(gcode, limits):
                 gs.append(float(number))
             else:
                 values[letter] = float(number)
-        if "(" in raw or ";" in raw:  # mots après un commentaire : non suivis
-            tail = _COMMENT.sub("", raw.split(";")[0])
-            if len(_WORD.findall(tail)) != len(_WORD.findall(code)):
-                return gcode
+        z_new = values.get("Z", z)
+        reset = False
         for g in gs:
             if g in (0.0, 1.0, 2.0, 3.0):
                 motion = g
-            elif g == 91.0 or (g in (10.0, 28.0, 30.0, 53.0, 92.0) and "A" in values):
+            elif g == 91.0 or (g in _RESET_G and "A" in values):
                 return gcode
-        z_new = values.get("Z", z)
+            elif g in _RESET_G or 38.0 < g < 39.0 or 54.0 <= g < 60.0:
+                reset, z_new = True, None  # hauteur de travail et angle A inconnus ensuite
+            elif g in (43.1, 49.0):
+                z_new = None  # correction de longueur : Z de travail changé sans mouvement
+        if reset:
+            moves.append(None)
+            where.append(idx)
         if "A" in values:
             moves.append((motion == 0.0, values["A"], None if z is None or z_new is None else min(z, z_new)))
             where.append(idx)
@@ -366,14 +394,14 @@ def shorten_a_rapids(gcode, limits):
     offsets = a_turn_offsets(moves, limits)
     if not any(offsets):
         return gcode
-    for (_r, a, _z), off, idx in zip(moves, offsets, where):
-        if not off:
+    for m, off, idx in zip(moves, offsets, where):
+        if m is None or not off:
             continue
         raw = lines[idx]
         head, sep, rest = raw.partition("(") if "(" in raw else raw.partition(";")
-        m = _A_WORD.search(head)
-        decimals = len(m.group(2).split(".")[1]) if "." in m.group(2) else 0
-        lines[idx] = head[:m.start(2)] + "%.*f" % (decimals, a + off) + head[m.end(2):] + sep + rest
+        found = _A_WORD.search(head)
+        decimals = len(found.group(2).split(".")[1]) if "." in found.group(2) else 0
+        lines[idx] = head[:found.start(2)] + "%.*f" % (decimals, m[1] + off) + head[found.end(2):] + sep + rest
     return "".join(lines)
 
 
@@ -546,10 +574,13 @@ def analyze_gcode(text):
                 g93_missing_f += 1
             if motion in ("G2", "G3"):
                 g93_arcs += 1
-            elif "F" in values and not relative and not not_position:
-                # F = 1 / durée (min) : la vitesse des axes linéaires est leur distance × F
-                d = [values[a] - pos[a] for a in "XYZ" if a in values and pos[a] is not None]
-                if all(a not in values or pos[a] is not None for a in "XYZ"):
+            elif "F" in values and not not_position:
+                # F = 1 / durée (min) : la vitesse des axes linéaires est leur distance × F (G91 : distance écrite)
+                d = [values[a] - (0.0 if relative else pos[a]) for a in "XYZ"
+                     if a in values and (relative or pos[a] is not None)]
+                if relative:
+                    max_feed_g93 = max(max_feed_g93, sum(v * v for v in d) ** 0.5 * values["F"])
+                elif all(a not in values or pos[a] is not None for a in "XYZ"):
                     max_feed_g93 = max(max_feed_g93, sum(v * v for v in d) ** 0.5 * values["F"])
                     # plongée : X, Y et A inchangés (Z qui suit la surface pendant que A tourne n'en est pas une)
                     if "Z" in values and all(a not in values or abs(values[a] - pos[a]) < 1e-6 for a in "XY") and (
@@ -954,7 +985,7 @@ def rotary_setup_lines(machine, analysis):
     lines.append("- A positive direction: %s" % {
         "right_hand": "right-hand rule about +X (A = angle)",
         "left_hand": "left-hand rule about +X (A = -angle)"}.get(rot.positive_direction, "not set in the machine profile"))
-    if "G93" in analysis["codes"]:
+    if analysis.get("a_wrap_lines"):
         lines.append("- Feed mode: moves with A in inverse time (G93), back to G94 afterwards")
     else:
         lines.append("- Feed mode: A positioned by rapid moves only (indexed 3+1)")
@@ -1026,6 +1057,11 @@ def write_pdf(markdown_text, path, title=""):
     return path
 
 
+def _rapid_hit_only(last):
+    """Rapide dans la matière noté seulement dans l'état du contrôle (contrôle rotatif : aucun événement)."""
+    return not any(e[0] in ("rapid", "undrilled") for e in last["events"]) and last.get("status", {}).get("rapids") == "collision"
+
+
 def export_summary(project, analysis, issues):
     """Récapitulatif avant export : liste de ``(libellé, valeur, niveau, paramètres)``.
 
@@ -1064,9 +1100,10 @@ def export_summary(project, analysis, issues):
     if last is None or last.get("fingerprint") != project._paths_fingerprint():
         rows.append(("Material and collision check", "not run for these toolpaths (Simulate > Material and collision check)",
                      "unverifiable"))
-    elif last["events"] or (last["gouge_max"] > last["tolerance"]):
+    elif last["events"] or (last["gouge_max"] > last["tolerance"]) or _rapid_hit_only(last):
         rows.append(("Material and collision check", "{n} problem(s) found", "error",
-                     {"n": len(last["events"]) + (1 if last["gouge_max"] > last["tolerance"] else 0)}))
+                     {"n": len(last["events"]) + (1 if last["gouge_max"] > last["tolerance"] else 0)
+                      + (1 if _rapid_hit_only(last) else 0)}))
     elif last.get("rotary") is None:  # contrôle enregistré avant que sa portée le soit
         rows.append(("Material and collision check", "done: no gouge or collision found", "ok"))
     elif last["rotary"]:

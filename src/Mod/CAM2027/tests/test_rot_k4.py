@@ -83,6 +83,10 @@ class TestG93Feeds(unittest.TestCase):
         self.assertEqual(a["max_feed_z_g93"], 0.0)
         self.assertAlmostEqual(a["max_feed_g93"], 6.0 * 300, places=6)
 
+    def test_relative_g93_measured(self):
+        a = exportmod.analyze_gcode("G21\nG91\nG93\nG1 X10 F1000\nG94\nG90\n")
+        self.assertAlmostEqual(a["max_feed_g93"], 10000.0, places=6)
+
     def test_within_limits_silent(self):
         a = exportmod.analyze_gcode(G93_PROGRAM.replace("F140440", "F2000"))
         text = [str(m) for _l, m in exportmod.verify(a, _machine())]
@@ -121,11 +125,33 @@ class TestShortestTurn(unittest.TestCase):
         """Fraise sous le Z sûr : la rotation reste celle du programme d'origine."""
         text = "G0 Z25\nG0 A350\nG0 Z15\nG0 A5\n"
         self.assertEqual(exportmod.shorten_a_rapids(text, self.LIMITS), text)
+        text = "G0 Z25\nG0 A350\nG28\nG0 A5\n"  # hauteur inconnue après un retour machine
+        self.assertEqual(exportmod.shorten_a_rapids(text, self.LIMITS), text)
 
     def test_untracked_programs_unchanged(self):
         for text in ("G0 Z25\nG0 A350\nG91\nG0 A5\n", "G0 Z25\nG0 A350\nG92 A0\nG0 A5\n"):
             self.assertEqual(exportmod.shorten_a_rapids(text, self.LIMITS), text)
         self.assertEqual(exportmod.shorten_a_rapids("G0 Z25\nG0 A350\nG0 A5\n", None), "G0 Z25\nG0 A350\nG0 A5\n")
+        for text in ("G0 Z25\nG0 A350\nG9(note)1\nG0 A5\n", "G0 Z25 A350\nG0 A-12(note).9\n"):  # mot coupé
+            self.assertEqual(exportmod.shorten_a_rapids(text, self.LIMITS), text)
+
+    def test_reset_after_home_offset_or_fixture(self):
+        """Après G28, G92, G54..., palpage : la suite reprend les angles d'origine (pas un tour de trop en coupe)."""
+        for reset in ("G28", "G55", "G38.2 Z-5 F100", "G10 L20 P1 Z0"):
+            text = "G0 Z25\nG0 A350\nG0 A5\n%s\nG0 Z25\nG93\nG1 A6 F60\nG94\n" % reset
+            out = exportmod.shorten_a_rapids(text, self.LIMITS)
+            self.assertIn("G0 A365", out, reset)
+            self.assertIn("G1 A6 F60", out, reset)
+
+    def test_tool_length_offset_forgets_z(self):
+        text = "G0 Z15 A350\nG43.1 Z25\nG0 A5\n"  # la fraise reste à Z15
+        self.assertEqual(exportmod.shorten_a_rapids(text, self.LIMITS), text)
+
+    def test_widest_range_used(self):
+        """Le nombre de tours est cherché dans toute la plage (pas seulement ±1 tour)."""
+        text = "G0 Z25\nG0 A0\nG93\nG1 A1080 Z19 F10\nG94\nG0 Z25\nG0 A0\nG93\nG1 A710 Z19 F10\nG94\n"
+        out = exportmod.shorten_a_rapids(text, (-1080.0, 1080.0, 20.0))
+        self.assertIn("G1 A1070 Z19 F10", out)  # A0 -> A360 : la coupe tient dans la plage
 
 
 class TestSheetRotary(unittest.TestCase):
@@ -138,6 +164,11 @@ class TestSheetRotary(unittest.TestCase):
                      "right-hand rule about +X", "inverse time (G93)", "A range used: A2.865 .. A33.000",
                      "machine profile: A-720.000 .. A720.000", "3600 deg/min", "4-axis firmware"):
             self.assertIn(text, lines)
+
+    def test_g93_without_a_is_not_wrap(self):
+        a = exportmod.analyze_gcode("G21\nG90\nG0 Z25\nG0 A90\nG93\nG1 X1 F1\nG94\n")
+        lines = "\n".join(exportmod.rotary_setup_lines(_machine(), a))
+        self.assertIn("A positioned by rapid moves only", lines)
 
     def test_no_section_without_a(self):
         a = exportmod.analyze_gcode("G21\nG90\nG0 X1\n")
@@ -221,6 +252,12 @@ class TestProjectRotary(unittest.TestCase):
             rows = exportmod.export_summary(self.proj, self.res["analysis"], self.res["issues"])
             check = [r for r in rows if r[0] == "Material and collision check"][0]
             self.assertEqual(check[1], "done: no gouge or collision found (height map, 3 axes)")
+            # contrôle rotatif : rapide dans la matière noté seulement dans l'état, sans événement
+            hit = dict(clean, status=dict(clean["status"], rapids="collision"))
+            self.proj.last_check = lambda: hit
+            rows = exportmod.export_summary(self.proj, self.res["analysis"], self.res["issues"])
+            check = [r for r in rows if r[0] == "Material and collision check"][0]
+            self.assertEqual(check[2:4], ("error", {"n": 1}))
         finally:
             del self.proj.last_check
 
