@@ -5,7 +5,8 @@
   nœuds dans la vue, lecture (la matière s'enlève, A tourne), pause, recul par la barre, fin directe : même carte
   que le contrôle matière 4 axes ; fermeture : nœuds retirés, objets du document rendus visibles ;
 - ``rs-sim-figurine`` : figurine de l'utilisateur (copie) dans un brut rond R 25 x 100, finition 3D rotative avec
-  ébauche (passe radiale 2 mm) : préparation, images/s et plus longue pause en lecture (x100, Max), recul,
+  ébauche (passe radiale 2 mm), ouverte par « Simulation » (job à axe A) : préparation, images/s et plus longue
+  pause en lecture (x100, Max), recul, « Aller à la fin » (durée, pause) puis même carte que le contrôle matière,
   captures (``RS_SHOTS`` : dossier, sinon pas de capture) ; ``RS_MAX_SECONDS`` : durée de la lecture « Max ».
 
 Plafonds : pause ``RS_MAX_PAUSE`` s (0,25), images/s ``RS_MIN_FPS`` (20) ; un dépassement est un PROBLEM.
@@ -62,11 +63,11 @@ def _shot(name):
     G.log("  RS capture %s, %s" % (path, panel))
 
 
-def _open(scenario, proj):
+def _open(scenario, proj, command="CAM2027_RotarySimulation"):
     from cam2027.gui import shell
 
     t0 = time.time()
-    G.run_command(scenario, "CAM2027_RotarySimulation")
+    G.run_command(scenario, command)
     page = shell.inspector().page
     from cam2027.gui.rotarysim import RotarySimulationPage
 
@@ -192,7 +193,9 @@ def scenario_figurine(scenario, tmp):
         return
     G.log("  RS %s: G-code lines %d" % (scenario, len(ops[0].Gcode)))
     gaps = _Gaps()
-    page = _open(scenario, proj)
+    page = _open(scenario, proj, "CAM2027_Simulate")  # « Simulation » d'un job à axe A : la vue animée
+    if FreeCADGui.Control.activeDialog():
+        G.problem(scenario, "the FreeCAD simulator (no A axis) was opened on a rotary job")
     G.log("  RS %s: longest pause while preparing %.2f s, memory MB %s" % (
         scenario, gaps.worst, tuple(round(v) for v in f5._memory())))
     if page is None:
@@ -241,7 +244,30 @@ def scenario_figurine(scenario, tmp):
     if gaps.worst > MAX_PAUSE:
         G.problem(scenario, "seek back: interface paused %.2f s (> %.2f)" % (gaps.worst, MAX_PAUSE))
     _shot("rs-05-back")
+    gaps.reset()
+    t0 = time.time()
+    page.end_button.click()  # « Aller à la fin »
+    while page.player.done < page.player.count and time.time() - t0 < 3600:
+        _loop(0.2)
+    G.log("  RS %s: go to the end %.1f s (%d / %d), longest pause %.2f s" % (
+        scenario, time.time() - t0, page.player.done, page.player.count, gaps.worst))
+    if page.player.done != page.player.count:
+        G.problem(scenario, "go to the end did not finish in 1 h (%d / %d)" % (page.player.done, page.player.count))
+    if gaps.worst > MAX_PAUSE:
+        G.problem(scenario, "go to the end: interface paused %.2f s (> %.2f)" % (gaps.worst, MAX_PAUSE))
+    _shot("rs-06-end")
     gaps.timer.stop()
+    if page.player.done == page.player.count:
+        import numpy as np
+
+        t0 = time.time()
+        rep = proj.material_check()  # même pas de grille que la simulation (réglage du projet)
+        ref, got = proj.last_rotary, page.player.stock
+        same = np.array_equal(ref.r, got.r) and np.array_equal(ref.deep, got.deep)
+        G.log("  RS %s: material check %.1f s, same r and deep %s, rapids %d / %d, gouge max %.3f mm (%d cells)" % (
+            scenario, time.time() - t0, same, got.rapid_hits, ref.rapid_hits, rep["gouge_max"], rep["gouge_cells"]))
+        if not same or got.rapid_hits != ref.rapid_hits:
+            G.problem(scenario, "final map differs from the 4-axis material check")
     G.log("  RS %s: memory MB %s, snapshots %d" % (scenario, tuple(round(v) for v in f5._memory()),
                                                     len(page.player.snapshots)))
     shell.inspector().close_page()
