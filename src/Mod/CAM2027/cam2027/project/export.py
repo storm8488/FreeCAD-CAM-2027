@@ -12,6 +12,7 @@ lui-même.
 
 import datetime
 import contextlib
+import math
 import os
 import re
 
@@ -272,6 +273,144 @@ def tool_change_stops(gcode, z_zero=None):
     return "".join(out), stops
 
 
+#: marge au-dessus du rayon balayé pour raccourcir une rotation (rayon lu sur des arêtes échantillonnées)
+A_TURN_MARGIN_MM = 1.0
+
+
+def a_turn_limits(machine, job):
+    """``(A min, A max, Z sûr)`` pour raccourcir les rotations rapides de A (``a_turn_offsets``), ``None`` si le
+    profil ne le permet pas : axe A absent, centre ou plage inconnus, angle ramené à 0..360 par le firmware. Le Z
+    sûr est au-dessus du brut balayé autour de l'axe (et du mandrin s'il est renseigné)."""
+    from . import indexing
+
+    rot = machine.rotary
+    if not rot.present or rot.about != "X" or rot.center_offset_mm is None or rot.min_deg is None \
+            or rot.max_deg is None or rot.angle_mode == "wrap_360" or job is None or getattr(job, "Stock", None) is None:
+        return None
+    cy, cz = (float(v) for v in rot.center_offset_mm)
+    radius = indexing.stock_swept_radius(job, cy, cz)
+    if rot.chuck_diameter_mm:
+        radius = max(radius, 0.5 * float(rot.chuck_diameter_mm))
+    if radius <= 0.0:
+        return None
+    return float(rot.min_deg), float(rot.max_deg), cz + radius + A_TURN_MARGIN_MM
+
+
+def a_turn_offsets(moves, limits):
+    """Décalages (multiples de 360°) à ajouter aux A d'une suite de mouvements ``(rapide, A, Z pendant la
+    rotation ou None)`` : chaque rapide qui change A choisit l'angle équivalent le plus proche de l'angle courant
+    (une passe ou une opération ne revient plus à l'angle brut du dessin par un tour presque complet), et tous les
+    A qui suivent, jusqu'au prochain rapide qui change A, reçoivent le même décalage (même position de la pièce).
+    Une entrée ``None`` (retour machine, décalage, palpage, changement de repère) remet le décalage à zéro et
+    l'angle courant à inconnu : la suite est écrite comme dans le programme d'origine.
+
+    Le choix n'est fait qu'avec la fraise au-dessus du Z sûr, et si la suite décalée reste dans la plage A du
+    profil ; sinon le décalage courant est gardé : la rotation est alors exactement celle du programme d'origine."""
+    n = len(moves)
+    offsets = [0.0] * n
+    if limits is None or not n:
+        return offsets
+    a_min, a_max, clear_z = limits
+    # début de chaque bloc (rapide qui change A) et plage des A du bloc (jusqu'au bloc suivant ou à une remise à zéro)
+    starts, ends, prev = [], [], None
+    for i, m in enumerate(moves):
+        if m is None:
+            if len(ends) < len(starts):
+                ends.append(i)
+            prev = None
+            continue
+        rapid, a, _z = m
+        if rapid and prev is not None and abs(a - prev) > 1e-9:
+            if len(ends) < len(starts):
+                ends.append(i)
+            starts.append(i)
+        prev = a
+    ends += [n] * (len(starts) - len(ends))
+    span = {}
+    for i, j in zip(starts, ends):
+        block = [m[1] for m in moves[i:j] if m is not None]
+        span[i] = (min(block), max(block))
+    off, prev_out = 0.0, None
+    for i, m in enumerate(moves):
+        if m is None:
+            off, prev_out = 0.0, None
+            continue
+        _rapid, a, z = m
+        if i in span and z is not None and z > clear_z + 1e-6:
+            lo, hi = span[i]
+            k_lo = math.ceil((a_min - lo) / 360.0 - 1e-9)  # tours qui gardent tout le bloc dans la plage
+            k_hi = math.floor((a_max - hi) / 360.0 + 1e-9)
+            if k_lo <= k_hi:
+                off = 360.0 * min(max(round((prev_out - a) / 360.0), k_lo), k_hi)
+        offsets[i] = off
+        prev_out = a + off
+    return offsets
+
+
+_A_WORD = re.compile(r"(A\s*)([-+]?\d*\.?\d+)", re.IGNORECASE)
+#: G qui changent le repère ou la position de travail sans rapide suivi : décalage remis à zéro après eux
+_RESET_G = (10.0, 28.0, 30.0, 53.0, 92.0)
+
+
+def shorten_a_rapids(gcode, limits):
+    """G-code dont les rotations rapides de A vont à l'angle équivalent le plus proche (``a_turn_offsets``). Rien
+    n'est changé si ``limits`` est None, en G91, avec des mots A hors position de travail (G92, G10, G28, G30, G53)
+    ou du texte G-code après un commentaire : positions de A non suivies. Après un retour machine, un décalage, un
+    palpage ou un changement de repère (G54...), la suite reprend les angles du programme d'origine."""
+    if limits is None or not re.search(r"A\s*[-+]?\.?\d", gcode, re.IGNORECASE):
+        return gcode
+    lines = gcode.splitlines(True)
+    moves, where = [], []  # (rapide, A, Z pendant la rotation) ou None (remise à zéro), indice de ligne
+    motion, z = None, None
+    for idx, raw in enumerate(lines):
+        code = re.split(r"[(;]", raw, 1)[0]
+        if ("(" in raw or ";" in raw) and _COMMENT.sub("", raw.split(";")[0]).strip() != code.strip():
+            return gcode  # mots après ou dans un commentaire : non suivis
+        values, gs = {}, []
+        for letter, number in _WORD.findall(code):
+            letter = letter.upper()
+            if letter == "G":
+                gs.append(float(number))
+            else:
+                values[letter] = float(number)
+        z_new = values.get("Z", z)
+        reset = False
+        for g in gs:
+            if g in (0.0, 1.0, 2.0, 3.0):
+                motion = g
+            elif g == 91.0 or (g in _RESET_G and "A" in values):
+                return gcode
+            elif g in _RESET_G or 38.0 < g < 39.0 or 54.0 <= g < 60.0:
+                reset, z_new = True, None  # hauteur de travail et angle A inconnus ensuite
+            elif g in (43.1, 49.0):
+                z_new = None  # correction de longueur : Z de travail changé sans mouvement
+        if reset:
+            moves.append(None)
+            where.append(idx)
+        if "A" in values:
+            moves.append((motion == 0.0, values["A"], None if z is None or z_new is None else min(z, z_new)))
+            where.append(idx)
+        z = z_new
+    offsets = a_turn_offsets(moves, limits)
+    if not any(offsets):
+        return gcode
+    for m, off, idx in zip(moves, offsets, where):
+        if m is None or not off:
+            continue
+        raw = lines[idx]
+        head, sep, rest = raw.partition("(") if "(" in raw else raw.partition(";")
+        found = _A_WORD.search(head)
+        decimals = len(found.group(2).split(".")[1]) if "." in found.group(2) else 0
+        lines[idx] = head[:found.start(2)] + "%.*f" % (decimals, m[1] + off) + head[found.end(2):] + sep + rest
+    return "".join(lines)
+
+
+def shorten_sections(sections, machine, job):
+    """``shorten_a_rapids`` sur chaque section du postprocesseur (chaque fichier part d'un angle A inconnu)."""
+    limits = a_turn_limits(machine, job)
+    return [(name, shorten_a_rapids(gcode, limits)) for name, gcode in sections]
+
+
 def write_gcode(sections, path):
     """Écrit les sections dans ``path`` (plusieurs sections -> suffixes)."""
     written = []
@@ -346,6 +485,8 @@ def analyze_gcode(text):
     g93_arcs = 0  # arcs en G93 (non produits par CAM2027, non contrôlés)
     max_a_rate = 0.0  # vitesse angulaire maximale de A en G93 (deg/min)
     max_a_step = 0.0  # plus grand changement de A dans un seul mouvement de coupe (deg)
+    max_feed_g93 = 0.0  # vitesse réelle X/Y/Z des coupes G93 (mm/min) : distance XYZ × F
+    max_feed_z_g93 = 0.0  # vitesse réelle des plongées G93 (X et Y inchangés, mm/min)
     a_current = None
     relative = False  # G91 : positions inconnues (palpage relatif), hors enveloppe
     plane = "17"
@@ -433,6 +574,18 @@ def analyze_gcode(text):
                 g93_missing_f += 1
             if motion in ("G2", "G3"):
                 g93_arcs += 1
+            elif "F" in values and not not_position:
+                # F = 1 / durée (min) : la vitesse des axes linéaires est leur distance × F (G91 : distance écrite)
+                d = [values[a] - (0.0 if relative else pos[a]) for a in "XYZ"
+                     if a in values and (relative or pos[a] is not None)]
+                if relative:
+                    max_feed_g93 = max(max_feed_g93, sum(v * v for v in d) ** 0.5 * values["F"])
+                elif all(a not in values or pos[a] is not None for a in "XYZ"):
+                    max_feed_g93 = max(max_feed_g93, sum(v * v for v in d) ** 0.5 * values["F"])
+                    # plongée : X, Y et A inchangés (Z qui suit la surface pendant que A tourne n'en est pas une)
+                    if "Z" in values and all(a not in values or abs(values[a] - pos[a]) < 1e-6 for a in "XY") and (
+                            "A" not in values or (a_current is not None and abs(values["A"] - a_current) < 1e-6)):
+                        max_feed_z_g93 = max(max_feed_z_g93, abs(values["Z"] - pos["Z"]) * values["F"])
         if "A" in values:
             a_value = values["A"]
             if cutting:
@@ -509,6 +662,8 @@ a not in values or (pos[a] is not None and abs(values[a] - pos[a]) < 1e-6) for a
         "pauses": pauses,
         "max_feed": max_feed,
         "max_feed_z": max_feed_z,
+        "max_feed_g93": max_feed_g93,
+        "max_feed_z_g93": max_feed_z_g93,
         "spindle_speeds": sorted(spindle),
         "a_feed_lines": a_feed_lines,
         "a_positions": a_positions,
@@ -599,14 +754,26 @@ def verify(analysis, machine, stock_bounds=None):
         elif span[1] - span[0] > travel + 1e-6:
             issues.append(("error", Msg("{axis} envelope ({size:.2f} mm) exceeds travel ({travel:.2f} mm)",
                                         axis=axis, size=span[1] - span[0], travel=travel)))
+    g93_feed = analysis.get("max_feed_g93", 0.0)
     if machine.max_feed_xy_mm_min is None:
-        issues.append(("unverifiable", Msg("max feed unknown: F{f:.0f} not checked", f=analysis["max_feed"])))
-    elif analysis["max_feed"] > machine.max_feed_xy_mm_min:
-        issues.append(("error", Msg("feed F{f:.0f} exceeds machine maximum {m:.0f}", f=analysis["max_feed"],
-                                    m=machine.max_feed_xy_mm_min)))
+        if analysis["max_feed"] or not g93_feed:  # programme tout en G93 : pas de « F0 non vérifiée »
+            issues.append(("unverifiable", Msg("max feed unknown: F{f:.0f} not checked", f=analysis["max_feed"])))
+        if g93_feed:
+            issues.append(("unverifiable", Msg("max feed unknown: inverse-time (G93) moves up to {f:.0f} mm/min along X/Y/Z not checked",
+                                               f=g93_feed)))
+    else:
+        if analysis["max_feed"] > machine.max_feed_xy_mm_min:
+            issues.append(("error", Msg("feed F{f:.0f} exceeds machine maximum {m:.0f}", f=analysis["max_feed"],
+                                        m=machine.max_feed_xy_mm_min)))
+        if g93_feed > machine.max_feed_xy_mm_min + 1e-6:
+            issues.append(("error", Msg("inverse-time (G93) moves reach {f:.0f} mm/min along X/Y/Z, above the machine maximum {m:.0f}",
+                                        f=g93_feed, m=machine.max_feed_xy_mm_min)))
     if machine.max_feed_z_mm_min is not None and analysis.get("max_feed_z", 0.0) > machine.max_feed_z_mm_min:
         issues.append(("error", Msg("plunge feed F{f:.0f} exceeds machine Z maximum {m:.0f}", f=analysis["max_feed_z"],
                                     m=machine.max_feed_z_mm_min)))
+    if machine.max_feed_z_mm_min is not None and analysis.get("max_feed_z_g93", 0.0) > machine.max_feed_z_mm_min + 1e-6:
+        issues.append(("error", Msg("inverse-time (G93) plunges reach {f:.0f} mm/min, above the machine Z maximum {m:.0f}",
+                                    f=analysis["max_feed_z_g93"], m=machine.max_feed_z_mm_min)))
     if analysis["spindle_speeds"]:
         smax = max(analysis["spindle_speeds"])
         smin = min(s for s in analysis["spindle_speeds"] if s > 0) if any(s > 0 for s in analysis["spindle_speeds"]) else 0
@@ -778,10 +945,16 @@ def prep_sheet(project, sections, analysis, issues, out_paths):
         if axis in analysis["bbox"]:
             lo, hi = analysis["bbox"][axis]
             lines.append("- %s: %.3f .. %.3f" % (axis, lo, hi))
-    lines.append("- Max feed: F%.0f, spindle: %s, tool changes (M6): %d, pauses (M0): %d" % (
-        analysis["max_feed"], ", ".join("S%.0f" % s for s in analysis["spindle_speeds"]), analysis["tool_changes"],
+    g93_feed = analysis.get("max_feed_g93", 0.0)
+    feeds = ["F%.0f" % analysis["max_feed"]] if analysis["max_feed"] or not g93_feed else []  # pas de « F0 » en G93
+    if g93_feed:
+        feeds.append("inverse-time (G93) moves up to %.0f mm/min along X/Y/Z" % g93_feed)
+    lines.append("- Max feed: %s, spindle: %s, tool changes (M6): %d, pauses (M0): %d" % (
+        ", ".join(feeds),
+        ", ".join("S%.0f" % s for s in analysis["spindle_speeds"]), analysis["tool_changes"],
         analysis.get("pauses", 0)))
     lines.append("")
+    lines.extend(rotary_setup_lines(project.machine, analysis))
     lines.append("## Checks")
     lines.append("")
     if not issues:
@@ -794,6 +967,43 @@ def prep_sheet(project, sections, analysis, issues, out_paths):
         lines.append("Machine data still to fill in: %s" % ", ".join(missing))
     lines.append("")
     return "\n".join(lines)
+
+
+def rotary_setup_lines(machine, analysis):
+    """Section « A axis » de la fiche (programme avec des mots A sur une machine à axe A) : où sont Y0 / Z0, ce
+    qu'est A0, le sens, le mode d'avance, la plage et la vitesse de A face au profil, le firmware."""
+    rot = machine.rotary
+    if not rot.present or "A" not in analysis["axes"]:
+        return []
+    lines = ["## A axis", ""]
+    if rot.center_offset_mm is None:
+        lines.append("- A axis centre: not set in the machine profile")
+    else:
+        cy, cz = (float(v) for v in rot.center_offset_mm)
+        if abs(cy) < 1e-9 and abs(cz) < 1e-9:
+            lines.append("- Y0 and Z0 on the A axis (rotation centre of the machine profile)")
+        else:
+            lines.append("- A axis at Y %.3f, Z %.3f of the work coordinates (machine profile)" % (cy, cz))
+    lines.append("- A0: the part as modelled; an unrolled drawing has its Y0 on top (towards +Z)")
+    lines.append("- A positive direction: %s" % {
+        "right_hand": "right-hand rule about +X (A = angle)",
+        "left_hand": "left-hand rule about +X (A = -angle)"}.get(rot.positive_direction, "not set in the machine profile"))
+    if analysis.get("a_wrap_lines"):
+        lines.append("- Feed mode: moves with A in inverse time (G93), back to G94 afterwards")
+    else:
+        lines.append("- Feed mode: A positioned by rapid moves only (indexed 3+1)")
+    lo, hi = analysis["bbox"].get("A", (0.0, 0.0))
+    limits = ("A%.3f .. A%.3f" % (rot.min_deg, rot.max_deg) if rot.min_deg is not None and rot.max_deg is not None
+              else "not set")
+    lines.append("- A range used: A%.3f .. A%.3f (machine profile: %s)" % (lo, hi, limits))
+    if analysis.get("max_a_rate"):
+        lines.append("- A rotation while cutting: up to %.0f deg/min (machine profile: %s)" % (
+            analysis.get("max_a_rate", 0.0), ("%.0f deg/min" % rot.max_feed_deg_min) if rot.max_feed_deg_min
+            else "not set"))
+    if machine.controller == "grbl":
+        lines.append("- Firmware: a 4-axis firmware is required (standard GRBL 1.1 has no A axis)")
+    lines.append("")
+    return lines
 
 
 def timing_lines(project):
@@ -850,6 +1060,11 @@ def write_pdf(markdown_text, path, title=""):
     return path
 
 
+def _rapid_hit_only(last):
+    """Rapide dans la matière noté seulement dans l'état du contrôle (contrôle rotatif : aucun événement)."""
+    return not any(e[0] in ("rapid", "undrilled") for e in last["events"]) and last.get("status", {}).get("rapids") == "collision"
+
+
 def export_summary(project, analysis, issues):
     """Récapitulatif avant export : liste de ``(libellé, valeur, niveau, paramètres)``.
 
@@ -888,9 +1103,15 @@ def export_summary(project, analysis, issues):
     if last is None or last.get("fingerprint") != project._paths_fingerprint():
         rows.append(("Material and collision check", "not run for these toolpaths (Simulate > Material and collision check)",
                      "unverifiable"))
-    elif last["events"] or (last["gouge_max"] > last["tolerance"]):
+    elif last["events"] or (last["gouge_max"] > last["tolerance"]) or _rapid_hit_only(last):
         rows.append(("Material and collision check", "{n} problem(s) found", "error",
-                     {"n": len(last["events"]) + (1 if last["gouge_max"] > last["tolerance"] else 0)}))
+                     {"n": len(last["events"]) + (1 if last["gouge_max"] > last["tolerance"] else 0)
+                      + (1 if _rapid_hit_only(last) else 0)}))
+    elif last.get("rotary") is None:  # contrôle enregistré avant que sa portée le soit
+        rows.append(("Material and collision check", "done: no gouge or collision found", "ok"))
+    elif last["rotary"]:
+        rows.append(("Material and collision check", "done: no gouge or collision found (radius map around the A axis)",
+                     "ok"))
     else:
         rows.append(("Material and collision check", "done: no gouge or collision found (height map, 3 axes)", "ok"))
     return [r if len(r) == 4 else r + ({},) for r in rows]

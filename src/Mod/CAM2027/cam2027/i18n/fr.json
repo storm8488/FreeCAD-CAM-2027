@@ -2186,5 +2186,10 @@
   "indexed operations: {error}: centre the round stock on the A axis (Stock and fixture) or correct the A axis centre in the machine profile": "opérations indexées : {error} : centrez le brut rond sur l'axe A (Brut et montage) ou corrigez le centre de l'axe A dans le profil machine",
   "indexed operation A{angle:g}: stock roughing protects the part at A0 only: use 3D roughing or the adaptive at an index": "opération indexée A{angle:g} : l'ébauche dans le brut ne protège que la pièce à A0 : à un index, utilisez l'ébauche 3D ou l'adaptative",
   "indexed operations: {error}": "opérations indexées : {error}",
-  "indexed operations: the round stock is not along X (the A axis): use a round bar on the A axis in Stock and fixture": "opérations indexées : le brut rond n'est pas dans l'axe X (l'axe A) : choisissez une barre ronde sur l'axe A dans Brut et montage"
+  "indexed operations: the round stock is not along X (the A axis): use a round bar on the A axis in Stock and fixture": "opérations indexées : le brut rond n'est pas dans l'axe X (l'axe A) : choisissez une barre ronde sur l'axe A dans Brut et montage",
+  "max feed unknown: inverse-time (G93) moves up to {f:.0f} mm/min along X/Y/Z not checked": "avance maximale inconnue : mouvements en temps inverse (G93) jusqu'à {f:.0f} mm/min en X/Y/Z non vérifiés",
+  "inverse-time (G93) moves reach {f:.0f} mm/min along X/Y/Z, above the machine maximum {m:.0f}": "des mouvements en temps inverse (G93) atteignent {f:.0f} mm/min en X/Y/Z, au-delà du maximum machine {m:.0f}",
+  "inverse-time (G93) plunges reach {f:.0f} mm/min, above the machine Z maximum {m:.0f}": "des plongées en temps inverse (G93) atteignent {f:.0f} mm/min, au-delà du maximum Z de la machine {m:.0f}",
+  "done: no gouge or collision found": "fait : aucune entaille ni collision trouvée",
+  "done: no gouge or collision found (radius map around the A axis)": "fait : aucune entaille ni collision trouvée (carte de rayon autour de l'axe A)"
 }

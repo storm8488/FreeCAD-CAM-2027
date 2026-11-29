@@ -1122,7 +1122,7 @@ class Project(object):
                 "no_holder": col["no_holder"], "clamps_defined": col["clamps_defined"],
                 "not_run": [str(x) for x in col["not_run"]],
                 "gouge_max": report["gouge_max"], "gouge_at": list(report["gouge_at"]) if report["gouge_at"] else None,
-                "tolerance": report["tolerance"]}
+                "tolerance": report["tolerance"], "rotary": bool(report.get("rotary"))}
         if "MaterialCheck" not in self.info.PropertiesList:
             self.info.addProperty("App::PropertyString", "MaterialCheck", "CAM2027", "Last material / collision check (JSON)")
             self.info.setEditorMode("MaterialCheck", 1)
@@ -1567,6 +1567,7 @@ class Project(object):
         if indexing.refresh(self):
             self.doc.recompute()
         sections = exportmod.postprocess(job, post_processor, post_args)
+        sections = exportmod.shorten_sections(sections, self.machine, job)
         text = "\n".join(g for _n, g in sections)
         analysis = exportmod.analyze_gcode(text)
         issues = exportmod.verify(analysis, self.machine, self.stock_bounds()) + indexing.order_issues(self) \
@@ -1624,6 +1625,7 @@ class Project(object):
         if indexing.refresh(self):
             self.doc.recompute()
         sections = exportmod.postprocess(self.job, post_processor, post_args)
+        sections = exportmod.shorten_sections(sections, self.machine, self.job)
         text = "\n".join(g for _n, g in sections)
         analysis = exportmod.analyze_gcode(text)
         issues = exportmod.verify(analysis, self.machine, self.stock_bounds() if self.has_job else None) \
