@@ -63,6 +63,15 @@ class TestPocketPieces(unittest.TestCase):
         self.assertTrue(any(m[1] > 61 for m in mv if m[0] == "cut"))  # le petit morceau est usiné
         self.assertEqual((st["helix"], st["plunges"]), (1, 1))
 
+    def test_plunge_beside_slot_counted(self):
+        # [Astra] îlot (15,4)-(20,23) : trois plongées dont le centre est dans une saignée mais à plus d'un pas
+        # latéral de son axe (2,2 à 2,6 mm pour un pas de 1,5) prennent de la matière vierge : comptées
+        outer = Part.makePolygon([V(0, 0, 0), V(50, 0, 0), V(50, 30, 0), V(0, 30, 0), V(0, 0, 0)])
+        isl = Part.makePolygon([V(15, 4, 0), V(20, 4, 0), V(20, 23, 0), V(15, 23, 0), V(15, 4, 0)])
+        face = Part.Face(outer).cut(Part.Face(isl)).Faces[0]
+        mv, st = offsetpocket.pocket_moves(face, None, 0.0, -3.0, 3.0, 3.0, 1.5, 0.0, 3.0, 0.0)
+        self.assertEqual((st["helix"], st["plunges"]), (1, 4))
+
 
 class TestContourTabs(unittest.TestCase):
     """[C2-6] attaches gardées quand la rampe approche le périmètre, signalées quand il en manque."""

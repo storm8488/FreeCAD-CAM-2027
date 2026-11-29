@@ -152,7 +152,9 @@ def pocket_moves(region, floor, start, final, step_down, radius, step, leave, he
                     moves.append(("cut", s[0], s[1], z))
                     cuts.append((pos, s))
                 else:
-                    if not _near_cut(cuts, s, radius):  # plongée droite dans la matière : signalée
+                    # plongée droite dans la matière : signalée, sauf à moins d'un pas latéral d'une saignée
+                    # ouverte (même prise de matière qu'une passe normale)
+                    if not _near_cut(cuts, s, min(radius, step) + 1e-6):
                         stats["plunges"] += 1
                     moves.append(("link", s[0], s[1], z))
                     moves.append(("plunge", s[0], s[1], z))
