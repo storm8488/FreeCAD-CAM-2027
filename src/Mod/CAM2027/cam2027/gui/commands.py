@@ -857,6 +857,20 @@ class Simulate(_Base):
         FreeCADGui.runCommand(name)
 
 
+class RotarySimulation(_Base):
+    atelier = "cmd-simulate"
+    text = "4-axis simulation"
+    tooltip = "Animated simulation on round stock: the stock turns with A while the tool follows the program and removes the material"
+
+    def Activated(self):
+        proj = _need_project()
+        if proj is None:
+            return
+        from .rotarysim import open_rotary_simulation
+
+        open_rotary_simulation(proj)
+
+
 def a_axis_operations(proj):
     """Libellés des opérations du job qui utilisent l'axe A (4e axe continu, positionnement, opération indexée)."""
     from ..project import indexing, wrap
@@ -1305,6 +1319,7 @@ COMMANDS = [
     ("CAM2027_Compute", Compute),
     ("CAM2027_Export", Export),
     ("CAM2027_Simulate", Simulate),
+    ("CAM2027_RotarySimulation", RotarySimulation),
     ("CAM2027_MaterialCheck", MaterialCheck),
     ("CAM2027_Machine", Machine),
     ("CAM2027_Theme", Theme),
@@ -1335,7 +1350,7 @@ STAGE_MENUS = (
     ("Draw", aspirecmds.DRAWING_MENU),
     ("Machining", ["CAM2027_AddOperation", "CAM2027_BulkEdit", "Separator", "CAM2027_FlatDepth", "CAM2027_Inlay", "CAM2027_WrapEngrave",
                  "CAM2027_RotaryMachining", "CAM2027_ProjectOnPart", "CAM2027_Pattern", "CAM2027_Holes", "Separator", "CAM2027_Compute"] + aspirecmds.MACHINING_MENU),
-    ("Check and export", ["CAM2027_Simulate", "CAM2027_MaterialCheck", "Separator", "CAM2027_Export"] + aspirecmds.EXPORT_MENU),
+    ("Check and export", ["CAM2027_Simulate", "CAM2027_RotarySimulation", "CAM2027_MaterialCheck", "Separator", "CAM2027_Export"] + aspirecmds.EXPORT_MENU),
 )
 
 #: commandes FreeCAD gardées dans les barres du logiciel -> icône « Atelier » (même style que CAM2027)
