@@ -356,5 +356,85 @@ class TestTwoSidedReopen(_Case):
         self.assertEqual(len([k for k, r in proj.registry.items() if r["kind"] == twosided.REG_KIND]), 1)
 
 
+
+class TestTwoSidedStockChange(_Case):
+    """[18] brut de la face A changé après la mise en recto-verso : face B refaite, export bloqué si décalée."""
+
+    def test_side_b_follows_stock(self):
+        from cam2027.project import twosided
+        from cam2027.i18n import UserError
+
+        proj, lib, part = two_sided_project(self, xy=5.0)
+        twosided.enable(proj, "X")
+        proj.set_stock({"kind": "box_margins", "xy": 20.0, "z_top": 3.0, "z_bottom": 0.0})
+        js = twosided.jobs(proj)
+        a, b = js["A"].Stock.Shape.BoundBox, js["B"].Stock.Shape.BoundBox
+        self.assertLess(max(abs(u - v) for u, v in zip((a.XMin, a.XMax, a.YMin, a.YMax, a.ZMin, a.ZMax),
+                                                           (b.XMin, b.XMax, b.YMin, b.YMax, b.ZMin, b.ZMax))), 1e-6)
+        self.assertEqual(twosided.config(proj)["center"], [(a.XMin + a.XMax) / 2, (a.YMin + a.YMax) / 2,
+                                                           (a.ZMin + a.ZMax) / 2])
+        fb = [o for o in proj.doc.Objects if o.Name.endswith(twosided.FLIP_SUFFIX)][0].Shape.BoundBox
+        pb = part.Shape.BoundBox
+        self.assertAlmostEqual(fb.ZMin, a.ZMin + a.ZMax - pb.ZMax, places=6)  # 3..18 avec le nouveau brut
+        self.assertAlmostEqual(fb.ZMax, a.ZMin + a.ZMax - pb.ZMin, places=6)
+        self.assertEqual(twosided.disable_check(proj), [])
+        # face B courante : le brut se change sur la face A
+        twosided.set_side(proj, "B")
+        with self.assertRaises(UserError):
+            proj.set_stock({"kind": "box_margins", "xy": 10.0})
+        twosided.set_side(proj, "A")
+        # brut décalé par un autre chemin (ancien projet) : export refusé, plus deux fichiers sans message
+        asm, pre = self.tool(lib, "6 mm flat end mill")
+        proj.add_operation("millface", "Face A", asm, pre)
+        import cam2027.project.stock as stockmod
+
+        stockmod.set_stock(js["A"], {"kind": "box_margins", "xy": 8.0, "z_top": 1.0, "z_bottom": 0.0})
+        proj.doc.recompute()
+        self.assertTrue([lvl for lvl, _m in twosided.disable_check(proj) if lvl == "error"])
+        with self.assertRaises(UserError):
+            twosided.export(proj, os.path.join(self.tmp, "x.nc"))
+
+    def test_dowels_off_axis(self):
+        from cam2027.project import twosided
+
+        proj, lib, _part = two_sided_project(self, xy=15.0)
+        twosided.enable(proj, "X")
+        asm, pre = self.tool(lib, "6 mm flat end mill")
+        twosided.add_dowel_holes(proj, asm, pre)
+        self.assertEqual(twosided.disable_check(proj), [])
+        proj.set_stock({"kind": "box_margins", "xy": 15.0, "z_top": 1.0, "z_bottom": 0.0})
+        self.assertEqual(twosided.disable_check(proj), [])  # même brut : goujons toujours sur l'axe
+        proj.set_stock({"kind": "box", "length": 90.0, "width": 80.0, "height": 16.0, "origin": [-15.0, -15.0, 0.0]})
+        msgs = [m for lvl, m in twosided.disable_check(proj) if lvl == "error"]
+        self.assertTrue(any("dowel" in m for m in msgs), msgs)
+
+
+class TestFlipGrid(unittest.TestCase):
+    """[26] carte de la face A retournée : chaque colonne tombe exactement sous sa place en face B."""
+
+    def test_mirrored_grid(self):
+        from cam2027.project import sim, twosided
+
+        np = sim._np()
+        for axis in ("X", "Y"):
+            for W in (100.0, 100.3, 100.45):
+                b = {"xmin": 0.0, "ymin": 0.0, "xmax": W if axis == "Y" else 50.0,
+                     "ymax": W if axis == "X" else 50.0, "zmax": 20.0}
+                center = ((b["xmin"] + b["xmax"]) / 2, (b["ymin"] + b["ymax"]) / 2, 10.0)
+                za = sim.ZMap.from_bounds(b, 0.5)
+                zb = twosided.mirror_grid(sim.ZMap.from_bounds(b, 0.5), axis, center, za)
+                a = np.zeros((za.nx, za.ny))
+                if axis == "X":
+                    j = int(np.argmin(abs(za.ys - 5.0)))
+                    a[:, j] = 1
+                    jb = int(np.argmax(twosided.flip_grid(axis, a)[0]))
+                    self.assertAlmostEqual(zb.ys[jb], 2 * center[1] - za.ys[j], places=9, msg=W)
+                else:
+                    i = int(np.argmin(abs(za.xs - 5.0)))
+                    a[i, :] = 1
+                    ib = int(np.argmax(twosided.flip_grid(axis, a)[:, 0]))
+                    self.assertAlmostEqual(zb.xs[ib], 2 * center[0] - za.xs[i], places=9, msg=W)
+
+
 if __name__ == "__main__":
     unittest.main()

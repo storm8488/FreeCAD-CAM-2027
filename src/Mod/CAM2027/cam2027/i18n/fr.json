@@ -2159,5 +2159,8 @@
   "Bring the probe above the part before running the program: for a corner, about 10 mm inside both edges (within 5 mm); for a hole, inside the hole close to its centre. Each contact sets one axis of the work offset; the spindle is stopped.": "Amenez le palpeur au-dessus de la pièce avant de lancer le programme : pour un coin, à environ 10 mm des deux bords (à 5 mm près) ; pour un trou, dans le trou près de son centre. Chaque contact fixe un axe de l'origine pièce ; la broche est arrêtée.",
   "drawing X {lo:.2f}..{hi:.2f} mm (tool included) goes past the ends of the round stock X {a:.2f}..{b:.2f} mm: the tool cuts beyond the stock, on the chuck or tailstock side": "dessin X {lo:.2f}..{hi:.2f} mm (outil compris) au-delà des bouts du brut rond X {a:.2f}..{b:.2f} mm : l'outil coupe hors du brut, côté mandrin ou contre-pointe",
   "Dowel holes drilled from side A (they replace the previous ones).": "Trous de goujons percés depuis la face A (ils remplacent les précédents).",
-  "Two-sided machining unchanged.": "Recto-verso inchangé."
+  "Two-sided machining unchanged.": "Recto-verso inchangé.",
+  "two-sided: change the stock on side A (side B uses the same stock, turned over)": "recto-verso : changez le brut sur la face A (la face B reprend le même brut, retourné)",
+  "two-sided: side B was turned over about the centre of an older stock": "recto-verso : la face B a été retournée autour du centre d'un ancien brut",
+  "two-sided: the dowel holes are no longer on the flip axis (stock changed): add the dowel pins again": "recto-verso : les trous de goujons ne sont plus sur l'axe de retournement (brut changé) : ajoutez de nouveau les goujons"
 }

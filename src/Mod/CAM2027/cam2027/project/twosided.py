@@ -95,8 +95,29 @@ def flip_point(axis, center, p):
 
 
 def flip_grid(axis, array):
-    """Colonnes de la carte de hauteur après retournement (grille symétrique par rapport au centre du brut)."""
+    """Colonnes de la carte de hauteur après retournement (grille de la face B : ``mirror_grid``)."""
     return array[:, ::-1].copy() if axis == "X" else array[::-1, :].copy()
+
+
+def mirror_grid(zmap, axis, center, zmap_a):
+    """Grille de ``zmap`` (face B, mêmes cotes que ``zmap_a``) posée en miroir exact de celle de la face A autour
+    du centre du retournement : la colonne j de la face A tombe sur la colonne ny-1-j (``flip_grid``) même quand la
+    largeur du brut n'est pas un multiple de la résolution (la grille déborde alors d'une fraction de cellule
+    de l'autre côté du brut)."""
+    from . import sim
+
+    np = sim._np()
+    zmap.x0, zmap.y0 = mirror_origin(axis, center, zmap_a)
+    zmap.xs = zmap.x0 + (np.arange(zmap.nx) + 0.5) * zmap.res
+    zmap.ys = zmap.y0 + (np.arange(zmap.ny) + 0.5) * zmap.res
+    return zmap
+
+
+def mirror_origin(axis, center, zmap_a):
+    """Coin (x0, y0) de la grille de la face B, miroir de celle de ``zmap_a`` (voir ``mirror_grid``)."""
+    if axis == "X":
+        return zmap_a.x0, 2.0 * center[1] - zmap_a.y0 - zmap_a.ny * zmap_a.res
+    return 2.0 * center[0] - zmap_a.x0 - zmap_a.nx * zmap_a.res, zmap_a.y0
 
 
 def _flipped_copy(doc, source, axis, center):
@@ -415,11 +436,24 @@ def fail_foreign_ops(project):
 
 def resync(project):
     """Refait les copies retournées de la face B après une modification de la pièce de la face A ; une pièce
-    ajoutée à la face A (import dans un projet déjà recto-verso) entre aussi dans la pièce de la face B."""
+    ajoutée à la face A (import dans un projet déjà recto-verso) entre aussi dans la pièce de la face B. Brut de
+    la face A changé (dialogue Brut et montage, pièce agrandie) : centre du retournement et brut de la face B
+    refaits d'abord."""
+    from . import stock as stockmod
     from .operations import model_clone
 
     cfg = config(project)
     js = jobs(project)
+    project.doc.recompute()
+    center = _center_of(js["A"])
+    if max(abs(u - v) for u, v in zip(center, cfg["center"])) > 1e-9:
+        cfg["center"] = center
+        _save(project, cfg)
+    a, b = js["A"].Stock.Shape.BoundBox, js["B"].Stock.Shape.BoundBox
+    if max(abs(u - v) for u, v in zip((a.XMin, a.XMax, a.YMin, a.YMax, a.ZMin, a.ZMax),
+                                      (b.XMin, b.XMax, b.YMin, b.YMax, b.ZMin, b.ZMax))) > 1e-9:
+        stockmod.set_stock(js["B"], {"kind": "box", "length": a.XLength, "width": a.YLength, "height": a.ZLength,
+                                     "origin": [a.XMin, a.YMin, a.ZMin]})
     copies = [_flipped_copy(project.doc, s, cfg["axis"], cfg["center"]) for s in _sources(js["A"])]
     project.doc.recompute()
     missing = [c for c in copies if model_clone(js["B"], c) is c]
@@ -433,8 +467,29 @@ def resync(project):
     apply_display(project)
 
 
+def _center_of(job):
+    from . import stock as stockmod
+
+    sb = stockmod.stock_bounds(job)
+    return [(sb["xmin"] + sb["xmax"]) / 2.0, (sb["ymin"] + sb["ymax"]) / 2.0, (sb["zmin"] + sb["zmax"]) / 2.0]
+
+
+def set_stock(project, spec):
+    """Brut d'un projet recto-verso : posé sur la face A, puis la face B refaite dessus (centre du retournement,
+    pièce retournée, même brut). Refusé sur la face B (son brut est celui de la face A) et pour un brut rond."""
+    from . import stock as stockmod
+
+    if current_side(project) != "A":
+        raise UserError("two-sided: change the stock on side A (side B uses the same stock, turned over)")
+    if spec.get("kind", "box_margins") not in ("box", "box_margins"):
+        raise UserError("two-sided machining needs box stock (round stock is for the 4th axis)")
+    out = stockmod.set_stock(jobs(project)["A"], spec)
+    resync(project)
+    return out
+
+
 def disable_check(project):
-    """Messages si la face B ne correspond plus à la face A (brut modifié depuis)."""
+    """Messages si la face B ne correspond plus à la face A (brut modifié depuis, goujons hors de l'axe)."""
     cfg = config(project)
     if not cfg:
         return []
@@ -444,6 +499,14 @@ def disable_check(project):
     if max(abs(a.XMin - b.XMin), abs(a.XMax - b.XMax), abs(a.YMin - b.YMin), abs(a.YMax - b.YMax),
            abs(a.ZMin - b.ZMin), abs(a.ZMax - b.ZMax)) > 1e-6:
         issues.append(("error", Msg("two-sided: the stock of side B differs from the stock of side A")))
+    center = _center_of(js["A"])
+    if max(abs(u - v) for u, v in zip(center, cfg["center"])) > 1e-6:
+        issues.append(("error", Msg("two-sided: side B was turned over about the centre of an older stock")))
+    reg = cfg.get("registration") or {}
+    if reg.get("kind") == "dowels":
+        k = 1 if cfg["axis"] == "X" else 0
+        if any(abs(p[k] - center[k]) > 1e-6 for p in reg.get("positions") or []):
+            issues.append(("error", Msg("two-sided: the dowel holes are no longer on the flip axis (stock changed): add the dowel pins again")))
     return issues
 
 
@@ -577,7 +640,8 @@ def material_check(project, resolution=None, tolerance=0.02):
         zmap_a, heights_a = project.last_zmap, project.last_heights
         reports["A"] = rep_a
         project.info.Job = js["B"]
-        zmap_b = sim.ZMap.from_bounds(project.stock_bounds(), zmap_a.res)
+        zmap_b = mirror_grid(sim.ZMap.from_bounds(project.stock_bounds(), zmap_a.res), cfg["axis"], cfg["center"],
+                             zmap_a)
         flipped = flip_grid(cfg["axis"], zmap_a.top)
         zmin, zmax = js["B"].Stock.Shape.BoundBox.ZMin, js["B"].Stock.Shape.BoundBox.ZMax
         through = flipped <= zmin + 1e-6  # face A usinée jusqu'en bas : plus rien dans la colonne
@@ -792,6 +856,7 @@ def side_b_sim_stock(project, resolution=None, max_vertices=SIM_MAX_VERTICES):
     zmap_a = side_a_zmap(project, resolution)
     bottom = side_b_bottom(project, zmap_a)
     sb = jobs(project)["B"].Stock.Shape.BoundBox
+    cfg = config(project)
     if not np.any(bottom > sb.ZMin + 1e-6):  # rien d'enlevé : le brut plein est le bon
         return {"shape": jobs(project)["B"].Stock.Shape.copy(), "cell": zmap_a.res, "triangles": 12,
                 "bottom": bottom, "zmap_A": zmap_a}
@@ -801,8 +866,10 @@ def side_b_sim_stock(project, resolution=None, max_vertices=SIM_MAX_VERTICES):
     while True:
         coarse = coarse_bottom(bottom, k)
         step = k * zmap_a.res
-        xe = np.minimum(zmap_a.x0 + np.arange(coarse.shape[0] + 1) * step, sb.XMax)
-        ye = np.minimum(zmap_a.y0 + np.arange(coarse.shape[1] + 1) * step, sb.YMax)
+        # colonnes de la face B : grille de la face A en miroir (``mirror_grid``), bornée au brut des deux côtés
+        x0, y0 = mirror_origin(cfg["axis"], cfg["center"], zmap_a)
+        xe = np.clip(x0 + np.arange(coarse.shape[0] + 1) * step, sb.XMin, sb.XMax)
+        ye = np.clip(y0 + np.arange(coarse.shape[1] + 1) * step, sb.YMin, sb.YMax)
         tris = column_triangles(coarse, xe, ye, sb.ZMax)
         if len(tris) <= budget:
             break
@@ -832,6 +899,9 @@ def export(project, path, **kwargs):
     sides = [side for side in ("A", "B") if list(js[side].Operations.Group)]
     if not sides:
         raise UserError("no operation to export")
+    for level, msg in disable_check(project):  # face B qui ne correspond plus à la face A : jamais exportée
+        if level == "error":
+            raise UserError(msg.template, **msg.params)
     bad = foreign_base_ops(project)
     if bad:  # jamais exportée : son parcours usine la pièce de l'autre face
         msg = foreign_message(*bad[0])

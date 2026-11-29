@@ -419,6 +419,8 @@ class Project(object):
         return opsmod.model_clone(self.job, target)
 
     def set_stock(self, spec):
+        if twosided.is_two_sided(self):  # face B refaite sur le nouveau brut (centre du retournement compris)
+            return twosided.set_stock(self, spec)
         return stockmod.set_stock(self.job, spec)
 
     def stock_bounds(self):
