@@ -38,6 +38,36 @@ class _Env(object):
         return False
 
 
+class TestTessellateByPieces(unittest.TestCase):
+    def test_pieces_give_the_same_triangles(self):
+        """Triangulation par morceaux de ``TESSELLATE_FACES`` faces (la main revient à l'interface entre deux) :
+        mêmes triangles, même ordre, qu'en un appel ; surface de maillage (composé de blocs) et solide percé."""
+        import numpy as np
+        from cam2027.project import importers, scallop
+
+        def whole(shape):
+            v, f = shape.tessellate(0.01)
+            return np.array([(p.x, p.y, p.z) for p in v])[np.array(f, dtype=np.int64)]
+
+        sphere = Part.makeSphere(20.0)
+        pts, tris = sphere.tessellate(0.05)
+        saved = importers.MESH_SURFACE_CHUNK
+        importers.MESH_SURFACE_CHUNK = 700
+        try:
+            mesh_surface = importers._surface_from_topology(pts, tris, 0.05)
+        finally:
+            importers.MESH_SURFACE_CHUNK = saved
+        solid = Part.makeBox(100, 100, 20)
+        holes = [Part.makeCylinder(1.5 + 0.05 * j, 30, V(4 + 6 * i, 4 + 6 * j, -5)) for i in range(16) for j in range(16)]
+        solid = solid.cut(Part.makeCompound(holes))
+        self.assertGreater(len(mesh_surface.childShapes()), 2)
+        self.assertGreater(len(solid.Faces), scallop.TESSELLATE_FACES)
+        for shape in (mesh_surface, solid):
+            ref = whole(shape.copy())
+            got = scallop.triangles([shape.copy()], 0.01)
+            np.testing.assert_array_equal(ref, got)
+
+
 class TestScallopDropWorker(unittest.TestCase):
     def test_worker_heights_equal_direct_ones(self):
         """Boule et torique, avec surépaisseur : hauteurs du processus identiques bit à bit à l'appel direct."""

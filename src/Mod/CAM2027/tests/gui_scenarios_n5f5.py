@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 
@@ -31,6 +32,17 @@ MAX_PAUSE = float(os.environ.get("F5_MAX_PAUSE", "1.0"))
 STOP_AFTER = float(os.environ.get("F5_STOP_AFTER", "4.0"))
 #: délai maximal entre « Arrêter le calcul » et la fin du calcul
 MAX_STOP_DELAY = float(os.environ.get("F5_MAX_STOP_DELAY", "1.5"))
+#: réglages de la figurine (crête, intervalle d'échantillonnage) : aux réglages par défaut, plus de 25 min
+FIG_SCALLOP = float(os.environ.get("F5_FIG_SCALLOP", "0.1"))
+FIG_SAMPLE = float(os.environ.get("F5_FIG_SAMPLE", "0.5"))
+#: journal écrit au fil du calcul (lisible même si le banc est arrêté)
+LOG = os.environ.get("F5_LOG")
+
+
+def note(msg):
+    if LOG:
+        with open(LOG, "a", encoding="utf-8") as fp:
+            fp.write("%s %s\n" % (time.strftime("%H:%M:%S"), msg))
 
 _SAMPLER = r"""
 import ctypes, ctypes.wintypes as w, os, sys, time
@@ -114,6 +126,8 @@ class _Gaps(object):
         gap = now - self.last
         if gap > 0.3:
             self.pauses.append((round(gap, 2), self.stages.current))
+            if gap > 1.0:
+                note("pause %.2f s in %s" % (gap, self.stages.current))
         if gap > self.worst[0]:
             self.worst = (gap, self.stages.current)
         self.last = now
@@ -122,7 +136,7 @@ class _Gaps(object):
 class _Stages(object):
     """Durée des étapes du calcul (fonctions de ``scallop`` enveloppées le temps de la mesure)."""
 
-    NAMES = ("make_stl", "geodesic", "iso_lines", "_cover", "_ridge_lines", "order_passes", "moves_for",
+    NAMES = ("make_stl", "triangles", "geodesic", "iso_lines", "_cover", "_ridge_lines", "order_passes", "moves_for",
              "refine_steep", "path_commands", "compute_passes")
 
     def __init__(self):
@@ -140,8 +154,11 @@ class _Stages(object):
                 try:
                     return fn(*a, **k)
                 finally:
-                    self.total[name] = self.total.get(name, 0.0) + time.time() - t
+                    dt = time.time() - t
+                    self.total[name] = self.total.get(name, 0.0) + dt
                     self.current = prev
+                    if dt > 1.0:
+                        note("stage %s %.1f s" % (name, dt))
             return inner
 
         for name in self.NAMES:
@@ -149,12 +166,50 @@ class _Stages(object):
             if fn is not None:
                 self.saved.append((scallop, name, fn))
                 setattr(scallop, name, wrap(fn, name))
-        drop = scallop.Surface.drop
-        self.saved.append((scallop.Surface, "drop", drop))
-        scallop.Surface.drop = wrap(drop, "drop")
+        for owner, name in ((scallop.Surface, "drop"), (scallop.ObjectScallop, "opExecute")):
+            fn = owner.__dict__[name]
+            self.saved.append((owner, name, fn))
+            setattr(owner, name, wrap(fn, name))
+        self._watch = True
+        threading.Thread(target=self._watchdog, daemon=True).start()
+        import gc
+
+        self._gc_t = 0.0
+        gc.callbacks.append(self._gc)
         return self
 
+    def _gc(self, phase, info):
+        """Ramassage des cycles de Python : long sur un gros processus (tient le verrou de Python)."""
+        if phase == "start":
+            self._gc_t = time.time()
+        elif time.time() - self._gc_t > 0.5:
+            note("gc generation %s %.2f s in %s (%s collected)" % (info.get("generation"), time.time() - self._gc_t,
+                                                                  self.current, info.get("collected")))
+
+    def _watchdog(self):
+        """Pause longue pendant du Python (le fil obtient la main) : pile du fil principal, une fois par lieu."""
+        main = threading.main_thread().ident
+        seen = set()
+        while self._watch:
+            time.sleep(0.5)
+            gaps = getattr(self, "gaps", None)
+            if gaps is None or time.time() - gaps.last < 2.0:
+                continue
+            frame = sys._current_frames().get(main)
+            where = []
+            while frame is not None and len(where) < 6:
+                where.append("%s:%d" % (frame.f_code.co_name, frame.f_lineno))
+                frame = frame.f_back
+            key = tuple(where[:3])
+            if key not in seen:
+                seen.add(key)
+                note("in pause (%s): %s" % (self.current, " < ".join(where)))
+
     def __exit__(self, *_exc):
+        self._watch = False
+        import gc
+
+        gc.callbacks.remove(self._gc)
         for owner, name, fn in self.saved:
             setattr(owner, name, fn)
         return False
@@ -190,8 +245,9 @@ def measure_compute(scenario, proj, stop_after=None):
     def click_stop():
         dlg = QtWidgets.QApplication.activeModalWidget()
         seen["stop_at"] = time.time()
-        if isinstance(dlg, QtWidgets.QProgressDialog):
-            dlg.cancel()
+        button = dlg.findChild(QtWidgets.QPushButton) if isinstance(dlg, QtWidgets.QProgressDialog) else None
+        if button is not None:
+            button.click()  # comme l'utilisateur (``QProgressDialog.cancel`` n'émet pas ``canceled``)
         else:
             seen["no_dialog"] = repr(dlg)
 
@@ -201,7 +257,7 @@ def measure_compute(scenario, proj, stop_after=None):
     before = _memory()
     stages = _Stages()
     with stages:
-        gaps = _Gaps(stages)
+        gaps = stages.gaps = _Gaps(stages)
         if stop_after is not None:
             QtCore.QTimer.singleShot(int(stop_after * 1000), click_stop)
         with _Sampler() as mem:
@@ -214,6 +270,10 @@ def measure_compute(scenario, proj, stop_after=None):
     after = _memory()
     seen.update(seconds=seen["end"] - t0, worst=gaps.worst, pauses=gaps.pauses, stages=stages.total,
                 before=before, peak=mem.peak, after=after)
+    from cam2027.project import operations
+
+    note("%s compute %.1f s worst %s, stops raised at %s" % (scenario, seen["seconds"], gaps.worst,
+                                                           operations.GUI_STATS["stops"][-8:]))
     G.log("  F5 %s: compute %.1f s, longest pause %.2f s in %s, pauses > 0.3 s: %s" % (
         scenario, seen["seconds"], gaps.worst[0], gaps.worst[1], gaps.pauses[:12]))
     G.log("  F5 %s: stages %s" % (scenario, {k: round(v, 2) for k, v in sorted(stages.total.items())}))
@@ -269,10 +329,23 @@ def _figurine_project(scenario, tmp):
     return _add_scallop(scenario)
 
 
+def _light(proj, ops):
+    base = proj.base_operation(ops[0])
+    base.ScallopHeight = FIG_SCALLOP
+    base.SampleInterval = FIG_SAMPLE
+    G.log("  F5 figurine: scallop %s, sample %s, tool %s" % (FIG_SCALLOP, FIG_SAMPLE, base.ToolController.Label))
+
+
 def scenario_figurine(scenario, tmp):
     proj, ops = _figurine_project(scenario, tmp)
     if not ops:
         return
+    _light(proj, ops)
+    shape = proj.job.Model.Group[0].Shape
+    kids = shape.childShapes()
+    G.log("  F5 %s: model shape %s, %d children (%s)" % (scenario, shape.ShapeType, len(kids),
+                                                       kids[0].ShapeType if kids else None))
+    del shape, kids
     seen = measure_compute(scenario, proj)
     op = proj.base_operation(ops[0])
     G.log("  F5 %s: state %s, path %s" % (scenario, proj.operation_state(ops[0]), fingerprint(op)))
@@ -286,6 +359,7 @@ def scenario_stop(scenario, tmp):
     proj, ops = _figurine_project(scenario, tmp)
     if not ops:
         return
+    _light(proj, ops)
     seen = measure_compute(scenario, proj, stop_after=STOP_AFTER)
     if "stop_at" not in seen or "no_dialog" in seen:
         G.problem(scenario, "Stop the computation not clicked (%s)" % seen.get("no_dialog", "timer never fired"))

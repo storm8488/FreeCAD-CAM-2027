@@ -103,16 +103,49 @@ def make_cutter(diameter, corner_radius, length, leave=0.0):
     return scallop_drop.cutter_from(ocl_module(), float(diameter) + 2.0 * leave, float(corner_radius) + leave, length)
 
 
+#: faces triangulées d'un seul appel au plus : la surface de la figurine (578 258 faces) l'était d'un bloc, 96 s
+#: sans rendre la main à l'interface ; par 250 faces, 0,15 s au plus (mesuré : mêmes triangles, dans le même ordre)
+TESSELLATE_FACES = 250
+
+
+def _pieces(shape):
+    """Morceaux de ``shape`` à trianguler un par un, dans l'ordre de ses faces."""
+    import Part
+
+    if shape.isNull():
+        return
+    blocks = [shape]
+    if shape.ShapeType == "Compound":
+        # surface d'un maillage : composé de blocs, eux-mêmes composés de faces (une à une : 578 258 appels)
+        children = shape.childShapes()
+        if any(c.ShapeType == "Compound" for c in children):
+            blocks = children
+        del children
+    # chaque bloc lâché dès qu'il est fait : les 145 blocs de la figurine libérés d'un coup à la fin, 18 à 30 s
+    # sans rendre la main (mesuré) ; un par un, 0,2 s au plus
+    blocks.reverse()
+    while blocks:
+        block = blocks.pop()
+        faces = block.Faces
+        if len(faces) <= TESSELLATE_FACES:
+            yield block
+        else:
+            for k in range(0, len(faces), TESSELLATE_FACES):
+                yield Part.makeCompound(faces[k:k + TESSELLATE_FACES])
+        del block, faces
+
+
 def triangles(shapes, deflection):
     """Triangles des formes (tableau (n, 3, 3)), dans l'ordre de ``make_stl``."""
     np = _np()
     parts = []
     for shape in shapes:
-        verts, facets = shape.tessellate(deflection)
-        if facets:
-            parts.append(np.array([(v.x, v.y, v.z) for v in verts], dtype=float)[np.array(facets, dtype=np.int64)])
-        del verts, facets
-        keep_gui_alive()
+        for piece in _pieces(shape):
+            verts, facets = piece.tessellate(deflection)
+            if facets:
+                parts.append(np.array([(v.x, v.y, v.z) for v in verts], dtype=float)[np.array(facets, dtype=np.int64)])
+            del piece, verts, facets
+            keep_gui_alive()
     if not parts:  # OpenCamLib sur une surface vide : « KDTree::build_node() called with tris->size()==0 », plantage (T3)
         raise UserError("3D finishing: the model gives no triangle to follow (empty or degenerate shape)")
     return np.concatenate(parts) if len(parts) > 1 else parts[0]
