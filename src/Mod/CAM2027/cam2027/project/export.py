@@ -131,12 +131,22 @@ def _post_arguments_guard(job):
 
 def postprocess(job, post_name=None, post_args=None):
     """Retourne la liste ``[(nom_section, gcode), ...]`` produite par le postprocesseur."""
-    from Path.Post.Processor import PostProcessorFactory
-
+    previous = (job.PostProcessor, job.PostProcessorArgs)
     if post_name:
         job.PostProcessor = post_name
     if post_args is not None:
         job.PostProcessorArgs = post_args
+    try:
+        return _postprocess(job)
+    except BaseException:  # post ou arguments refusés : le job (donc le projet enregistré) garde les anciens
+        if (job.PostProcessor, job.PostProcessorArgs) != previous:
+            job.PostProcessor, job.PostProcessorArgs = previous
+        raise
+
+
+def _postprocess(job):
+    from Path.Post.Processor import PostProcessorFactory
+
     if not job.PostProcessor:
         raise UserError("no post-processor selected")
     _forget_closed_jobs()
@@ -413,7 +423,9 @@ def analyze_gcode(text):
         if fs and not inverse_time:  # en G93, F n'est pas une vitesse en mm/min
             max_feed = max(max_feed, max(fs))
             feed = fs[-1]
-        if motion == "G1" and "Z" in values and "X" not in values and "Y" not in values and feed and not inverse_time                 and not relative and not not_position:
+        if motion == "G1" and "Z" in values and feed and not inverse_time and not relative and not not_position and all(
+a not in values or (pos[a] is not None and abs(values[a] - pos[a]) < 1e-6) for a in "XY"):
+            # plongée : X et Y absents ou répétés (le post grbl écrit « G1 X82.121 Y62.121 Z6 F600 »)
             max_feed_z = max(max_feed_z, feed)
         del fs[:]
         for axis in "XYZ":
