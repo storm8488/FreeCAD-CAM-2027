@@ -337,7 +337,9 @@ def _surface_from_topology(points, facets, tolerance):
         shape.makeShapeFromMesh(([points[i] for i in used.tolist()], [tuple(f) for f in local.reshape(-1, 3).tolist()]),
                                 tolerance, False)
         parts.append(shape)
-    return Part.makeCompound(parts)
+    # ``Part.Compound`` : sans carte des éléments (``Part.makeCompound`` en construisait une (208 000 entrées
+    # pour 60 000 faces), recopiée à chaque affectation de la forme : secondes d'interface figée)
+    return Part.Compound(parts)
 
 
 def mesh_to_surface(doc, mesh_obj, tolerance=0.05):
@@ -359,6 +361,43 @@ def mesh_to_surface(doc, mesh_obj, tolerance=0.05):
     obj.Label = name
     doc.recompute()
     return obj
+
+
+def surface_clone(src):
+    """Clone de pièce du job pour une surface 3D (comme ``Job.createModelResourceClone``) sans recopier ses faces.
+    Le clone Draft (même objet, même Proxy) est construit ici : ``Draft.clone`` différait une mise en forme qui
+    listait deux fois les 578 000 faces (2,5 s d'interface figée) et son recalcul les recopiait en reconstruisant
+    leur carte des éléments. Le clone reçoit la forme de la surface telle quelle (mêmes faces, partagées) et n'est
+    pas à recalculer ; il suit ensuite la surface comme un clone Draft ordinaire."""
+    import Part
+    from draftobjects.clone import Clone
+
+    clone = src.Document.addObject("Part::FeaturePython", "Clone")
+    clone.addExtension("Part::AttachExtensionPython")
+    Clone(clone)
+    clone.Objects = [src]
+    clone.Label = "Model-%s" % src.Label
+    clone.addProperty("App::PropertyString", "PathResource")
+    clone.PathResource = "Model"
+    if clone.ViewObject:
+        import Path.Base.Gui.IconViewProvider
+
+        Path.Base.Gui.IconViewProvider.Attach(clone.ViewObject, "BaseGeometry")
+        clone.ViewObject.Visibility = False  # avant la forme : sinon elle est triangulée pour la vue
+        clone.ViewObject.Transparency = 80
+    # comme le recalcul du clone (``Part.getShape``), sans carte des éléments : ``src.Shape`` en reconstruisait
+    # une à l'affectation (forme marquée par la surface) ; place aussi le clone comme la surface
+    clone.Shape = Part.getShape(src, noElementMap=True)
+    clone.Proxy.props_changed_clear()
+    clone.purgeTouched()
+    if FreeCAD.GuiUp:
+        import FreeCADGui
+
+        # ``Draft.clone`` sélectionnait le clone (« Ajouter une opération » part de la sélection) : la sélection
+        # d'avant ne doit pas rester ; sélectionner les 578 000 faces figeait l'interface 2,4 s, sans sélection
+        # l'opération prend toute la pièce
+        FreeCADGui.Selection.clearSelection()
+    return clone
 
 
 def is_mesh_surface(obj):
