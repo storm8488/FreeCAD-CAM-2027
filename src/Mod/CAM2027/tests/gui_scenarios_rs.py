@@ -253,8 +253,8 @@ def scenario_figurine(scenario, tmp):
         scenario, time.time() - t0, page.player.done, page.player.count, gaps.worst))
     if page.player.done != page.player.count:
         G.problem(scenario, "go to the end did not finish in 1 h (%d / %d)" % (page.player.done, page.player.count))
-    if gaps.worst > MAX_PAUSE:
-        G.problem(scenario, "go to the end: interface paused %.2f s (> %.2f)" % (gaps.worst, MAX_PAUSE))
+    if gaps.worst > f5.MAX_PAUSE:  # « aussi vite que le calcul » : même plafond que le contrôle matière
+        G.problem(scenario, "go to the end: interface paused %.2f s (> %.2f)" % (gaps.worst, f5.MAX_PAUSE))
     _shot("rs-06-end")
     gaps.timer.stop()
     if page.player.done == page.player.count:
