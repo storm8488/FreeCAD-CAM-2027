@@ -374,7 +374,7 @@ def scenario_orphan_widgets(scenario, files):
         return
     gc.collect()
     steps = []
-    for kind in ("profile", "pocket2d", "pocket", "adaptive", "millface"):
+    for kind in ("profile", "pocket2d", "pocket", "adaptive", "millface", "scallop"):
         b3._add(scenario, kind)
         steps.append("add %s" % kind)
         G.pump(0.1)
@@ -400,7 +400,7 @@ def scenario_orphan_widgets(scenario, files):
             G.problem(scenario, "N4 %s: Python-owned widgets left for the garbage collector to destroy: %s" % (
                 label, widgets))
     hidden = [w for w in QtWidgets.QApplication.topLevelWidgets() if not w.isVisible()
-              and isinstance(w, (QtWidgets.QAbstractSpinBox, QtWidgets.QLineEdit))]
+              and isinstance(w, (QtWidgets.QAbstractSpinBox, QtWidgets.QLineEdit, QtWidgets.QComboBox))]
     if hidden:
         G.problem(scenario, "N4 hidden parentless input widgets: %s" % sorted(type(w).__name__ for w in hidden))
     FreeCAD.closeDocument(proj.doc.Name)

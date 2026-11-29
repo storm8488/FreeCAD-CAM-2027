@@ -265,7 +265,7 @@ class LimitChoice(Block):
         # valeur de la limite (BoundBox / BoundaryShape) : liste cachée tenue en phase avec les boutons radio
         self.bound_combo = None
         if self.bound_prop is not None:
-            self.bound_combo = QtWidgets.QComboBox()
+            self.bound_combo = QtWidgets.QComboBox(self)  # parent : jamais posée dans le cas BoundBox
             for c in self._bound_choices:
                 self.bound_combo.addItem(tr(c), c)
             if bound_value in self._bound_choices:
