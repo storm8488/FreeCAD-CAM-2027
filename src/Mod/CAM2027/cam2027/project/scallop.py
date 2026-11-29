@@ -23,10 +23,12 @@ Fraises : boule et torique. La surépaisseur est un décalage normal (fraise de 
 """
 
 import math
+import os
 
 import Path.Op.Base as PathOp
 
 from ..i18n import Msg, UserError
+from . import scallop_drop
 
 KIND = "scallop"
 DEFAULT_SCALLOP = 0.02
@@ -98,35 +100,162 @@ def make_stl(shapes, deflection):
 
 def make_cutter(diameter, corner_radius, length, leave=0.0):
     """Fraise OpenCamLib ; ``leave`` : surépaisseur (fraise grossie, pointe à abaisser de ``leave``)."""
-    ocl = ocl_module()
-    d = float(diameter) + 2.0 * leave
-    r = float(corner_radius) + leave
-    if r >= d / 2.0 - 1e-9:
-        return ocl.BallCutter(d, length)
-    return ocl.BullCutter(d, r, length)
+    return scallop_drop.cutter_from(ocl_module(), float(diameter) + 2.0 * leave, float(corner_radius) + leave, length)
+
+
+def triangles(shapes, deflection):
+    """Triangles des formes (tableau (n, 3, 3)), dans l'ordre de ``make_stl``."""
+    np = _np()
+    parts = []
+    for shape in shapes:
+        verts, facets = shape.tessellate(deflection)
+        if facets:
+            parts.append(np.array([(v.x, v.y, v.z) for v in verts], dtype=float)[np.array(facets, dtype=np.int64)])
+        del verts, facets
+        keep_gui_alive()
+    if not parts:  # OpenCamLib sur une surface vide : « KDTree::build_node() called with tris->size()==0 », plantage (T3)
+        raise UserError("3D finishing: the model gives no triangle to follow (empty or degenerate shape)")
+    return np.concatenate(parts) if len(parts) > 1 else parts[0]
+
+
+def keep_gui_alive():
+    from . import operations
+
+    operations.keep_gui_alive()
+
+
+#: hauteurs de pointe dans un processus à part (``scallop_drop``) : ``1`` toujours, ``0`` jamais ; sinon dans
+#: l'interface seulement (en console, rien à garder vivant)
+ENV_WORKER = "CAM2027_SCALLOP_WORKER"
+
+
+class _DropWorker(object):
+    """Processus ``scallop_drop`` : triangles reçus une fois, puis un lot de points par ``drop``."""
+
+    def __init__(self, tris, d, r, length):
+        import subprocess
+        import tempfile
+
+        import FreeCAD
+
+        from . import workers
+
+        np = _np()
+        self.proc = None
+        exe = os.path.join(FreeCAD.getHomePath(), "bin", "python.exe")
+        if not os.path.isfile(exe):
+            raise RuntimeError("no python.exe")
+        self.tmp = tempfile.mkdtemp(prefix="cam2027-scallop-")
+        self.count = 0
+        path = os.path.join(self.tmp, "tris.npy")
+        np.save(path, tris)
+        self.proc = workers.start([exe, "-I", scallop_drop.__file__, path, repr(d), repr(r), repr(length)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  text=True)
+
+    def drop(self, xy):
+        import time
+
+        np = _np()
+        self.count += 1
+        points = os.path.join(self.tmp, "p%d.npy" % self.count)
+        out = os.path.join(self.tmp, "z%d.npy" % self.count)
+        np.save(points, xy)
+        self.proc.stdin.write("%s\t%s\n" % (points, out))
+        self.proc.stdin.flush()
+        while not os.path.exists(out):
+            if self.proc.poll() is not None:
+                raise RuntimeError("scallop drop process ended (%s)" % self.proc.returncode)
+            keep_gui_alive()  # « Arrêter le calcul » : levé ici, le processus est arrêté par ``close``
+            time.sleep(0.01)
+        z = np.load(out)
+        for name in (points, out):
+            os.remove(name)
+        return z
+
+    def close(self):
+        proc, self.proc = self.proc, None
+        if proc is not None:
+            try:  # arrêté sans attendre (« Arrêter le calcul » : il calcule peut-être encore)
+                proc.kill()
+                proc.wait(5)
+                proc.stdin.close()
+            except Exception:
+                pass
+        if os.path.isdir(self.tmp):
+            for name in os.listdir(self.tmp):
+                try:
+                    os.remove(os.path.join(self.tmp, name))
+                except OSError:
+                    pass
+            try:
+                os.rmdir(self.tmp)
+            except OSError:
+                pass
 
 
 class Surface(object):
-    """Pièce triangulée et fraise : hauteurs de pointe par OpenCamLib (surépaisseur comprise)."""
+    """Pièce triangulée et fraise : hauteurs de pointe par OpenCamLib (surépaisseur comprise).
+
+    Dans l'interface, OpenCamLib calcule dans un processus à part (``scallop_drop``) : la main revient à
+    l'interface pendant ses longs appels C++. ``close`` (fin du calcul) arrête le processus et libère les
+    triangles."""
 
     def __init__(self, shapes, diameter, corner_radius, leave=0.0, deflection=0.005, length=None):
-        self.stl = make_stl(shapes, deflection)
+        self._worker = None
+        self.tris = triangles(shapes, deflection)
         self.leave = float(leave)
-        self.cutter = make_cutter(diameter, corner_radius, length or 10.0 * diameter, leave)
+        self.size = (float(diameter) + 2.0 * self.leave, float(corner_radius) + self.leave,
+                     float(length or 10.0 * diameter))
+        self._stl = self._cutter = None
+        mode = os.environ.get(ENV_WORKER)
+        if mode == "1" or (mode != "0" and _gui_up()):
+            try:
+                self._worker = _DropWorker(self.tris, *self.size)
+            except Exception:
+                self._worker = None  # en direct, comme avant
 
     def drop(self, xs, ys):
         """Hauteur de pointe en chaque point (tableaux), NaN où aucune facette n'est sous la fraise."""
         np = _np()
-        ocl = ocl_module()
-        bdc = ocl.BatchDropCutter()
-        bdc.setSTL(self.stl)
-        bdc.setCutter(self.cutter)
-        for x, y in zip(xs.tolist(), ys.tolist()):
-            bdc.appendPoint(ocl.CLPoint(x, y, _NO_HEIGHT))
-        bdc.run()
-        z = np.array([p.z for p in bdc.getCLPoints()], dtype=float)
+        xy = np.column_stack([np.asarray(xs, dtype=float), np.asarray(ys, dtype=float)])
+        z = None
+        if self._worker is not None:
+            try:
+                z = self._worker.drop(xy)
+            except Exception:  # processus perdu : en direct (``ComputationStopped`` n'est pas une ``Exception``)
+                self._worker.close()
+                self._worker = None
+        if z is None:
+            ocl = ocl_module()
+            if self._stl is None:
+                self._stl = scallop_drop.stl_from(ocl, self.tris)
+                self._cutter = scallop_drop.cutter_from(ocl, *self.size)
+            z = scallop_drop.drop(ocl, self._stl, self._cutter, xy)
         z[z <= _NO_HEIGHT + 1.0] = np.nan
         return z - self.leave
+
+    def close(self):
+        """Fin du calcul : processus arrêté, triangles et surface OpenCamLib libérés."""
+        if self._worker is not None:
+            self._worker.close()
+        self._worker = self._stl = self._cutter = self.tris = None
+
+    def __del__(self):
+        try:
+            if self._worker is not None:
+                self._worker.close()
+        except Exception:
+            pass
+
+
+def _gui_up():
+    try:
+        import FreeCAD
+
+        return bool(FreeCAD.GuiUp)
+    except Exception:
+        return False
 
 
 # -- grille ---------------------------------------------------------------------------------------------
@@ -633,16 +762,21 @@ class ObjectScallop(PathOp.ObjectOp):
         opsmod.keep_gui_alive()
         surface = Surface(shapes, diameter, radius, leave=float(obj.DepthOffset.Value),
                           deflection=max(float(obj.LinearDeflection.Value), 1e-4))
-        res = compute_passes(surface, (bb.XMin, bb.YMin, bb.XMax, bb.YMax), diameter, radius,
-                             float(obj.ScallopHeight.Value), sample=float(obj.SampleInterval.Value),
-                             steep_shallow=bool(obj.SteepShallow), threshold_deg=float(obj.ThresholdAngle.Value),
-                             zmin=float(obj.FinalDepth.Value))
-        opsmod.keep_gui_alive()
-        obj.Stepover3D = res["stepover"]
-        check_size(res["steep"] + res["shallow"], res["sample"], float(obj.ScallopHeight.Value))
-        lines = order_passes(res["steep"]) + order_passes(res["shallow"])
-        moves = moves_for(surface, lines, res["sample"], float(obj.SafeHeight.Value),
-                          STAY_DOWN_STEPS * res["stepover"])
+        try:
+            res = compute_passes(surface, (bb.XMin, bb.YMin, bb.XMax, bb.YMax), diameter, radius,
+                                 float(obj.ScallopHeight.Value), sample=float(obj.SampleInterval.Value),
+                                 steep_shallow=bool(obj.SteepShallow), threshold_deg=float(obj.ThresholdAngle.Value),
+                                 zmin=float(obj.FinalDepth.Value))
+            opsmod.keep_gui_alive()
+            res.pop("grid")  # grille de la surface (hauteurs, pentes) : plus utile
+            obj.Stepover3D = res["stepover"]
+            check_size(res["steep"] + res["shallow"], res["sample"], float(obj.ScallopHeight.Value))
+            lines = order_passes(res["steep"]) + order_passes(res["shallow"])
+            moves = moves_for(surface, lines, res["sample"], float(obj.SafeHeight.Value),
+                              STAY_DOWN_STEPS * res["stepover"])
+            del lines
+        finally:
+            surface.close()  # processus OpenCamLib arrêté, triangles libérés (aussi sur « Arrêter le calcul »)
         import FreeCAD
         import Path
 
