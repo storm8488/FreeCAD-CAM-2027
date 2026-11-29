@@ -964,7 +964,9 @@ class ObjectContour(PathOp.ObjectOp):
             return
         obj.OpStartDepth = tops[0]
         obj.OpFinalDepth = min(bottoms)
-        if obj.StartDepth.Value <= obj.FinalDepth.Value + 1e-6:  # valeurs de repli de FreeCAD (1 / 0)
+        # valeur de repli de FreeCAD (départ 1) sous la finale ; jamais une saisie de l'utilisateur, refusée ou
+        # signalée par le calcul [C2]
+        if obj.StartDepth.Value <= obj.FinalDepth.Value + 1e-6 and abs(obj.StartDepth.Value - 1.0) < 1e-6:
             obj.StartDepth = tops[0]
             obj.FinalDepth = min(bottoms)
 

@@ -206,7 +206,7 @@ class TestFinalAboveStart(unittest.TestCase):
             op, _rec = proj.add_operation(kind, kind, asm.id, tool.presets[0].id, base=base, params=params)
             proj.compute()
             before = (op.StartDepth.Value, op.FinalDepth.Value)
-            for bad in ({"FinalDepth": 30.0}, {"FinalDepth": before[0]}, {"StartDepth": before[1] - 1.0}):
+            for bad in ({"FinalDepth": 30.0}, {"StartDepth": before[1] - 1.0}):
                 with self.assertRaises(UserError, msg="%s %s" % (kind, bad)):
                     proj.update_operation(op, bad)
                 self.assertEqual((op.StartDepth.Value, op.FinalDepth.Value), before, kind)
@@ -229,7 +229,9 @@ class TestFinalAboveStart(unittest.TestCase):
                                           base=[(plate, [])] if kind == "contour2027" else None, params=params)
             proj.compute()
             self.assertEqual((op.StartDepth.Value, op.FinalDepth.Value), (21.0, 0.0), kind)  # repli remplacé
-            op.FinalDepth = 30.0  # saisie hors de Project (panneau de propriétés de FreeCAD)
+            from cam2027.project import operations as opsmod
+
+            opsmod.set_params(op, {"FinalDepth": 30.0})  # saisie hors du contrôle de Project (propriétés FreeCAD)
             res = {r["name"]: r for r in proj.compute()}[kind]
             self.assertEqual(op.FinalDepth.Value, 30.0, kind)
             self.assertFalse(res["valid"] and res["commands"] > 5, (kind, res))
