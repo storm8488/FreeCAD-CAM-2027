@@ -160,5 +160,43 @@ class TestSurfaceHeightsReuse(unittest.TestCase):
             projection.REUSE_POINTS = saved
 
 
+class _Bounds(object):
+    def stock_bounds(self):
+        return {"xmin": 0.0, "xmax": 10.0}
+
+
+class TestRestFingerprint(unittest.TestCase):
+    """[17] L'empreinte de la reprise ne relit pas le G-code d'une opération précédente inchangée."""
+
+    def setUp(self):
+        self.doc = FreeCAD.newDocument("C3Rest")
+        self.op = self.doc.addObject("Path::Feature", "Prev")
+        self.op.Path = _square_path(1.0)
+
+    def tearDown(self):
+        FreeCAD.closeDocument(self.doc.Name)
+
+    def test_digest_kept_until_path_changes(self):
+        from cam2027.project import rest, operations as opsmod
+
+        fp = rest._fingerprint(_Bounds(), [self.op], 0.25, 3.0)
+        entry = opsmod.path_cache(self.op)
+        self.assertIn("digest", entry)  # relu une fois, gardé
+        entry["digest"] = b"cached"
+        self.assertNotEqual(rest._fingerprint(_Bounds(), [self.op], 0.25, 3.0), fp)  # valeur gardée utilisée
+        self.op.Path = _square_path(2.0)
+        fp2 = rest._fingerprint(_Bounds(), [self.op], 0.25, 3.0)
+        self.assertNotEqual(fp2, fp)
+        self.op.Path = _square_path(1.0)
+        self.assertEqual(rest._fingerprint(_Bounds(), [self.op], 0.25, 3.0), fp)  # même parcours, même empreinte
+
+
+def _square_path(size):
+    import Path
+
+    return Path.Path([Path.Command("G0", {"X": 0.0, "Y": 0.0, "Z": 5.0}), Path.Command("G1", {"Z": -1.0, "F": 5.0}),
+                      Path.Command("G1", {"X": size, "F": 10.0}), Path.Command("G1", {"Y": size})])
+
+
 if __name__ == "__main__":
     unittest.main()
