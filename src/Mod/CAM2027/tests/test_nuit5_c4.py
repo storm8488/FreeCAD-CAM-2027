@@ -260,5 +260,101 @@ class TestIndexCentre(_Case):
         self.assertEqual(indexing.refresh_rotated(proj.doc, self.mach(-3.0)), 0)
 
 
+
+def _app():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    try:
+        from cam2027.gui.qt import QtWidgets
+
+        return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    except Exception:
+        return None
+
+
+def two_sided_project(case, xy=15.0):
+    import Part
+    from cam2027.project.project import Project
+
+    step = os.path.join(case.tmp, "p.step")
+    Part.makeBox(60, 40, 15).cut(Part.makeBox(20, 10, 5, FreeCAD.Vector(20, 15, 10))).exportStep(step)
+    lib = case.lib()
+    proj = Project.create("ts", lib, machine())
+    case.addCleanup(proj.close)
+    part = proj.import_model(step, label="P").objects[0]
+    proj.create_job([part], stock={"kind": "box_margins", "xy": xy, "z_top": 1.0, "z_bottom": 0.0})
+    return proj, lib, part
+
+
+class TestRotaryDialogStepover(_Case):
+    """[23] changer de stratégie dans le dialogue rotatif remet le pas (et la passe) de la nouvelle stratégie."""
+
+    def test_values_follow_strategy(self):
+        if _app() is None:
+            self.skipTest("Qt offscreen unavailable")
+        import Part
+        from cam2027.gui.rotarydlg import RotaryDialog
+        from cam2027.project.project import Project
+
+        step = os.path.join(self.tmp, "r.step")
+        Part.makeCylinder(15, 60, FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(1, 0, 0)).exportStep(step)
+        proj = Project.create("rd", self.lib(), rotary_machine())
+        self.addCleanup(proj.close)
+        part = proj.import_model(step, label="R").objects[0]
+        proj.create_job([part], stock={"kind": "cylinder_x", "radius": 20.0, "length": 64.0, "x_start": -2.0,
+                                       "center": (0.0, 0.0)})
+        dlg = RotaryDialog(proj, None)
+        self.assertEqual(dlg.current_kind(), "wrap_pocket")
+        self.assertAlmostEqual(dlg.params()["stepover"], 0.4)
+        dlg.kind.setCurrentIndex(dlg.kind.findData("rotary3d"))
+        p = dlg.params()
+        self.assertAlmostEqual(p["stepover"], 0.5)  # mm, la valeur par défaut de la finition 3D
+        self.assertAlmostEqual(p["step_down"], 0.0)  # finition seule, pas d'ébauche non demandée
+        dlg.kind.setCurrentIndex(dlg.kind.findData("wrap_pocket"))
+        p = dlg.params()
+        self.assertAlmostEqual(p["stepover"], 0.4)
+        self.assertAlmostEqual(p["step_down"], 0.5)
+        dlg2 = RotaryDialog(proj, None, kind="rotary3d")
+        dlg2.kind.setCurrentIndex(dlg2.kind.findData("wrap_pocket"))
+        self.assertAlmostEqual(dlg2.params()["stepover"], 0.4)
+        dlg.deleteLater()
+        dlg2.deleteLater()
+
+
+class TestTwoSidedReopen(_Case):
+    """[24] rouvrir le dialogue Recto-verso : repérage enregistré présélectionné, pas de trous en double."""
+
+    def test_reopen(self):
+        if _app() is None:
+            self.skipTest("Qt offscreen unavailable")
+        from cam2027.gui.twosided import TwoSidedDialog
+        from cam2027.project import twosided
+
+        proj, _lib, _part = two_sided_project(self)
+        ops = lambda: [o.Name for o in twosided.jobs(proj)["A"].Operations.Group]
+        d = TwoSidedDialog(proj)
+        self.assertEqual(d.registration.currentData(), "corner")
+        d.apply()
+        self.assertEqual(d.outcome, "created")
+        d = TwoSidedDialog(proj)
+        self.assertEqual(d.registration.currentData(), "corner")  # plus « goujons » d'office
+        d.apply()
+        self.assertEqual((d.outcome, twosided.config(proj)["registration"]["kind"], ops()), ("unchanged", "corner", []))
+        d = TwoSidedDialog(proj)
+        d.registration.setCurrentIndex(d.registration.findData("dowels"))
+        d.apply()
+        self.assertEqual((d.outcome, len(ops())), ("dowels", 1))
+        d = TwoSidedDialog(proj)  # goujons enregistrés : présélectionnés, revalider ne perce rien de plus
+        self.assertEqual(d.registration.currentData(), "dowels")
+        d.apply()
+        self.assertEqual((d.outcome, len(ops())), ("unchanged", 1))
+        d = TwoSidedDialog(proj)
+        d.depth.setValue(8.0)  # goujons changés : le nouveau jeu remplace l'ancien
+        d.apply()
+        self.assertEqual((d.outcome, len(ops())), ("dowels", 1))
+        self.assertEqual(twosided.config(proj)["registration"]["depth_below"], 8.0)
+        self.assertEqual(twosided.config(proj)["registration"]["operation"], ops()[0])
+        self.assertEqual(len([k for k, r in proj.registry.items() if r["kind"] == twosided.REG_KIND]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2157,5 +2157,7 @@
   "Scale the model, proportions kept, so that it fills the stock without sticking out": "Agrandit ou réduit le modèle, proportions gardées, pour qu'il remplisse le brut sans dépasser",
   "The model cannot fit in the stock.": "Le modèle ne peut pas tenir dans le brut.",
   "Bring the probe above the part before running the program: for a corner, about 10 mm inside both edges (within 5 mm); for a hole, inside the hole close to its centre. Each contact sets one axis of the work offset; the spindle is stopped.": "Amenez le palpeur au-dessus de la pièce avant de lancer le programme : pour un coin, à environ 10 mm des deux bords (à 5 mm près) ; pour un trou, dans le trou près de son centre. Chaque contact fixe un axe de l'origine pièce ; la broche est arrêtée.",
-  "drawing X {lo:.2f}..{hi:.2f} mm (tool included) goes past the ends of the round stock X {a:.2f}..{b:.2f} mm: the tool cuts beyond the stock, on the chuck or tailstock side": "dessin X {lo:.2f}..{hi:.2f} mm (outil compris) au-delà des bouts du brut rond X {a:.2f}..{b:.2f} mm : l'outil coupe hors du brut, côté mandrin ou contre-pointe"
+  "drawing X {lo:.2f}..{hi:.2f} mm (tool included) goes past the ends of the round stock X {a:.2f}..{b:.2f} mm: the tool cuts beyond the stock, on the chuck or tailstock side": "dessin X {lo:.2f}..{hi:.2f} mm (outil compris) au-delà des bouts du brut rond X {a:.2f}..{b:.2f} mm : l'outil coupe hors du brut, côté mandrin ou contre-pointe",
+  "Dowel holes drilled from side A (they replace the previous ones).": "Trous de goujons percés depuis la face A (ils remplacent les précédents).",
+  "Two-sided machining unchanged.": "Recto-verso inchangé."
 }

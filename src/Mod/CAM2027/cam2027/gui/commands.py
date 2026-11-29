@@ -632,7 +632,13 @@ class TwoSided(_Base):
                 _warn(tsgui.describe_error(exc))
                 return
             _after_change()
-            _info(tr("Side B created. Switch between side A and side B in the Project panel."))
+            outcome = getattr(dlg, "outcome", "created")
+            if outcome == "dowels":
+                _info(tr("Dowel holes drilled from side A (they replace the previous ones)."))
+            elif outcome == "unchanged":
+                _info(tr("Two-sided machining unchanged."))
+            else:
+                _info(tr("Side B created. Switch between side A and side B in the Project panel."))
 
         dialogpage.run(tsgui.TwoSidedDialog(proj, None), work, doc=proj.doc)
 

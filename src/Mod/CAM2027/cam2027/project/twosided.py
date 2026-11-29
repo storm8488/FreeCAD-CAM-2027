@@ -527,6 +527,9 @@ def add_dowel_holes(project, assembly_id, preset_id, positions=None, depth_below
     previous = FreeCAD.ActiveDocument
     FreeCAD.setActiveDocument(project.doc.Name)
     try:
+        old = (cfg.get("registration") or {}).get("operation")
+        if old and project.doc.getObject(old) is not None:  # un seul jeu de goujons : le nouveau remplace l'ancien
+            project.remove_operation(project.doc.getObject(old))
         toolbit, warnings = bridge.create_toolbit(project.doc, tool, label="%s (T%d)" % (tool.name, asm.output.tool_number))
         tc, _ = bridge.create_tool_controller(project.doc, asm, tool, values, toolbit=toolbit, label="TC: %s" % label)
         job_a.Proxy.addToolController(tc)
