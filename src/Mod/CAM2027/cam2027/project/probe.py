@@ -8,7 +8,15 @@ repère de travail : ``G10 L20 P<n>`` (repère G54..G59 enregistré) ou ``G92`` 
 compte du rayon de la pointe et de l'épaisseur de la plaque de touche. Broche arrêtée (M5) avant de palper.
 
 GRBL n'a ni variables ni calculs : le centre d'un trou ne peut pas être la moyenne de deux contacts. Le centre
-est donc fixé par un contact par axe et le diamètre nominal du trou (erreur = moitié de l'écart de diamètre).
+est donc fixé par un contact par axe et le diamètre nominal du trou. Un contact X pris hors de l'axe Y du trou
+touche la paroi plus près du centre (départ à 3 mm de l'axe d'un trou Ø10, pointe Ø2 : 1,4 mm d'erreur) : le
+programme fait donc deux passes X puis Y, la seconde partant presque centrée (erreur < 0,01 mm pour un départ
+jusqu'à 3 mm du centre dans ce trou ; au-delà, le retour en G0 au premier centre trouvé frôle la paroi), plus la
+moitié de l'écart de diamètre.
+
+Coin extérieur : le palpeur part de ``inset`` mm à l'intérieur des deux bords (± ``clearance``) ; la descente à
+côté du bord est un palpage ``G38.3`` (pas un rapide) : si la pièce est dessous (départ trop loin du bord), il
+s'arrête dessus et le palpage latéral suivant part en alarme GRBL au lieu d'écraser le palpeur.
 
 Profil machine (``MachineProfile.probe``) : ``present``, ``tip_diameter_mm``, ``plate_thickness_mm``,
 ``feed_mm_min``, ``travel_mm`` (course de recherche), ``tool_number``. ``verify`` refuse un programme qui
@@ -82,10 +90,12 @@ def probe_gcode(machine, mode, corner="front-left", hole_diameter=None, inset=10
         if not hole_diameter or float(hole_diameter) <= 2 * r:
             raise ProbeError("The hole must be wider than the probe tip.")
         half = 0.5 * float(hole_diameter)
-        out += ["G91", "G38.2 X%s F%s" % (_f(half + clearance), _f(feed)), setaxis("X", half - r),
-                "G90", "G0 X0",
-                "G91", "G38.2 Y%s F%s" % (_f(half + clearance), _f(feed)), setaxis("Y", half - r),
-                "G90", "G0 X0 Y0"]
+        # deux passes : la seconde part du centre trouvé par la première (voir le docstring du module)
+        for last in (False, True):
+            out += ["G91", "G38.2 X%s F%s" % (_f(half + clearance), _f(feed)), setaxis("X", half - r),
+                    "G90", "G0 X0",
+                    "G91", "G38.2 Y%s F%s" % (_f(half + clearance), _f(feed)), setaxis("Y", half - r),
+                    "G90", "G0 X0 Y0" if last else "G0 Y0"]
         return out
     if corner not in CORNERS:
         raise ProbeError("Unknown corner: {c}", c=corner)
@@ -104,15 +114,18 @@ def probe_gcode(machine, mode, corner="front-left", hole_diameter=None, inset=10
                 "G90", "G0 X%s Y%s" % (_f(-sx * inset), _f(-sy * inset))]
         return out
     down = retract + depth
+    # plage de départ : la descente passe à côté du bord et le contact latéral l'atteint
+    out[0] = "(Fraiz probe origin: %s %s, start %s to %s mm inside both edges)" % (
+        mode, corner, _f(max(0.0, inset - clearance - r)), _f(inset + clearance))
     out += ["G91",
             "G38.2 Z-%s F%s" % (_f(travel), _f(feed)), setaxis("Z", plate), "G0 Z%s" % _f(retract),
             # X : hors de la pièce, descente sous le dessus, contact vers la pièce
-            "G0 X%s" % _f(sx * (inset + r + clearance)), "G0 Z-%s" % _f(down),
+            "G0 X%s" % _f(sx * (inset + r + clearance)), "G38.3 Z-%s F%s" % (_f(down), _f(feed)),
             "G38.2 X%s F%s" % (_f(-sx * (2 * clearance + r)), _f(feed)), setaxis("X", sx * r),
             "G0 X%s" % _f(sx * clearance), "G0 Z%s" % _f(down),
             "G90", "G0 X%s" % _f(-sx * inset),
             "G91",
-            "G0 Y%s" % _f(sy * (inset + r + clearance)), "G0 Z-%s" % _f(down),
+            "G0 Y%s" % _f(sy * (inset + r + clearance)), "G38.3 Z-%s F%s" % (_f(down), _f(feed)),
             "G38.2 Y%s F%s" % (_f(-sy * (2 * clearance + r)), _f(feed)), setaxis("Y", sy * r),
             "G0 Y%s" % _f(sy * clearance), "G0 Z%s" % _f(down),
             "G90", "G0 X0 Y0"]
@@ -157,8 +170,8 @@ def analyze(text):
                 no_feed += 1
             if spindle:
                 spindle_on += 1
-            if relative:
-                max_travel = max([max_travel] + [abs(float(n)) for letter, n in words if letter in "XYZ"])
+            if relative and any(abs(float(g) - 38.2) < 1e-9 for g in gs):  # course = recherche en Z ; latéraux et descente G38.3 : longueurs de Fraiz
+                max_travel = max([max_travel] + [abs(float(n)) for letter, n in words if letter == "Z"])
         if "10" in gs:
             ls = [float(n) for letter, n in words if letter == "L"]
             ps = [float(n) for letter, n in words if letter == "P"]

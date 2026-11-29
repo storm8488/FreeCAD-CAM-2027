@@ -201,8 +201,9 @@ def drawing_wires(base):
     return wires
 
 
-def check_layout(wires, radius):
-    """Avertissements : dessin hors de la circonférence déroulée (recouvrement)."""
+def check_layout(wires, radius, x_range=None, tool_radius=0.0):
+    """Avertissements : dessin hors de la circonférence déroulée (recouvrement) ; outil au-delà d'un bout du brut
+    rond en X (``x_range`` = (XMin, XMax) du brut : côté mandrin ou contre-pointe, coupé hors de la matière)."""
     warnings = []
     if not wires:
         raise UserError("wrapped engraving: no contour in the selected drawing")
@@ -212,4 +213,16 @@ def check_layout(wires, radius):
     if ymin < -1e-6 or ymax > circ + 1e-6:
         warnings.append(Msg("drawing Y {lo:.2f}..{hi:.2f} mm is outside the unrolled circumference 0..{c:.2f} mm: it overlaps itself once wrapped",
                             lo=ymin, hi=ymax, c=circ))
+    if x_range is not None:
+        xmin = min(w.BoundBox.XMin for w in wires) - tool_radius
+        xmax = max(w.BoundBox.XMax for w in wires) + tool_radius
+        if xmin < x_range[0] - 1e-6 or xmax > x_range[1] + 1e-6:
+            warnings.append(Msg("drawing X {lo:.2f}..{hi:.2f} mm (tool included) goes past the ends of the round stock X {a:.2f}..{b:.2f} mm: the tool cuts beyond the stock, on the chuck or tailstock side",
+                                lo=xmin, hi=xmax, a=x_range[0], b=x_range[1]))
     return warnings
+
+
+def stock_x_range(job):
+    """(XMin, XMax) du brut rond du job."""
+    bb = job.Stock.Shape.BoundBox
+    return bb.XMin, bb.XMax

@@ -164,6 +164,7 @@ class Project(object):
     def set_machine(self, machine):
         docobjects.ProjectInfo.set_json(self.info, "Machine", machine.to_dict())
         self._machine = machine
+        indexing.refresh_rotated(self.doc, machine)  # centre de l'axe A changé : copies indexées refaites
 
     @property
     def registry(self):
@@ -421,6 +422,8 @@ class Project(object):
         return opsmod.model_clone(self.job, target)
 
     def set_stock(self, spec):
+        if twosided.is_two_sided(self):  # face B refaite sur le nouveau brut (centre du retournement compris)
+            return twosided.set_stock(self, spec)
         return stockmod.set_stock(self.job, spec)
 
     def stock_bounds(self):
@@ -587,13 +590,14 @@ class Project(object):
                 raise UserError("wrapped engraving {op}: drawing object {name} not found", op=op.Label, name=name)
             base.append((obj, subs))
         wires = wrapmod.drawing_wires(base)
-        warnings = wrapmod.check_layout(wires, radius)
+        tool_r = self.library.tool(rec["tool_id"]).geometry.diameter / 2.0
+        warnings = wrapmod.check_layout(wires, radius, wrapmod.stock_x_range(self.job), tool_r)
         moves = wrapmod.flat_engrave_moves(wires, p["depth"], p["step_down"], p["safe_margin"])
         values = rec["values"]
         lines = wrapmod.wrap_moves(moves, radius, (cy, cz), sign, values["feed_mm_min"], values["plunge_feed_mm_min"])
         op.Gcode = wrapmod.path_gcode(lines)
         self._wrap_preview(op, wrapmod.preview_polylines(moves, radius, (cy, cz)))
-        rec["warnings"] = [w for w in rec.get("warnings", []) if not w.startswith("drawing Y")] + warnings
+        rec["warnings"] = [w for w in rec.get("warnings", []) if not w.startswith(("drawing Y", "drawing X"))] + warnings
         self._save_registry(reg)
         self.doc.recompute()
         return lines

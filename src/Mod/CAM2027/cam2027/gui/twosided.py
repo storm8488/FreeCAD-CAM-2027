@@ -37,8 +37,14 @@ class TwoSidedDialog(QtWidgets.QDialog):
         form.addRow(tr("Preset"), self.preset)
         form.addRow(tr("Depth into the spoilboard (mm)"), self.depth)
         self.registration.currentIndexChanged.connect(self._sync)
-        if already:
-            self.registration.setCurrentIndex(1)
+        if already:  # repérage enregistré (et ses goujons), pas « goujons » d'office
+            reg = twosided.config(proj).get("registration") or {"kind": "corner"}
+            self.registration.setCurrentIndex(max(0, self.registration.findData(reg["kind"])))
+            rec = proj.registry.get(reg.get("operation") or "")
+            if reg["kind"] == "dowels" and rec:
+                self.tool.set_assembly(rec["assembly_id"])
+                self.preset.setCurrentIndex(max(0, self.preset.findData(rec["preset_id"])))
+                self.depth.setValue(float(reg.get("depth_below", self.depth.value())))
         hint = QtWidgets.QLabel(tr("Side B is the part turned over about the axis through the centre of the stock: same stock, same work offset. Switch between side A and side B in the Project panel; the material check machines side B on what side A left."))
         hint.setWordWrap(True)
         theme.set_role(hint, "muted")
@@ -54,13 +60,28 @@ class TwoSidedDialog(QtWidgets.QDialog):
         for w in (self.tool, self.preset, self.depth):
             w.setEnabled(dowels)
 
+    def _same_dowels(self):
+        """Goujons déjà percés avec l'outil, le préréglage et la profondeur du dialogue."""
+        reg = twosided.config(self.proj).get("registration") or {}
+        rec = self.proj.registry.get(reg.get("operation") or "")
+        return (reg.get("kind") == "dowels" and rec is not None and rec["assembly_id"] == self.tool.currentData()
+                and rec["preset_id"] == self.preset.currentData()
+                and abs(float(reg.get("depth_below", 0.0)) - self.depth.value()) < 1e-6
+                and not [m for _l, m in twosided.disable_check(self.proj) if "dowel" in m])  # brut changé : refaire
+
     def apply(self):
-        if not twosided.is_two_sided(self.proj):
+        """Face B créée (``outcome`` « created »), goujons ajoutés ou refaits sur un projet déjà recto-verso
+        (« dowels »), ou rien à faire (« unchanged »). Retourne l'opération des goujons, ou None."""
+        already = twosided.is_two_sided(self.proj)
+        if not already:
             twosided.enable(self.proj, self.axis.currentData())
+        self.outcome = "unchanged" if already else "created"
         op = None
-        if self.registration.currentData() == "dowels":
+        if self.registration.currentData() == "dowels" and not (already and self._same_dowels()):
             op = twosided.add_dowel_holes(self.proj, self.tool.currentData(), self.preset.currentData(),
                                           depth_below=self.depth.value())
+            if already:
+                self.outcome = "dowels"
         return op
 
 
