@@ -109,7 +109,9 @@ TESSELLATE_FACES = 250
 
 
 def _pieces(shape):
-    """Morceaux de ``shape`` à trianguler un par un, dans l'ordre de ses faces."""
+    """Morceaux de ``shape`` à trianguler un par un, dans l'ordre de ses faces : ``(morceau, faces)``, ``faces``
+    à ``None`` quand le morceau est ``shape`` elle-même. Les morceaux sont des copies (sans triangulation) : les
+    faces de la pièce ne gardent pas une triangulation faite morceau par morceau."""
     import Part
 
     if shape.isNull():
@@ -127,25 +129,48 @@ def _pieces(shape):
     while blocks:
         block = blocks.pop()
         faces = block.Faces
-        if len(faces) <= TESSELLATE_FACES:
-            yield block
+        if block is shape and len(faces) <= TESSELLATE_FACES:
+            yield shape, None
+        elif len(faces) <= TESSELLATE_FACES:
+            yield block.copy(), len(faces)
         else:
             for k in range(0, len(faces), TESSELLATE_FACES):
-                yield Part.makeCompound(faces[k:k + TESSELLATE_FACES])
+                chunk = faces[k:k + TESSELLATE_FACES]
+                yield Part.makeCompound(chunk).copy(), len(chunk)
         del block, faces
 
 
+def _tris_of(np, verts, facets):
+    return np.array([(v.x, v.y, v.z) for v in verts], dtype=float)[np.array(facets, dtype=np.int64)]
+
+
 def triangles(shapes, deflection):
-    """Triangles des formes (tableau (n, 3, 3)), dans l'ordre de ``make_stl``."""
+    """Triangles des formes (tableau (n, 3, 3)), dans l'ordre de ``make_stl``.
+
+    Une grosse forme est triangulée par morceaux (la main revient à l'interface entre deux) seulement si chaque
+    face y donne un seul triangle (faces planes à bords droits, comme une surface de maillage) : deux faces
+    courbes voisines triangulées à part ne se raccordent plus (une sphère creusée : pointe 28 mm trop haute,
+    relecture Astra) ; sinon la forme entière, d'un appel, comme avant."""
     np = _np()
     parts = []
     for shape in shapes:
-        for piece in _pieces(shape):
+        mine = []
+        for piece, count in _pieces(shape):
             verts, facets = piece.tessellate(deflection)
+            if count is not None and len(facets) != count:
+                del piece, verts, facets
+                mine = []
+                verts, facets = shape.copy().tessellate(deflection)
+                if facets:
+                    mine.append(_tris_of(np, verts, facets))
+                del verts, facets
+                break
             if facets:
-                parts.append(np.array([(v.x, v.y, v.z) for v in verts], dtype=float)[np.array(facets, dtype=np.int64)])
+                mine.append(_tris_of(np, verts, facets))
             del piece, verts, facets
             keep_gui_alive()
+        parts.extend(mine)
+        del mine
     if not parts:  # OpenCamLib sur une surface vide : « KDTree::build_node() called with tris->size()==0 », plantage (T3)
         raise UserError("3D finishing: the model gives no triangle to follow (empty or degenerate shape)")
     return np.concatenate(parts) if len(parts) > 1 else parts[0]
@@ -181,10 +206,15 @@ class _DropWorker(object):
         self.tmp = tempfile.mkdtemp(prefix="cam2027-scallop-")
         self.count = 0
         path = os.path.join(self.tmp, "tris.npy")
-        np.save(path, tris)
-        self.proc = workers.start([exe, "-I", scallop_drop.__file__, path, repr(d), repr(r), repr(length)],
-                                  stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                  text=True)
+        try:
+            np.save(path, tris)
+            # chemins en UTF-8 (un dossier temporaire hors de la page de code Windows : relecture Astra)
+            self.proc = workers.start([exe, "-I", scallop_drop.__file__, path, repr(d), repr(r), repr(length)],
+                                      stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                      text=True, encoding="utf-8")
+        except Exception:
+            self.close()  # processus refusé : pas de tris.npy laissé à chaque calcul (relecture Astra)
+            raise
 
     def drop(self, xy):
         import time

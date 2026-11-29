@@ -67,6 +67,23 @@ class TestTessellateByPieces(unittest.TestCase):
             got = scallop.triangles([shape.copy()], 0.01)
             np.testing.assert_array_equal(ref, got)
 
+    def test_curved_faces_stay_whole(self):
+        """Relecture Astra : sphère creusée (deux faces courbes voisines) coupée en morceaux d'une face, les
+        triangles ne se raccordaient plus (pointe 28 mm trop haute) : triangulée d'un bloc, comme avant."""
+        import numpy as np
+        from cam2027.project import scallop
+
+        shape = Part.makeSphere(20).cut(Part.makeSphere(19, V(5, 7, 5)))
+        ref = shape.copy().tessellate(0.05)
+        ref = np.array([(p.x, p.y, p.z) for p in ref[0]])[np.array(ref[1], dtype=np.int64)]
+        saved = scallop.TESSELLATE_FACES
+        scallop.TESSELLATE_FACES = 1
+        try:
+            got = scallop.triangles([shape.copy()], 0.05)
+        finally:
+            scallop.TESSELLATE_FACES = saved
+        np.testing.assert_array_equal(ref, got)
+
 
 class TestScallopDropWorker(unittest.TestCase):
     def test_worker_heights_equal_direct_ones(self):

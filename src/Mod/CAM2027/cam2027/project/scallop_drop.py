@@ -62,6 +62,7 @@ def main(argv):
     stl = stl_from(ocl, tris)
     del tris
     cutter = cutter_from(ocl, float(argv[2]), float(argv[3]), float(argv[4]))
+    sys.stdin.reconfigure(encoding="utf-8")
     for line in sys.stdin:
         line = line.strip()
         if not line:

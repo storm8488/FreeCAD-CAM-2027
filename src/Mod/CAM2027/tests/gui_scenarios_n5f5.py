@@ -367,6 +367,8 @@ def scenario_stop(scenario, tmp):
         delay = seen["end"] - seen["stop_at"]
         G.log("  F5 %s: stopped after %.1f s, control back %.2f s after the click, state %s" % (
             scenario, seen["stop_at"] - (seen["end"] - seen["seconds"]), delay, proj.operation_state(ops[0])))
+        if proj.operation_state(ops[0]) == "computed":
+            G.problem(scenario, "Stop the computation clicked but the toolpath was computed anyway")
         if delay > MAX_STOP_DELAY:
             G.problem(scenario, "control came back %.2f s after Stop the computation (> %.1f s)" % (delay, MAX_STOP_DELAY))
     FreeCAD.closeDocument(proj.doc.Name)
