@@ -522,9 +522,11 @@ Statuts utilisés : **implémenté** / **testé automatiquement** / **vérifié 
 - **Temps estimé** : profil trapézoïdal par segment, vitesse en virage selon la *junction deviation* de GRBL
   (0,01 mm) et planificateur à anticipation complète (GRBL n'anticipe que 16 blocs : sur des milliers de
   segments très courts, la machine peut être plus lente que l'estimation). Une seule accélération pour tous
-  les axes ; temps de changement d'outil, de mise en route de la broche et de pause non comptés. Accélération
+  les axes ; temps de changement d'outil, de mise en route de la broche et de pause (M0) non comptés. Accélération
   inconnue : 500 mm/s² supposés ; rapides : avance maximale XY du profil, sinon 3000 mm/min supposés (écrit
-  sur la fiche).
+  sur la fiche). Cycles de perçage (G73, G81 à G89) développés selon RS274NGC : débourrages de Q, reprise à
+  5 % de Q au-dessus du fond précédent (0,5 mm au plus), arrêt P du G82 / G86 / G89 compté, retrait
+  entre débourrages au plan R (le post grbl remonte, lui, à la hauteur de départ en G98).
 - **Fiche PDF** : produite depuis l'interface seulement (Qt `QPdfWriter` exige une application graphique) ;
   mise en page simple (texte et tableaux de la fiche Markdown), sans image de la pièce.
 - **Moulure** : sections prédéfinies seulement (pas de section dessinée), fraise boule ; au pied d'une section

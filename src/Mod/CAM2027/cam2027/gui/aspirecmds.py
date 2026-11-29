@@ -176,7 +176,7 @@ class SetupSheetPdf(base._Base):
         try:
             with base.busy(tr("Computing the toolpaths...")) as b:
                 _text, analysis, issues = proj.preview_gcode()
-                sheet = exportmod.prep_sheet(proj, [], analysis, issues, [path])
+                sheet = exportmod.prep_sheet(proj, [], analysis, issues, exportmod.sheet_outputs(proj.job))
                 exportmod.write_pdf(sheet, path, title=proj.doc.Label)
         except Exception as exc:
             base._warn(tr("Operation failed: {error}", error=tr_msg(exc)))

@@ -2156,5 +2156,6 @@
   "Cannot read {path}: {error}": "Impossible de lire {path} : {error}",
   "Fit the size to the stock": "Ajuster la taille au brut",
   "Scale the model, proportions kept, so that it fills the stock without sticking out": "Agrandit ou réduit le modèle, proportions gardées, pour qu'il remplisse le brut sans dépasser",
-  "The model cannot fit in the stock.": "Le modèle ne peut pas tenir dans le brut."
+  "The model cannot fit in the stock.": "Le modèle ne peut pas tenir dans le brut.",
+  "no active operation to export: the G-code would contain no machining": "aucune opération active à exporter : le G-code ne contiendrait aucun usinage"
 }

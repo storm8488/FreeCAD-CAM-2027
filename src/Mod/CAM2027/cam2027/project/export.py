@@ -131,14 +131,25 @@ def _post_arguments_guard(job):
 
 def postprocess(job, post_name=None, post_args=None):
     """Retourne la liste ``[(nom_section, gcode), ...]`` produite par le postprocesseur."""
-    from Path.Post.Processor import PostProcessorFactory
-
+    previous = (job.PostProcessor, job.PostProcessorArgs)
     if post_name:
         job.PostProcessor = post_name
     if post_args is not None:
         job.PostProcessorArgs = post_args
+    try:
+        return _postprocess(job)
+    except BaseException:  # post ou arguments refusés : le job (donc le projet enregistré) garde les anciens
+        if (job.PostProcessor, job.PostProcessorArgs) != previous:
+            job.PostProcessor, job.PostProcessorArgs = previous
+        raise
+
+
+def _postprocess(job):
+    from Path.Post.Processor import PostProcessorFactory
+
     if not job.PostProcessor:
         raise UserError("no post-processor selected")
+    z_short = _z_zero_short(job)
     _forget_closed_jobs()
     with _post_arguments_guard(job):
         processor = PostProcessorFactory.get_post_processor(job, job.PostProcessor)
@@ -154,8 +165,63 @@ def postprocess(job, post_name=None, post_args=None):
     for name, gcode in sections:
         if not isinstance(gcode, str):
             gcode = str(gcode)
-        out.append((name, tool_change_stops(flat_comments(gcode))[0]))
+        out.append((name, tool_change_stops(flat_comments(gcode), z_short)[0]))
     return out
+
+
+#: origine XY nommée comme dans « Dimensions du brut » (fractions de la longueur et de la largeur du brut)
+_DATUM_NAMES = {
+    (0.0, 1.0): "back left corner", (0.5, 1.0): "middle of the back edge", (1.0, 1.0): "back right corner",
+    (0.0, 0.5): "middle of the left edge", (0.5, 0.5): "centre", (1.0, 0.5): "middle of the right edge",
+    (0.0, 0.0): "front left corner", (0.5, 0.0): "middle of the front edge", (1.0, 0.0): "front right corner",
+}
+
+
+def zero_reference(bounds):
+    """Où prendre le zéro, lu sur le brut placé (le G-code est écrit dans ce repère) : ``(zéro Z, origine XY)``
+    en clair pour la fiche."""
+    eps = 1e-3
+    zmin, zmax = bounds["zmin"], bounds["zmax"]
+    if abs(zmax) < eps:
+        z = "top of the stock"
+    elif abs(zmin) < eps:
+        z = "bottom of the stock"
+    elif zmin < 0 < zmax:
+        z = "%.2f mm above the stock bottom" % -zmin
+    elif zmin > 0:
+        z = "%.2f mm below the stock bottom" % zmin
+    else:
+        z = "%.2f mm above the stock top" % -zmax
+    dx, dy = -bounds["xmin"], -bounds["ymin"]
+    for (fx, fy), name in _DATUM_NAMES.items():
+        if abs(dx - fx * bounds["length"]) < eps and abs(dy - fy * bounds["width"]) < eps:
+            return z, name + " of the stock"
+    return z, "X0 %.2f mm from the left edge, Y0 %.2f mm from the front edge of the stock" % (dx, dy)
+
+
+def _z_zero_short(job):
+    """Zéro Z pour le commentaire du M0 de changement d'outil (court, sans parenthèse), None si autre."""
+    from .stock import stock_bounds
+
+    stock = getattr(job, "Stock", None)
+    if stock is None or stock.Shape.isNull():
+        return None
+    z = zero_reference(stock_bounds(job))[0]
+    return {"top of the stock": "on the stock top", "bottom of the stock": "on the stock bottom"}.get(z)
+
+
+def sheet_outputs(job):
+    """Ligne « Output » d'une fiche faite sans export (fiche PDF) : le G-code du dernier export du job."""
+    import glob
+
+    path = job.PostProcessorOutputFile
+    if not path or "%" in path:
+        return ["(not exported yet)"]
+    if os.path.isfile(path):
+        return [path]
+    root, ext = os.path.splitext(path)
+    parts = sorted(glob.glob(glob.escape(root) + "-*" + ext))  # une section par fichier (``write_gcode``)
+    return parts or ["(not exported yet)"]
 
 
 def flat_comments(gcode):
@@ -181,11 +247,12 @@ def flat_comments(gcode):
 _COMMENTED_M6 = re.compile(r"^\s*(?:N\d+\s+)?\(\s*M0?6\s+T(\d+)\s*\)\s*$", re.IGNORECASE)
 
 
-def tool_change_stops(gcode):
+def tool_change_stops(gcode, z_zero=None):
     """Changement d'outil manuel : le postprocesseur ``grbl`` met M6 en commentaire et le programme enchaînait
     l'opération suivante avec l'outil précédent (fraise plus grosse = entaille). Chaque M6 commenté qui change
     de numéro d'outil devient broche arrêtée (M5) + pause (M0, reprise par Départ cycle ; CNCjs suspend aussi
-    l'envoi) ; le premier outil est celui de la fiche. Retourne ``(gcode, nombre de pauses)``."""
+    l'envoi) ; le premier outil est celui de la fiche ; ``z_zero`` (« on the stock top ») dit où reprendre le
+    zéro Z. Retourne ``(gcode, nombre de pauses)``."""
     upper = gcode.upper()
     if "M6" not in upper and "M06" not in upper:
         return gcode, 0  # aucun changement d'outil (programme à un seul outil sans M6 écrit)
@@ -198,7 +265,8 @@ def tool_change_stops(gcode):
         number = int(m.group(1))
         out.append(line)
         if current is not None and number != current:
-            out.append("M5\n(Tool change: load T%d, set Z zero again, then resume)\nM0\n" % number)
+            again = "set Z zero again " + z_zero if z_zero else "set Z zero again"
+            out.append("M5\n(Tool change: load T%d, %s, then resume)\nM0\n" % (number, again))
             stops += 1
         current = number
     return "".join(out), stops
@@ -413,7 +481,10 @@ def analyze_gcode(text):
         if fs and not inverse_time:  # en G93, F n'est pas une vitesse en mm/min
             max_feed = max(max_feed, max(fs))
             feed = fs[-1]
-        if motion == "G1" and "Z" in values and "X" not in values and "Y" not in values and feed and not inverse_time                 and not relative and not not_position:
+        if motion == "G1" and "Z" in values and feed and not inverse_time and not relative and not not_position \
+                and (pos["Z"] is None or abs(values["Z"] - pos["Z"]) >= 1e-6) and all(
+a not in values or (pos[a] is not None and abs(values[a] - pos[a]) < 1e-6) for a in "XY"):
+            # plongée : X et Y absents ou répétés (le post grbl écrit « G1 X82.121 Y62.121 Z6 F600 »)
             max_feed_z = max(max_feed_z, feed)
         del fs[:]
         for axis in "XYZ":
@@ -565,6 +636,13 @@ def _is_active(op):
     return PathUtil.opProperty(op, "Active") is not False
 
 
+def has_active_machining(operations):
+    """Au moins une opération active qui usine (les positionnements A seuls ne coupent rien)."""
+    from . import indexing
+
+    return any(_is_active(op) for op in operations if not indexing.is_index_op(op))
+
+
 def exported_records(project):
     """Opérations du programme, dans l'ordre du job : ``([(libellé, enregistrement), ...] actives, [libellés
     désactivés])``. Clé du registre = opération sous les habillages ; entrées sans opération (supprimée dans
@@ -650,6 +728,9 @@ def prep_sheet(project, sections, analysis, issues, out_paths):
     lines.append("- Output: %s" % ", ".join(out_paths))
     lines.append("- Work coordinate systems: %s" % ", ".join(job.Fixtures))
     sb = project.stock_bounds()
+    z_zero, xy_origin = zero_reference(sb)
+    lines.append("- Z zero: %s" % z_zero)
+    lines.append("- XY origin: %s" % xy_origin)
     lines.append("- Stock: %.2f x %.2f x %.2f mm, X %.2f..%.2f, Y %.2f..%.2f, Z %.2f..%.2f"
                  % (sb["length"], sb["width"], sb["height"], sb["xmin"], sb["xmax"], sb["ymin"], sb["ymax"],
                     sb["zmin"], sb["zmax"]))
