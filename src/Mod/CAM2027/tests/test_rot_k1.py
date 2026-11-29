@@ -167,7 +167,9 @@ class TestAxisSpeed(unittest.TestCase):
         self.addCleanup(proj.close)
         op, rec = rotary.add_operation(proj, "rotary3d", "Spiral", asm.id, ball.presets[0].id,
                                        params={"stepover": 1.0, "sample": 0.25, "spiral": True})
-        self.assertTrue(any(w.startswith("A axis max feed 3600 deg/min") for w in rec["warnings"]), rec["warnings"])
+        self.assertEqual(len(rec["generated_warnings"]), 1, rec["warnings"])  # avertissement traduit, une fois
+        self.assertIn("3600", rec["generated_warnings"][0])
+        self.assertIn(rec["generated_warnings"][0], rec["warnings"])
         text, analysis, issues = proj.preview_gcode()
         self.assertNotIn("error", [lvl for lvl, _m in issues], issues)
         rates = a_rates(text)
@@ -175,7 +177,8 @@ class TestAxisSpeed(unittest.TestCase):
         self.assertLessEqual(max(rates), 3600.0)
         self.assertGreater(max(rates), 3500.0)  # ralenti juste ce qu'il faut
         rotary.generate(proj, op)  # recalcul : l'avertissement n'est pas répété
-        self.assertEqual(sum(1 for w in proj.registry[op.Name]["warnings"] if w.startswith("A axis max feed")), 1)
+        again = proj.registry[op.Name]
+        self.assertEqual(sum(1 for w in again["warnings"] if "3600" in w), 1, again["warnings"])
 
     def test_no_limit_no_change(self):
         """Profil sans vitesse maximale de A : F inchangé (avance / longueur), aucun avertissement."""
@@ -190,6 +193,21 @@ class TestAxisSpeed(unittest.TestCase):
         slow = wrap.wrap_moves(moves, 20.0, (0.0, 0.0), 1, 1000.0, 300.0, 600.0, stats)
         self.assertEqual(stats["slowed"], len([ln for ln in slow if ln.startswith("G1") and "A0.0000" not in ln]))
         self.assertLessEqual(max(a_rates("\n".join(slow))), 600.0)
+
+    def test_bound_survives_the_post_rounding(self):
+        """A et F arrondis par le post-processeur (``--precision=2`` : un pas de 1,002° peut s'écrire 1,01°) :
+        toujours sous la vitesse maximale de A, telle que le contrôle de l'export la relit."""
+        import re
+
+        from cam2027.project import wrap
+
+        def rounded(line, p):
+            return re.sub(r"([AF])(-?\d+\.\d+)", lambda m: "%s%.*f" % (m.group(1), p, float(m.group(2))), line)
+
+        moves = [("rapid", 0.0, 0.0, 5.0), ("plunge", 0.0, 0.0, -1.0), ("cut", 3.0, 7.3, -1.0), ("cut", 6.0, 0.4, -2.0)]
+        for p in (2, 3, 4):
+            lines = wrap.wrap_moves(moves, 20.0, (0.0, 0.0), 1, 3000.0, 300.0, 3600.0, {}, p)
+            self.assertLessEqual(max(a_rates("\n".join(rounded(ln, p) for ln in lines))), 3600.0, p)
 
 
 BOX = ((-30.0, -15.0, -15.0), (30.0, 15.0, 15.0), 0.0)
@@ -262,10 +280,10 @@ class TestCuttingLength(unittest.TestCase):
         self.assertTrue(flute and flute < 20.0, flute)  # faces à R5 : 20 mm sous le brut R25
         _op, rec = rotary.add_operation(proj, "rotary3d", "Deep", asm.id, ball.presets[0].id,
                                         params={"stepover": 1.0, "sample": 0.5})
-        self.assertTrue(any(w.startswith("the tool goes") for w in rec["warnings"]), rec["warnings"])
+        self.assertTrue(any(str(int(flute)) in w for w in rec["generated_warnings"]), rec["warnings"])
         _op, rec = rotary.add_operation(proj, "rotary3d", "Roughed", asm.id, ball.presets[0].id,
                                         params={"stepover": 1.0, "sample": 0.5, "step_down": 3.0})
-        self.assertFalse(any(w.startswith("the tool goes") for w in rec["warnings"]), rec["warnings"])
+        self.assertEqual(rec["generated_warnings"], [], rec["warnings"])
 
 class TestOtherCuttersSorted(unittest.TestCase):
     """Constat 4 : seules les facettes utiles à la boule étaient triées ; pour la plate, la torique et la V, toute la

@@ -118,24 +118,27 @@ def to_machine(x, y, z, radius, center, sign):
 A_RATE_MARGIN = 0.9999
 
 
-def bounded_inverse_feed(f, a, last_a, max_a_rate, stats, length):
+def bounded_inverse_feed(f, a, last_a, max_a_rate, stats, length, precision=4):
     """F en temps inverse ``f`` (1/min) d'une coupe qui amène A de ``last_a`` à ``a`` (degrés tels qu'écrits),
-    réduit pour que A ne dépasse pas ``max_a_rate`` (deg/min, None : pas de limite). ``stats`` : coupes comptées,
-    ralenties, avance réelle la plus basse (mm/min, ``length`` = déplacement de la pointe en mm)."""
+    réduit pour que A ne dépasse pas ``max_a_rate`` (deg/min, None : pas de limite), même après l'arrondi du
+    post-processeur à ``precision`` décimales (A et F). ``stats`` : coupes comptées, ralenties, avance réelle la
+    plus basse (mm/min, ``length`` = déplacement de la pointe en mm)."""
     stats["cuts"] = stats.get("cuts", 0) + 1
     if max_a_rate and last_a is not None:
         da = abs(a - last_a)
+        q = 10.0 ** -precision  # A écrit à q / 2 près à chaque bout, F à q / 2 près
         limit = max_a_rate * A_RATE_MARGIN
-        if da * f > limit:
-            f = math.floor(limit / da * 1e4) / 1e4
+        if da > 0.0 and (da + q) * (f + q) > limit:
+            f = math.floor((limit / (da + q) - q) * 1e4) / 1e4
             stats["slowed"] = stats.get("slowed", 0) + 1
             stats["min_feed"] = min(stats.get("min_feed", float("inf")), f * length)
     return f
 
 
-def wrap_moves(moves, radius, center, sign, feed, plunge_feed, max_a_rate=None, stats=None):
+def wrap_moves(moves, radius, center, sign, feed, plunge_feed, max_a_rate=None, stats=None, precision=4):
     """Lignes G-code enroulées (avances réelles en mm/min). Les mouvements de coupe sont en G93. ``max_a_rate`` :
-    vitesse maximale de A (deg/min) ; une coupe qui la dépasserait est ralentie (``bounded_inverse_feed``)."""
+    vitesse maximale de A (deg/min) ; une coupe qui la dépasserait est ralentie (``bounded_inverse_feed``,
+    ``precision`` : décimales du post-processeur)."""
     if radius <= 0:
         raise UserError("wrapping radius must be positive")
     stats = {} if stats is None else stats
@@ -187,7 +190,7 @@ def wrap_moves(moves, radius, center, sign, feed, plunge_feed, max_a_rate=None, 
                 continue
             X, A, Z = to_machine(qx, qy, qz, radius, center, sign)
             a = float("%.4f" % A)
-            f = bounded_inverse_feed(rate / length, a, last_a, max_a_rate, stats, length)
+            f = bounded_inverse_feed(rate / length, a, last_a, max_a_rate, stats, length, precision)
             lines.append("G1 X%.4f A%.4f Z%.4f F%.4f" % (X, A, Z, f))
             last_a = a
         prev = (x, y, z)
