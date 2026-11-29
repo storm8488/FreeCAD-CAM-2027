@@ -84,10 +84,27 @@ def male_outline(face, vbit, male_start_depth, margin):
     Miroir autour de l'axe vertical passant par le centre du dessin (le bouchon est retourné)."""
     import Part
 
+    from .flatfinish import _grown
+
     half = math.radians(vbit.geometry.tip_included_angle_deg / 2.0)
     g = male_start_depth * math.tan(half)
-    reduced = face.makeOffset2D(-g, 0, False, False, False) if g > 0 else face
-    if not reduced.Faces:
+    # [C2] contour par contour (extérieur réduit, trous agrandis, quel que soit leur sens) : sur la face entière, un
+    # trou dessiné dans le sens de l'extérieur (DXF) rétrécissait et l'extérieur disparaissait ; un anneau levait
+    # un ValueError brut d'OpenCascade
+    reduced = face
+    if g > 0:
+        try:
+            outer = Part.Face(face.OuterWire)
+            reduced = _grown(outer, -g)
+            if reduced is not None and reduced.Area >= outer.Area:  # réduction impossible : _grown rend la croissance
+                reduced = None
+            for wire in face.Wires:
+                if reduced is not None and not wire.isSame(face.OuterWire):
+                    hole = _grown(Part.Face(wire), g)
+                    reduced = reduced.cut(hole) if hole is not None else None
+        except Exception:
+            reduced = None
+    if reduced is None or not [f for f in reduced.Faces if f.Area > 1e-6]:
         raise UserError("inlay: the shape disappears when reduced by the male start depth")
     bb = face.BoundBox
     V = FreeCAD.Vector
