@@ -337,7 +337,9 @@ def _surface_from_topology(points, facets, tolerance):
         shape.makeShapeFromMesh(([points[i] for i in used.tolist()], [tuple(f) for f in local.reshape(-1, 3).tolist()]),
                                 tolerance, False)
         parts.append(shape)
-    return Part.makeCompound(parts)
+    # ``Part.Compound`` : sans carte des éléments (``Part.makeCompound`` en construisait une (208 000 entrées
+    # pour 60 000 faces), recopiée à chaque affectation de la forme : secondes d'interface figée)
+    return Part.Compound(parts)
 
 
 def mesh_to_surface(doc, mesh_obj, tolerance=0.05):
@@ -359,6 +361,32 @@ def mesh_to_surface(doc, mesh_obj, tolerance=0.05):
     obj.Label = name
     doc.recompute()
     return obj
+
+
+def surface_clone(src):
+    """Clone de pièce du job pour une surface 3D (comme ``Job.createModelResourceClone``), sans le recalcul du
+    clone Draft : il recopiait les 578 000 faces en reconstruisant leur carte des éléments (secondes d'interface
+    figée). Le clone reçoit la forme de la surface telle quelle (mêmes faces, partagées) et n'est pas à
+    recalculer ; il suit ensuite la surface comme un clone Draft ordinaire."""
+    import Draft
+    import Part
+
+    clone = Draft.clone(src)
+    clone.Label = "Model-%s" % src.Label
+    clone.addProperty("App::PropertyString", "PathResource")
+    clone.PathResource = "Model"
+    if clone.ViewObject:
+        import Path.Base.Gui.IconViewProvider
+
+        Path.Base.Gui.IconViewProvider.Attach(clone.ViewObject, "BaseGeometry")
+        clone.ViewObject.Visibility = False  # avant la forme : sinon elle est triangulée pour la vue
+        clone.ViewObject.Transparency = 80
+    # comme le recalcul du clone (``Part.getShape``), sans carte des éléments : ``src.Shape`` en reconstruisait
+    # une à l'affectation (forme marquée par la surface) ; place aussi le clone comme la surface
+    clone.Shape = Part.getShape(src, noElementMap=True)
+    clone.Proxy.props_changed_clear()
+    clone.purgeTouched()
+    return clone
 
 
 def is_mesh_surface(obj):

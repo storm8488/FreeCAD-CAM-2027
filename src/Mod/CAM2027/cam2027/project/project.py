@@ -301,7 +301,10 @@ class Project(object):
             for o in objects:
                 if opsmod.model_clone(job, o) is not o:
                     continue  # déjà dans le job
-                clone = PathJob.createModelResourceClone(job, o)
+                if importers.is_mesh_surface(o):
+                    clone = importers.surface_clone(o)  # sans recopier ses faces
+                else:
+                    clone = PathJob.createModelResourceClone(job, o)
                 job.Model.addObject(clone)
                 clones.append(clone)
                 if FreeCAD.GuiUp and importers.is_mesh_surface(o) and clone.ViewObject is not None:
