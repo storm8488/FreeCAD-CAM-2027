@@ -182,34 +182,39 @@ def _wall_rings(real, distance, k):
     return rings
 
 
+def _by_angle(shapes):
+    """Zones du dessin dans l'ordre de A (Y déroulé croissant, puis X)."""
+    return sorted(shapes, key=lambda s: (round(s.BoundBox.YMin, 6), round(s.BoundBox.XMin, 6)))
+
+
 def contour_moves(wires, radius, tool_radius, side, depth, step_down, safe_z, start=0.0, radial_walls=False):
     """Contour enroulé : fil décalé du rayon d'outil au rayon de chaque niveau (côté extérieur / intérieur /
-    sur le trait). ``radial_walls`` : contours fermés suivis avec le décalage Y (paroi radiale, fraise plate)."""
+    sur le trait). ``radial_walls`` : contours fermés suivis avec le décalage Y (paroi radiale, fraise plate).
+    Chaque contour est fait à toutes ses profondeurs avant le suivant, dans l'ordre de A (pas d'aller-retour de A
+    entre deux dessins à chaque niveau)."""
     if side not in SIDES:
         raise UserError("wrapped contour: unknown side {side}", side=side)
     import Part
 
+    distance = tool_radius if side == "outside" else -tool_radius
     moves = []
-    for z in levels(start, depth, step_down):
-        k = (radius + z) / radius  # longueur d'arc réelle au rayon de coupe / longueur déroulée
-        rings = []
-        for wire in wires:
+    for wire in _by_angle(wires):
+        for z in levels(start, depth, step_down):
+            k = (radius + z) / radius  # longueur d'arc réelle au rayon de coupe / longueur déroulée
             real = _scaled(wire, k)
             if side == "on" or not wire.isClosed():
-                rings.append(_polyline(real, 1.0 / k))
-                continue
-            distance = tool_radius if side == "outside" else -tool_radius
-            if radial_walls:
-                walls = _wall_rings(Part.Face(real), distance, k)
-                if not walls:
+                # forme mise à l'échelle (``transformGeometry`` rend un Part.Shape, sans ``discretize``) : ses fils
+                rings = [_polyline(w, 1.0 / k) for w in real.Wires]
+            elif radial_walls:
+                rings = _wall_rings(Part.Face(real), distance, k)
+                if not rings:
                     raise UserError("wrapped contour: the tool does not fit inside a contour of the drawing")
-                rings.extend(walls)
-                continue
-            offset = _offset_wires(Part.Face(real), distance)
-            if not offset:
-                raise UserError("wrapped contour: the tool does not fit inside a contour of the drawing")
-            rings.extend(_polyline(w, 1.0 / k) for w in offset)
-        moves += _ring_moves(rings, z, safe_z, lambda a, b: False)
+            else:
+                offset = _offset_wires(Part.Face(real), distance)
+                if not offset:
+                    raise UserError("wrapped contour: the tool does not fit inside a contour of the drawing")
+                rings = [_polyline(w, 1.0 / k) for w in offset]
+            moves += _ring_moves(rings, z, safe_z, lambda a, b: False)
     return moves
 
 
@@ -231,43 +236,50 @@ def check_pocket_contours(wires, base):
 def pocket_moves(wires, radius, tool_radius, stepover, depth, step_down, safe_z, start=0.0, radial_walls=False):
     """Poche enroulée : anneaux décalés vers l'intérieur (rayon d'outil puis pas), du centre vers les parois,
     à chaque niveau ; décalages calculés dans le plan réel au rayon du niveau. ``radial_walls`` : à chaque niveau,
-    une passe de paroi décalée en Y après le vidage (parois radiales, fraise plate)."""
+    une passe de paroi décalée en Y après le vidage (parois radiales, fraise plate). Chaque zone du dessin (face
+    séparée) est vidée à toutes ses profondeurs avant la suivante, dans l'ordre de A ; une zone où la fraise ne
+    passe pas est sautée, refus si elle ne passe dans aucune à un niveau."""
     if stepover <= 0 or stepover > 2.0 * tool_radius:
         raise UserError("wrapped pocket: the stepover must be between 0 and the tool diameter")
     import Part
 
-    face0 = _faces(wires)
+    zs = levels(start, depth, step_down)
+    fits = [False] * len(zs)
     moves = []
-    for z in levels(start, depth, step_down):
-        k = (radius + z) / radius
-        face = _scaled(face0, k)
-        rings, d = [], tool_radius
-        limit = _offset_wires(face, -tool_radius)
-        if not limit:
-            raise UserError("wrapped pocket: the tool does not fit inside the pocket")
-        while True:
-            ws = _offset_wires(face, -d)
-            if not ws:
-                break
-            rings.append([_polyline(w, 1.0 / k) for w in ws])
-            d += stepover
-        ordered = [ring for group in reversed(rings) for ring in group]  # du centre vers les parois
-        zone = Part.Face(Part.Wire(limit[0])) if len(limit) == 1 else None
+    for zone0 in _by_angle(_faces(wires).Faces):
+        for i, z in enumerate(zs):
+            k = (radius + z) / radius
+            face = _scaled(zone0, k)
+            rings, d = [], tool_radius
+            limit = _offset_wires(face, -tool_radius)
+            if not limit:
+                continue
+            fits[i] = True
+            while True:
+                ws = _offset_wires(face, -d)
+                if not ws:
+                    break
+                rings.append([_polyline(w, 1.0 / k) for w in ws])
+                d += stepover
+            ordered = [ring for group in reversed(rings) for ring in group]  # du centre vers les parois
+            zone = Part.Face(Part.Wire(limit[0])) if len(limit) == 1 else None
 
-        def link_ok(a, b, zone=zone, k=k):
-            # liaison à la profondeur seulement à l'intérieur de la zone du centre de l'outil (déjà vidée)
-            if zone is None:
-                return False
-            import FreeCAD
-
-            for t in (0.25, 0.5, 0.75):
-                p = FreeCAD.Vector(a[0] + (b[0] - a[0]) * t, (a[1] + (b[1] - a[1]) * t) * k, 0)
-                if not zone.isInside(p, 1e-6, True):
+            def link_ok(a, b, zone=zone, k=k):
+                # liaison à la profondeur seulement à l'intérieur de la zone du centre de l'outil (déjà vidée)
+                if zone is None:
                     return False
-            return math.hypot(b[0] - a[0], (b[1] - a[1]) * k) <= 2.0 * stepover
-        moves += _ring_moves(ordered, z, safe_z, link_ok)
-        if radial_walls:
-            moves += _ring_moves(_wall_rings(face, -tool_radius, k), z, safe_z, lambda a, b: False)
+                import FreeCAD
+
+                for t in (0.25, 0.5, 0.75):
+                    p = FreeCAD.Vector(a[0] + (b[0] - a[0]) * t, (a[1] + (b[1] - a[1]) * t) * k, 0)
+                    if not zone.isInside(p, 1e-6, True):
+                        return False
+                return math.hypot(b[0] - a[0], (b[1] - a[1]) * k) <= 2.0 * stepover
+            moves += _ring_moves(ordered, z, safe_z, link_ok)
+            if radial_walls:
+                moves += _ring_moves(_wall_rings(face, -tool_radius, k), z, safe_z, lambda a, b: False)
+    if not all(fits):
+        raise UserError("wrapped pocket: the tool does not fit inside the pocket")
     return moves
 
 
@@ -286,12 +298,13 @@ def _tip(x, y, z, dy, radius):
     return x, dy * c + h * s, -dy * s + h * c
 
 
-def gcode_lines(moves, radius, center, sign, feed, plunge_feed):
+def gcode_lines(moves, radius, center, sign, feed, plunge_feed, max_a_deg_min=None):
     """Lignes G-code d'un parcours enroulé ; mouvements avec décalage Y (parois radiales) : X, Y, Z et A
     ensemble en G93, F = avance / déplacement de la pointe sur la pièce. Sans décalage : ``wrap.wrap_moves``
-    (même sortie qu'avant)."""
+    (même sortie qu'avant). F ralenti là où A dépasserait ``max_a_deg_min`` (profil machine ; pivot sur place
+    d'une paroi radiale : la pointe bouge à peine, A tourne)."""
     if not has_y_offset(moves):
-        return wrapmod.wrap_moves(moves, radius, center, sign, feed, plunge_feed)
+        return wrapmod.wrap_moves(moves, radius, center, sign, feed, plunge_feed, max_a_deg_min)
     if radius <= 0:
         raise UserError("wrapping radius must be positive")
     cy, cz = center
@@ -338,7 +351,8 @@ def gcode_lines(moves, radius, center, sign, feed, plunge_feed):
             length = max(math.dist(tip, last), 0.25 * math.dist(top, last_top), 1e-3)
             last, last_top = tip, top
             xya, zw = machine(*q)
-            lines.append("G1 %s %s F%.4f" % (xya, zw, rate / length))
+            da = math.degrees(abs(y - py) / radius) / n
+            lines.append("G1 %s %s F%.4f" % (xya, zw, wrapmod.inverse_feed(rate, length, da, max_a_deg_min)))
         prev = (x, y, z, dy)
     if inverse:
         lines.append("G94")
@@ -787,6 +801,7 @@ def generate(project, op):
     safe = p["safe_margin"]
     warnings = []
     if kind in ("wrap_contour", "wrap_pocket"):
+        wrapmod.check_depth(p["depth"], radius)
         base = []
         for name, subs in rec["wrap_base"]:
             obj = project.doc.getObject(name)
@@ -797,6 +812,7 @@ def generate(project, op):
         # contour extérieur : la fraise passe à un rayon du dessin, son bord à deux rayons
         reach_x = 2.0 * tool_r if kind == "wrap_contour" and p.get("side", "outside") == "outside" else tool_r
         warnings += wrapmod.check_layout(wires, radius, wrapmod.stock_x_range(project.job), reach_x)
+        rec["drawing_fp"] = wrapmod.drawing_fingerprint(project, rec)
         radial = bool(p.get("radial_walls"))
         if radial and tool.tool_type != "endmill":
             raise UserError("radial walls need a flat end mill (the side of the tool follows the wall)")
@@ -845,7 +861,8 @@ def generate(project, op):
     if not moves:
         raise UserError("{op}: no toolpath (nothing to cut)", op=op.Label)
     values = rec["values"]
-    lines = gcode_lines(moves, radius, (cy, cz), sign, values["feed_mm_min"], values["plunge_feed_mm_min"])
+    lines = gcode_lines(moves, radius, (cy, cz), sign, values["feed_mm_min"], values["plunge_feed_mm_min"],
+                        project.machine.rotary.max_feed_deg_min)
     gcode = wrapmod.path_gcode(lines)
     same = kind == "rotary3d" and hit is not None and list(op.Gcode) == list(gcode)
     if not same:
@@ -856,7 +873,7 @@ def generate(project, op):
         shown.Label = tr("{name} (preview)", name=op.Label)
     else:
         project._wrap_preview(op, preview(moves, radius, (cy, cz)))
-    rec["warnings"] = [w for w in rec.get("warnings", []) if not w.startswith(("drawing Y", "drawing X"))] + warnings
+    wrapmod.store_layout_warnings(rec, warnings)
     project._save_registry(reg)
     project.doc.recompute()
     return lines, moves
@@ -882,6 +899,7 @@ def add_operation(project, kind, name, assembly_id, preset_id, base=None, params
         wrapmod.check_drawing(base)  # modèle 3D ou dessin démesuré : refusé avant de créer quoi que ce soit
     if kind == "wrap_pocket":
         check_pocket_contours(wrapmod.drawing_wires(base), base)
+    wrapmod.allow_job_without_model()  # job sans pièce (brut rond seul) : parcours construit quand même
     job = project.job
     asm, tool, holder = project.library.resolve_assembly(assembly_id)
     if kind == "rotary3d":
@@ -926,7 +944,15 @@ def add_operation(project, kind, name, assembly_id, preset_id, base=None, params
 
 
 def update_operation(project, op, **params):
+    """Nouveaux réglages puis calcul ; s'il échoue, les réglages d'avant sont remis (le parcours n'a pas changé)."""
     reg = project.registry
+    old = dict(reg[op.Name]["params"])
     reg[op.Name]["params"].update({k: v for k, v in params.items() if v is not None})
     project._save_registry(reg)
-    return generate(project, op)
+    try:
+        return generate(project, op)
+    except Exception:
+        reg = project.registry
+        reg[op.Name]["params"] = old
+        project._save_registry(reg)
+        raise

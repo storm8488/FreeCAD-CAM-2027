@@ -114,8 +114,24 @@ def to_machine(x, y, z, radius, center, sign):
     return x, sign * math.degrees(y / radius), cz + radius + z
 
 
-def wrap_moves(moves, radius, center, sign, feed, plunge_feed):
-    """Lignes G-code enroulées (avances réelles en mm/min). Les mouvements de coupe sont en G93."""
+#: écart d'arrondi de A dans le G-code écrit (degrés) compté dans la limite de vitesse de A : le contrôle de l'export
+#: relit les angles arrondis (3 décimales par défaut, 2 au moins)
+A_ROUNDING_DEG = 0.005
+
+
+def inverse_feed(rate, length, da_deg, max_a_deg_min=None):
+    """F en temps inverse (1/min) d'un segment de ``length`` mm à ``rate`` mm/min, ralenti pour que A (``da_deg``
+    degrés sur le segment) ne dépasse pas ``max_a_deg_min`` (vitesse maximale de A du profil machine, None :
+    inconnue), arrondi des angles compris."""
+    f = rate / length
+    if max_a_deg_min and da_deg > 1e-12:
+        f = min(f, max_a_deg_min / (da_deg + A_ROUNDING_DEG))
+    return f
+
+
+def wrap_moves(moves, radius, center, sign, feed, plunge_feed, max_a_deg_min=None):
+    """Lignes G-code enroulées (avances réelles en mm/min). Les mouvements de coupe sont en G93 ; F est ralenti là où
+    A dépasserait ``max_a_deg_min`` (``inverse_feed``)."""
     if radius <= 0:
         raise UserError("wrapping radius must be positive")
     cy, _cz = center
@@ -162,7 +178,8 @@ def wrap_moves(moves, radius, center, sign, feed, plunge_feed):
             if length < 1e-9:
                 continue
             X, A, Z = to_machine(qx, qy, qz, radius, center, sign)
-            lines.append("G1 X%.4f A%.4f Z%.4f F%.4f" % (X, A, Z, rate / length))
+            da = math.degrees(abs(y - py) / radius) / n
+            lines.append("G1 X%.4f A%.4f Z%.4f F%.4f" % (X, A, Z, inverse_feed(rate, length, da, max_a_deg_min)))
         prev = (x, y, z)
     if inverse:
         lines.append("G94")
@@ -235,7 +252,7 @@ def drawing_wires(base):
 
 
 def check_layout(wires, radius, x_range=None, tool_radius=0.0):
-    """Avertissements : dessin hors de la circonférence déroulée (recouvrement) ; outil au-delà d'un bout du brut
+    """Avertissements : dessin plus étendu en Y que la circonférence déroulée (recouvrement) ; outil au-delà d'un bout du brut
     rond en X (``x_range`` = (XMin, XMax) du brut : côté mandrin ou contre-pointe, coupé hors de la matière)."""
     warnings = []
     if not wires:
@@ -243,9 +260,10 @@ def check_layout(wires, radius, x_range=None, tool_radius=0.0):
     ymin = min(w.BoundBox.YMin for w in wires)
     ymax = max(w.BoundBox.YMax for w in wires)
     circ = 2 * math.pi * radius
-    if ymin < -1e-6 or ymax > circ + 1e-6:
-        warnings.append(Msg("drawing Y {lo:.2f}..{hi:.2f} mm is outside the unrolled circumference 0..{c:.2f} mm: it overlaps itself once wrapped",
-                            lo=ymin, hi=ymax, c=circ))
+    # Y négatifs ou au-delà d'un tour : A tourne d'autant, sans recouvrement ; seule l'étendue compte
+    if ymax - ymin > circ + 1e-6:
+        warnings.append(Msg("drawing Y {lo:.2f}..{hi:.2f} mm spans {s:.2f} mm, more than the unrolled circumference {c:.2f} mm: it overlaps itself once wrapped",  # noqa: E501
+                            lo=ymin, hi=ymax, s=ymax - ymin, c=circ))
     if x_range is not None:
         xmin = min(w.BoundBox.XMin for w in wires) - tool_radius
         xmax = max(w.BoundBox.XMax for w in wires) + tool_radius
@@ -259,3 +277,125 @@ def stock_x_range(job):
     """(XMin, XMax) du brut rond du job."""
     bb = job.Stock.Shape.BoundBox
     return bb.XMin, bb.XMax
+
+
+def check_depth(depth, radius):
+    """Refuse une profondeur qui atteint l'axe du brut rond (rayon de coupe nul ou négatif)."""
+    if radius + depth <= 1e-6:
+        raise UserError("wrapped machining: the depth {d:.2f} mm reaches the axis of the round stock (radius {r:.2f} mm): it must be less than the radius",  # noqa: E501
+                        d=-depth, r=radius)
+
+
+def engrave_reach(tool, depth):
+    """Demi-largeur coupée par l'outil d'une gravure à ``depth`` (< 0) : fraise conique (V, gravure, chanfrein)
+    ``pointe / 2 + |profondeur| x tan(angle / 2)``, bornée au rayon de l'outil ; rayon de l'outil sinon."""
+    g = tool.geometry
+    radius = g.diameter / 2.0
+    angle = getattr(g, "tip_included_angle_deg", None)
+    if tool.tool_type in ("vbit", "engrave", "chamfer") and angle and 0.0 < angle < 180.0:
+        reach = (g.tip_diameter or 0.0) / 2.0 + abs(depth) * math.tan(math.radians(angle / 2.0))
+        return min(radius, reach)
+    return radius
+
+
+#: avertissements de placement (``check_layout``) d'une opération enroulée : préfixes du texte anglais
+LAYOUT_PREFIXES = ("drawing Y", "drawing X")
+
+
+def store_layout_warnings(rec, warnings):
+    """Avertissements de placement du dernier calcul dans l'enregistrement : remplacent ceux du calcul précédent ;
+    leur gabarit et leurs paramètres sont gardés (``layout_msgs``) pour les afficher traduits (``warning_text``) :
+    le registre ne garde que le texte anglais."""
+    rec["warnings"] = [w for w in rec.get("warnings", []) if not w.startswith(LAYOUT_PREFIXES)] + list(warnings)
+    rec["layout_msgs"] = {str(w): [w.template, dict(w.params)] for w in warnings if hasattr(w, "template")}
+
+
+def warning_text(rec, warning):
+    """Texte traduit d'un avertissement du registre d'une opération (placement d'une opération enroulée compris)."""
+    from ..i18n import tr, tr_msg
+
+    stored = (rec.get("layout_msgs") or {}).get(warning)
+    if stored:
+        return tr(stored[0], **stored[1])
+    return tr_msg(warning)
+
+
+_FP_MEMO = {}
+
+
+def _shape_fp(obj):
+    shape = obj.Shape
+    key = (obj.Name, shape.hashCode())
+    fp = _FP_MEMO.get(key)
+    if fp is None:
+        bb = shape.BoundBox
+        fp = (shape.countElement("Edge"), round(shape.Length, 6),
+              tuple(round(v, 6) for v in (bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax)),
+              tuple((round(v.X, 6), round(v.Y, 6), round(v.Z, 6)) for v in shape.Vertexes))
+        if len(_FP_MEMO) > 512:
+            _FP_MEMO.clear()
+        _FP_MEMO[key] = fp
+    return fp
+
+
+def drawing_fingerprint(project, rec):
+    """Empreinte du dessin déroulé (forme et position de chaque objet) et du brut rond d'une opération enroulée :
+    elle change quand le dessin ou le brut changent après le calcul (l'opération est alors à recalculer)."""
+    import hashlib
+
+    parts = []
+    for name, subs in rec.get("wrap_base") or []:
+        obj = project.doc.getObject(name)
+        shape = getattr(obj, "Shape", None)
+        parts.append((name, tuple(subs), None if shape is None or shape.isNull() else _shape_fp(obj)))
+    try:
+        bb = project.job.Stock.Shape.BoundBox
+        parts.append(tuple(round(v, 6) for v in (bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax)))
+    except Exception:
+        parts.append(None)
+    return hashlib.sha1(repr(parts).encode("utf-8")).hexdigest()
+
+
+def is_stale(project, rec):
+    """Opération enroulée calculée sur un autre dessin ou un autre brut que ceux du document."""
+    fp = rec.get("drawing_fp")
+    return fp is not None and fp != drawing_fingerprint(project, rec)
+
+
+def allow_job_without_model():
+    """Opération enroulée (« Custom » ``CAM2027Wrap``) dans un job sans pièce (brut rond posé par ses dimensions,
+    puis un dessin) : FreeCAD refuse d'en construire le parcours (« le job n'a pas d'objet de base ») et le
+    programme sortait sans aucun mouvement. Son parcours ne dépend que de son G-code : le job et son brut
+    suffisent. Posé une fois par session."""
+    import Path.Op.Custom as Custom
+
+    cls = Custom.ObjectCustom
+    if getattr(cls, "_cam2027_without_model", False):
+        return
+    import PathScripts.PathUtils as PathUtils
+
+    base_and_stock, update_depths = cls._setBaseAndStock, cls.updateDepths
+
+    def bare_job(obj):
+        if not obj.Name.startswith(WRAP_PREFIX):
+            return None
+        job = PathUtils.findParentJob(obj)
+        if job is None or job.Model.Group or getattr(job, "Stock", None) is None:
+            return None
+        return job
+
+    def _setBaseAndStock(self, obj, ignoreErrors=False):
+        job = bare_job(obj)
+        if job is None:
+            return base_and_stock(self, obj, ignoreErrors)
+        self.job, self.model, self.stock = job, [], job.Stock
+        return True
+
+    def updateDepths(self, obj, ignoreErrors=False):
+        if bare_job(obj) is None:  # profondeurs de FreeCAD lues sur la pièce : sans pièce, rien à mettre à jour
+            return update_depths(self, obj, ignoreErrors)
+        return None
+
+    cls._setBaseAndStock = _setBaseAndStock
+    cls.updateDepths = updateDepths
+    cls._cam2027_without_model = True

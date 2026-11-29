@@ -127,6 +127,10 @@ class Project(object):
         Ils ne l'étaient qu'à la création d'une opération : un projet rouvert dans une session neuve était recalculé
         par le code FreeCAD d'origine (V-carving 4 366 -> 1 098 commandes, morsure des coins revenue, T3)."""
         try:
+            wrapmod.allow_job_without_model()  # opérations enroulées d'un job sans pièce (brut rond seul)
+        except Exception as exc:
+            FreeCAD.Console.PrintWarning("CAM2027: wrapped operations patch not installed: %s\n" % exc)
+        try:
             kinds = {rec.get("kind") for rec in self.registry.values()} & set(opsmod.STRATEGIES)
         except Exception:  # registre illisible : rien à poser, le projet reste ouvrable
             return
@@ -526,6 +530,7 @@ class Project(object):
 
         indexing.check_machine(self.machine)
         wrapmod.check_drawing(base)  # modèle 3D ou dessin démesuré : refusé avant de créer quoi que ce soit
+        wrapmod.allow_job_without_model()
         job = self.job
         asm, tool, holder = self.library.resolve_assembly(assembly_id)
         preset = tool.preset(preset_id)
@@ -575,13 +580,21 @@ class Project(object):
         return op, self.registry[op.Name]
 
     def update_wrapped_engraving(self, op, depth=None, step_down=None, safe_margin=None):
+        """Nouveaux réglages puis calcul ; s'il échoue, les réglages d'avant sont remis (le parcours n'a pas changé)."""
         reg = self.registry
         params = reg[op.Name]["params"]
+        old = dict(params)
         for key, value in (("depth", depth), ("step_down", step_down), ("safe_margin", safe_margin)):
             if value is not None:
                 params[key] = float(value)
         self._save_registry(reg)
-        self._generate_wrap(op)
+        try:
+            self._generate_wrap(op)
+        except Exception:
+            reg = self.registry
+            reg[op.Name]["params"] = old
+            self._save_registry(reg)
+            raise
 
     def _generate_wrap(self, op):
         """(Re)calcule le G-code enroulé depuis le dessin, le brut rond et le profil machine."""
@@ -594,6 +607,8 @@ class Project(object):
         cy, cz, sign = indexing.check_machine(self.machine)
         radius = wrapmod.radius_of_stock(self.job)
         wrapmod.check_stock_axis(self.job, (cy, cz))
+        wrapmod.check_depth(p["depth"], radius)
+        wrapmod.allow_job_without_model()
         base = []
         for name, subs in rec["wrap_base"]:
             obj = self.doc.getObject(name)
@@ -601,14 +616,17 @@ class Project(object):
                 raise UserError("wrapped engraving {op}: drawing object {name} not found", op=op.Label, name=name)
             base.append((obj, subs))
         wires = wrapmod.drawing_wires(base)
-        tool_r = self.library.tool(rec["tool_id"]).geometry.diameter / 2.0
-        warnings = wrapmod.check_layout(wires, radius, wrapmod.stock_x_range(self.job), tool_r)
+        # largeur réellement coupée à la profondeur finale (une V de 12,7 mm ne coupe que 0,3 mm à 0,5 mm)
+        reach = wrapmod.engrave_reach(self.library.tool(rec["tool_id"]), p["depth"])
+        warnings = wrapmod.check_layout(wires, radius, wrapmod.stock_x_range(self.job), reach)
+        rec["drawing_fp"] = wrapmod.drawing_fingerprint(self, rec)
         moves = wrapmod.flat_engrave_moves(wires, p["depth"], p["step_down"], p["safe_margin"])
         values = rec["values"]
-        lines = wrapmod.wrap_moves(moves, radius, (cy, cz), sign, values["feed_mm_min"], values["plunge_feed_mm_min"])
+        lines = wrapmod.wrap_moves(moves, radius, (cy, cz), sign, values["feed_mm_min"], values["plunge_feed_mm_min"],
+                                   self.machine.rotary.max_feed_deg_min)
         op.Gcode = wrapmod.path_gcode(lines)
         self._wrap_preview(op, wrapmod.preview_polylines(moves, radius, (cy, cz)))
-        rec["warnings"] = [w for w in rec.get("warnings", []) if not w.startswith(("drawing Y", "drawing X"))] + warnings
+        wrapmod.store_layout_warnings(rec, warnings)
         self._save_registry(reg)
         self.doc.recompute()
         return lines
@@ -622,6 +640,8 @@ class Project(object):
         reg = self.registry
         if op.Name in reg:
             reg[op.Name]["warnings"] = [tr_msg(exc)]
+            reg[op.Name].pop("layout_msgs", None)
+            reg[op.Name].pop("drawing_fp", None)  # en échec, pas « à recalculer »
             self._save_registry(reg)
         FreeCAD.Console.PrintWarning("CAM2027: %s: %s\n" % (op.Label, exc))
 
@@ -1247,7 +1267,11 @@ class Project(object):
         if indexing.is_index_op(obj):
             return "computed" if obj.Path.Commands and "Touched" not in (obj.State or []) else "todo"
         base = dressupmod.base_operation(obj)
-        return opsmod.compute_state(obj, base, self.registry.get(base.Name))
+        rec = self.registry.get(base.Name)
+        state = opsmod.compute_state(obj, base, rec)
+        if rec and state in ("computed", "warning") and wrapmod.is_wrap_op(base) and wrapmod.is_stale(self, rec):
+            return "stale"  # dessin ou brut changés depuis le calcul (le dessin n'est pas une dépendance FreeCAD)
+        return state
 
     def update_operation(self, op, params):
         """Modifie des propriétés d'une opération existante (registre mis à jour) ; retourne les noms ignorés.
@@ -1503,7 +1527,7 @@ class Project(object):
         for op in self.wrapped_operations():
             try:
                 self._generate_wrap(op)  # le dessin ou le brut ont pu changer
-            except wrapmod.DrawingRefused as exc:  # projet existant : modèle 3D pris pour dessin
+            except UserError as exc:  # dessin refusé, profondeur au-delà du rayon... : en échec, avec la raison
                 self._wrap_failed(op, exc)
         opsmod.patch_adaptive_slicing()  # projet rouvert : l'adaptative n'est pas encore passée par strategy_module
         opsmod.patch_surface_keepalive()
@@ -1534,6 +1558,7 @@ class Project(object):
             raise UserError("no operation to export")
         if not exportmod.has_active_machining(self.operations()):
             raise UserError("no active operation to export: the G-code would contain no machining")
+        self._refresh_stale_wraps()
         self.doc.recompute()
         if indexing.refresh(self):
             self.doc.recompute()
@@ -1541,7 +1566,8 @@ class Project(object):
         text = "\n".join(g for _n, g in sections)
         analysis = exportmod.analyze_gcode(text)
         issues = exportmod.verify(analysis, self.machine, self.stock_bounds()) + indexing.order_issues(self) \
-            + self.collision_issues() + keepout.issues(self) + exportmod.tool_number_issues(self)
+            + self.collision_issues() + keepout.issues(self) + exportmod.tool_number_issues(self) \
+            + self.empty_wrap_issues()
         if any(level == "error" for level, _m in issues):
             raise ExportBlocked(issues, sections, analysis)
         written = exportmod.write_gcode(sections, path)
@@ -1561,7 +1587,34 @@ class Project(object):
             "gcode": text,
         }
 
+    def _refresh_stale_wraps(self):
+        """Opérations enroulées dont le dessin ou le brut ont changé depuis le calcul : recalculées (en échec, avec la
+        raison, si le calcul est refusé), comme ``doc.recompute`` recalcule les autres opérations périmées."""
+        if not self.has_job:
+            return
+        reg = self.registry
+        for op in self.wrapped_operations():
+            rec = reg.get(op.Name)
+            if rec and rec.get("kind") != "rotary3d" and wrapmod.is_stale(self, rec):
+                try:
+                    self._generate_wrap(op)
+                except UserError as exc:
+                    self._wrap_failed(op, exc)
+
+    def empty_wrap_issues(self):
+        """Erreur d'export pour chaque opération enroulée active sans aucun mouvement de coupe (calcul en échec,
+        parcours vide) : le programme sortirait sans l'usinage attendu."""
+        if not self.has_job:
+            return []
+        out = []
+        for op in self.wrapped_operations():
+            if exportmod._is_active(op) and not opsmod.op_path_stats(op)["cutting"]:
+                out.append(("error", Msg("wrapped operation {op} has no cutting move (failed or empty toolpath): recompute it and read its warnings",  # noqa: E501
+                                         op=op.Label)))
+        return out
+
     def preview_gcode(self, post_processor=None, post_args=None):
+        self._refresh_stale_wraps()
         self.doc.recompute()  # jamais d'aperçu construit sur des parcours périmés
         if indexing.refresh(self):
             self.doc.recompute()
@@ -1570,7 +1623,7 @@ class Project(object):
         analysis = exportmod.analyze_gcode(text)
         issues = exportmod.verify(analysis, self.machine, self.stock_bounds() if self.has_job else None) \
             + indexing.order_issues(self) + (self.collision_issues() if self.has_job else []) + keepout.issues(self) \
-            + exportmod.tool_number_issues(self)
+            + exportmod.tool_number_issues(self) + self.empty_wrap_issues()
         return text, analysis, issues
 
     # -- sauvegarde -----------------------------------------------------------
