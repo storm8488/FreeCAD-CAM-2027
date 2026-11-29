@@ -136,6 +136,49 @@ def plan_time_loop(moves, accel=DEFAULT_ACCELERATION, deviation=DEFAULT_JUNCTION
 
 _MOVES = {"G0": True, "G00": True, "G1": False, "G01": False}
 _ARCS = ("G2", "G02", "G3", "G03")
+_CYCLES = ("G73", "G81", "G82", "G83", "G85", "G86", "G89")
+
+
+def _cycle_moves(name, p, modal, pos, z_start, retract_mode, feed, rapid, timed):
+    """Mouvements ``(p0, p1, vitesse)`` d'un cycle de perçage (NIST RS274NGC 3.5.16) et la position finale :
+    G0 en XY puis au plan R, descente à l'avance (par débourrages de Q en G73 / G83 : retour au plan R en G83,
+    petit recul en G73, reprise un peu au-dessus du fond précédent), arrêt P en G82 / G89 (ajouté à ``timed``),
+    sortie à l'avance en G85 / G89, retrait G0 au plan R (G99) ou à la hauteur de départ (G98)."""
+    modal.update({k: float(v) for k, v in p.items() if k in ("Z", "R", "Q", "P")})
+    x, y = p.get("X", pos[0]), p.get("Y", pos[1])
+    r = modal.get("R", pos[2])
+    zb = modal.get("Z", r)
+    out = []
+
+    def go(end, speed):
+        start = out[-1][1] if out else pos
+        if end != start:
+            out.append((start, end, speed))
+
+    go((x, y, pos[2]), rapid)
+    if r != pos[2]:
+        go((x, y, r), rapid)
+    q = modal.get("Q", 0.0) if name in ("G73", "G83") else 0.0
+    if q > 0 and zb < r:
+        a_bit = min(0.5, 0.05 * q)  # « un peu » au-dessus du fond précédent (le post grbl prend 5 % de Q)
+        z = r
+        while z > zb:
+            nxt = max(zb, z - q)
+            if z < r and name == "G83":
+                go((x, y, min(r, z + a_bit)), rapid)
+            go((x, y, nxt), feed)
+            z = nxt
+            if z > zb:
+                go((x, y, z + a_bit if name == "G73" else r), rapid)
+    else:
+        go((x, y, zb), feed)
+    if name in ("G82", "G89") and timed is not None and modal.get("P", 0.0) > 0:
+        timed.append(modal["P"])
+    back = r if retract_mode == "G99" else max(z_start, r)
+    if name in ("G85", "G89"):
+        go((x, y, r), feed)
+    go((x, y, back), rapid)
+    return out, (x, y, back)
 
 
 def path_moves(commands, rapid_mm_min, start=None, timed=None):
@@ -151,11 +194,29 @@ def path_moves(commands, rapid_mm_min, start=None, timed=None):
     out, feed = [], 0.0
     inverse = False
     pos = tuple(start) if start is not None else None
+    retract_mode, modal, z_start = "G98", {}, None
     for c in commands:
         name = c.Name.upper()
         if name in ("G93", "G94"):
             inverse = name == "G93"
             continue
+        if name in ("G98", "G99"):
+            retract_mode = name
+            continue
+        if name in _CYCLES:
+            p = c.Parameters
+            if "F" in p:
+                feed = float(p["F"])
+            if pos is None:
+                pos = (p.get("X", 0.0), p.get("Y", 0.0), p.get("R", p.get("Z", 0.0)))
+            if z_start is None:  # hauteur de départ de la série de cycles (retrait G98)
+                z_start = pos[2]
+            moves, pos = _cycle_moves(name, p, modal, pos, z_start, retract_mode, feed if feed > 0 else rapid,
+                                      rapid, timed)
+            out.extend(moves)
+            continue
+        if name == "G80" or name in _MOVES or name in _ARCS:
+            z_start = None
         rapid_move = _MOVES.get(name)
         if rapid_move is None and name not in _ARCS:
             continue
