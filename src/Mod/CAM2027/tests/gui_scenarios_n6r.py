@@ -15,6 +15,7 @@ Plafonds : pause ``F5_MAX_PAUSE`` s, délai d'arrêt ``F5_MAX_STOP_DELAY`` s ; u
 import hashlib
 import os
 import shutil
+import threading
 import time
 import traceback
 
@@ -136,6 +137,9 @@ def measure(scenario, proj, stop_after=None):
         seen["t0"] = time.time()
         if stop_after is not None:
             QtCore.QTimer.singleShot(int(stop_after * 1000), click_stop)
+            # processus de calcul vus pendant le calcul (dans un fil : la requête prend 1 à 2 s)
+            QtCore.QTimer.singleShot(int(max(0.0, stop_after - 8.0) * 1000), lambda: threading.Thread(
+                target=lambda: seen.__setitem__("workers_during", len(_workers_left())), daemon=True).start())
         return True
 
     G.driver.handlers[G.tr("Rotary machining (continuous A axis)")] = fill
@@ -166,11 +170,10 @@ def _workers_left():
     """Processus de calcul de la finition rotative encore en vie (lignes de commande ``parallel_rotary``)."""
     import subprocess
 
-    try:
-        out = subprocess.run(["wmic", "process", "where", "name='python.exe'", "get", "CommandLine"],
-                             capture_output=True, text=True, timeout=20).stdout
-    except Exception:
-        return []
+    out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                          "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
+                          "ForEach-Object { $_.CommandLine }"],
+                         capture_output=True, text=True, timeout=60).stdout  # wmic : absent de Windows 11
     return [line.strip() for line in out.splitlines() if "parallel_rotary" in line]
 
 
@@ -216,6 +219,10 @@ def scenario_stop(scenario, tmp):
             G.problem(scenario, "control came back %.2f s after Stop the computation (> %.1f s)" % (
                 delay, f5.MAX_STOP_DELAY))
     left = _workers_left()
+    G.log("  R %s: computation processes during the computation %s, after the stop %d" % (
+        scenario, seen.get("workers_during"), len(left)))
+    if not seen.get("workers_during"):
+        G.problem(scenario, "no rotary computation process seen during the computation")
     if left:
         G.problem(scenario, "%d rotary computation process(es) still running after the stop" % len(left))
     FreeCAD.closeDocument(proj.doc.Name)
