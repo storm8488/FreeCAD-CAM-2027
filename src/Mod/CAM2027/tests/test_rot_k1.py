@@ -267,6 +267,45 @@ class TestCuttingLength(unittest.TestCase):
                                         params={"stepover": 1.0, "sample": 0.5, "step_down": 3.0})
         self.assertFalse(any(w.startswith("the tool goes") for w in rec["warnings"]), rec["warnings"])
 
+class TestOtherCuttersSorted(unittest.TestCase):
+    """Constat 4 : seules les facettes utiles à la boule étaient triées ; pour la plate, la torique et la V, toute la
+    bande sous la fraise allait à OpenCamLib (figurine, V de 12,7 : 535 Mo et 1,6 s par angle). Le tri vaut
+    maintenant pour toutes les fraises, mêmes hauteurs qu'OpenCamLib sur toutes les facettes."""
+
+    def test_same_heights_with_and_without_sorting(self):
+        import numpy as np
+        from cam2027.project import rotary
+
+        shape = Part.makeCylinder(12, 60, V(0, 0, 0), V(1, 0, 0)).fuse(Part.makeSphere(6, V(20, 0, 11))).cut(
+            Part.makeBox(8, 30, 6, V(35, -15, 8)))
+        model = rotary.RotaryModel([shape, _box(SLAB), _box(BLOCK)], (0.0, 0.0), deflection=0.05)
+        real = rotary._above_floor
+        culled = []
+
+        def spy(*args):
+            out = real(*args)
+            culled.append(int((~out[args[4]]).sum()))
+            return out
+
+        xs = np.linspace(model.x_min, model.x_max, 161)
+        for spec in (("cyl", 6.0, 24.0), ("drop", 6.0, 1.0, 24.0), ("cone", 12.7, math.radians(30.0), 50.8),
+                     ("cylcone", 0.4, 6.0, math.radians(45.0))):
+            cutter = rotary.cutter_from_spec(spec)
+            reach = cutter.getRadius() + 0.5
+            for theta in (0.0, 0.7, 2.1, 3.9, 5.5):
+                try:
+                    rotary._above_floor = spy
+                    got = model.heights(theta, xs, cutter, reach)
+                    rotary._above_floor = lambda X, yr, zr, f, keep, *a: np.ones(len(f), dtype=bool)
+                    ref = model.heights(theta, xs, cutter, reach)
+                finally:
+                    rotary._above_floor = real
+                self.assertTrue(np.array_equal(np.isnan(got), np.isnan(ref)), (spec, theta))
+                both = ~np.isnan(ref)
+                self.assertLess(float(np.abs(got[both] - ref[both]).max()), 1e-9, (spec, theta))
+            self.assertGreater(sum(culled), 0, spec)
+            del culled[:]
+
 
 if __name__ == "__main__":
     unittest.main()

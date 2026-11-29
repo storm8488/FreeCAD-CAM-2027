@@ -449,9 +449,13 @@ class RotaryModel(object):
         keep = (ty.min(axis=1) <= reach) & (ty.max(axis=1) >= -reach) & (tz.max(axis=1) > 0.0)
         if not keep.any():  # aucune facette sous la fraise : OpenCamLib planterait sur une surface vide (T3)
             return np.full(len(xs), np.nan)
-        if type(cutter).__name__ == "BallCutter":
+        # boule : bord exact ; autres fraises (plate, torique, V) : bord tabulé (V de 12,7 : 535 Mo et 1,6 s par
+        # angle sur la figurine sans ce tri, contre 229 Mo et 0,5 s pour la boule)
+        ball = type(cutter).__name__ == "BallCutter"
+        rise = None if ball else _rise_table(cutter)
+        if ball or rise is not None:
             keep &= _above_floor(self.v[:, 0], yr, zr, self.f, keep, tz.max(axis=1), np.asarray(xs, dtype=float),
-                                 float(cutter.getRadius()))
+                                 float(cutter.getRadius()), rise)
         stl = ocl.STLSurf()
         X = self.v[:, 0]
         for a, b, d in self.f[keep].tolist():
@@ -478,10 +482,33 @@ class RotaryModel(object):
 MAX_FLOOR_PAIRS = 3000000
 
 
-def _above_floor(X, yr, zr, f, keep, tri_zmax, xs, R):
-    """Facettes gardées qui peuvent porter la boule (rayon ``R``) en au moins un point de ``xs`` : résultat
+#: fraises dont le bord est tabulé (``_rise_table``) : id -> (fraise, table), la fraise gardée (id non réutilisé)
+_RISE = {}
+
+
+def _rise_table(cutter, n=64):
+    """Hauteur du bord de la fraise au-dessus de sa pointe en ``n + 1`` distances de 0 au rayon (``_edge_rise``) :
+    ``(distances, hauteurs)``. Bords convexes (plate, torique, V) : l'interpolation linéaire ne les sous-estime
+    jamais, le plancher de ``_above_floor`` reste sous la vraie hauteur."""
+    np = _np()
+    hit = _RISE.get(id(cutter))
+    if hit is not None and hit[0] is cutter:
+        return hit[1]
+    R = float(cutter.getRadius())
+    ds = np.r_[np.linspace(0.0, R, n, endpoint=False), R * (1.0 - 1e-9)]
+    table = (ds, np.array([_edge_rise(cutter, d) for d in ds.tolist()]))
+    if not np.isfinite(table[1]).all():
+        table = None  # bord introuvable : pas de tri
+    while len(_RISE) >= 8:
+        _RISE.pop(next(iter(_RISE)))
+    _RISE[id(cutter)] = (cutter, table)
+    return table
+
+
+def _above_floor(X, yr, zr, f, keep, tri_zmax, xs, R, rise=None):
+    """Facettes gardées qui peuvent porter la fraise (rayon ``R``) en au moins un point de ``xs`` : résultat
     d'OpenCamLib inchangé, surface STL plus petite (finition 3D rotative : la reconstruire facette par facette
-    à chaque angle coûtait autant que le calcul).
+    à chaque angle coûtait autant que le calcul). ``rise`` : bord de la fraise (``_rise_table``), boule si None.
 
     La pointe posée sur une facette est sous le point de contact, donc sous le haut de la facette ; un sommet à
     une distance d < R de l'axe de la fraise la porte au moins à ``z + sqrt(R² - d²) - R``. Une facette dont le
@@ -508,7 +535,10 @@ def _above_floor(X, yr, zr, f, keep, tri_zmax, xs, R):
             k = np.repeat(np.arange(len(vx)), counts)
             smp = np.repeat(lo, counts) + (np.arange(m) - np.repeat(np.cumsum(counts) - counts, counts))
             d2 = (xs[smp] - vx[k]) ** 2 + vy[k] ** 2
-            z = vz[k] + np.sqrt(np.clip(R * R - d2, 0.0, None)) - R
+            if rise is None:
+                z = vz[k] + np.sqrt(np.clip(R * R - d2, 0.0, None)) - R
+            else:
+                z = vz[k] - np.interp(np.sqrt(d2), rise[0], rise[1])
             order = np.argsort(smp, kind="stable")
             ss, zs = smp[order], z[order]
             starts = np.flatnonzero(np.r_[True, ss[1:] != ss[:-1]])
