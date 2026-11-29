@@ -112,6 +112,7 @@ class Project(object):
         proj = cls(doc, info)
         proj.install_patches()
         proj.light_surface_clones()  # [C1] rouvert : forme des clones de surface (non enregistrée) remise
+        indexing.light_rotated(doc, proj.machine)  # copies tournées des index (non enregistrées) remises
         return proj
 
     def light_surface_clones(self):
@@ -1234,6 +1235,7 @@ class Project(object):
         if index_deg is not None and abs(index_deg) > 1e-9:
             base = indexing.index_base(self, rec["kind"], base, index_deg, tool.geometry.diameter)
         self.set_operation_base(op, base)
+        indexing.purge_rotated(self.doc)  # copie de l'ancien angle qui ne sert plus
         rec["index_deg"] = index_deg
         self._save_registry(reg)
         indexing.sync(self)
@@ -1448,6 +1450,7 @@ class Project(object):
             bit_name = rec.get("toolbit") or ""
             if bit_name and self.doc.getObject(bit_name) is not None:
                 bridge.remove_toolbit(self.doc, self.doc.getObject(bit_name))
+        indexing.purge_rotated(self.doc)  # copie tournée de sa dernière opération : 154 Mo de moins (figurine)
         self._save_registry(reg)
         indexing.sync(self)
         self._renumber()
@@ -1541,7 +1544,7 @@ class Project(object):
         text = "\n".join(g for _n, g in sections)
         analysis = exportmod.analyze_gcode(text)
         issues = exportmod.verify(analysis, self.machine, self.stock_bounds()) + indexing.order_issues(self) \
-            + self.collision_issues() + keepout.issues(self) + exportmod.tool_number_issues(self)
+            + indexing.stock_axis_issues(self) + self.collision_issues() + keepout.issues(self) + exportmod.tool_number_issues(self)
         if any(level == "error" for level, _m in issues):
             raise ExportBlocked(issues, sections, analysis)
         written = exportmod.write_gcode(sections, path)
@@ -1569,7 +1572,8 @@ class Project(object):
         text = "\n".join(g for _n, g in sections)
         analysis = exportmod.analyze_gcode(text)
         issues = exportmod.verify(analysis, self.machine, self.stock_bounds() if self.has_job else None) \
-            + indexing.order_issues(self) + (self.collision_issues() if self.has_job else []) + keepout.issues(self) \
+            + indexing.order_issues(self) + indexing.stock_axis_issues(self) \
+            + (self.collision_issues() if self.has_job else []) + keepout.issues(self) \
             + exportmod.tool_number_issues(self)
         return text, analysis, issues
 
