@@ -946,8 +946,11 @@ def prep_sheet(project, sections, analysis, issues, out_paths):
             lo, hi = analysis["bbox"][axis]
             lines.append("- %s: %.3f .. %.3f" % (axis, lo, hi))
     g93_feed = analysis.get("max_feed_g93", 0.0)
-    lines.append("- Max feed: F%.0f%s, spindle: %s, tool changes (M6): %d, pauses (M0): %d" % (
-        analysis["max_feed"], (", inverse-time (G93) moves up to %.0f mm/min along X/Y/Z" % g93_feed) if g93_feed else "",
+    feeds = ["F%.0f" % analysis["max_feed"]] if analysis["max_feed"] or not g93_feed else []  # pas de « F0 » en G93
+    if g93_feed:
+        feeds.append("inverse-time (G93) moves up to %.0f mm/min along X/Y/Z" % g93_feed)
+    lines.append("- Max feed: %s, spindle: %s, tool changes (M6): %d, pauses (M0): %d" % (
+        ", ".join(feeds),
         ", ".join("S%.0f" % s for s in analysis["spindle_speeds"]), analysis["tool_changes"],
         analysis.get("pauses", 0)))
     lines.append("")
@@ -993,7 +996,7 @@ def rotary_setup_lines(machine, analysis):
     limits = ("A%.3f .. A%.3f" % (rot.min_deg, rot.max_deg) if rot.min_deg is not None and rot.max_deg is not None
               else "not set")
     lines.append("- A range used: A%.3f .. A%.3f (machine profile: %s)" % (lo, hi, limits))
-    if analysis.get("a_wrap_lines"):
+    if analysis.get("max_a_rate"):
         lines.append("- A rotation while cutting: up to %.0f deg/min (machine profile: %s)" % (
             analysis.get("max_a_rate", 0.0), ("%.0f deg/min" % rot.max_feed_deg_min) if rot.max_feed_deg_min
             else "not set"))
