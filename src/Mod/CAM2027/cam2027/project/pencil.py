@@ -197,19 +197,17 @@ def _resample(line, spacing):
 
 def drop_ball(shapes, lines, diameter, zmin, deflection=0.01, length=50.0):
     """Hauteurs exactes (OpenCamLib, pointe de la boule) le long des passes : ``[[(x, y, z)]]``."""
+    from . import sim
+
     ocl = _ocl()
     stl = ocl.STLSurf()
     n = 0
     for shape in shapes:
-        try:
-            fresh = shape.copy(True, False)
-        except TypeError:
-            fresh = shape
-        verts, tris = fresh.tessellate(deflection)
-        for a, b, c in tris:
-            va, vb, vc = verts[a], verts[b], verts[c]
-            stl.addTriangle(ocl.Triangle(ocl.Point(va.x, va.y, va.z), ocl.Point(vb.x, vb.y, vb.z),
-                                         ocl.Point(vc.x, vc.y, vc.z)))
+        # triangulation de la carte de hauteur reprise (même copie, même déflexion ; maillage d'origine d'une
+        # surface 3D issue d'un maillage) au lieu d'une seconde
+        verts, tris = sim._tessellation(shape, deflection)
+        for va, vb, vc in verts[tris].tolist():
+            stl.addTriangle(ocl.Triangle(ocl.Point(*va), ocl.Point(*vb), ocl.Point(*vc)))
             n += 1
     if n == 0:  # OpenCamLib sur une surface vide : plantage de FreeCAD (T3)
         raise UserError("3D finishing: the model gives no triangle to follow (empty or degenerate shape)")

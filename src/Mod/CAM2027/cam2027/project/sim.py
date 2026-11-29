@@ -1007,18 +1007,64 @@ def _tessellation(shape, deflection):
             if same:
                 _TESSELLATIONS.append(_TESSELLATIONS.pop(i))
                 return pts, tri
-    try:
-        fresh = shape.copy(True, False)
-    except TypeError:
-        fresh = shape
-    points, triangles = fresh.tessellate(deflection)
-    pts = np.array([[v.x, v.y, v.z] for v in points]) if points else np.zeros((0, 3))
-    tri = np.asarray(triangles, dtype=int) if triangles else np.zeros((0, 3), dtype=int)
+    source = _mesh_source(shape)
+    if source is not None:
+        pts, tri = source
+    else:
+        try:
+            fresh = shape.copy(True, False)
+        except TypeError:
+            fresh = shape
+        points, triangles = fresh.tessellate(deflection)
+        pts = np.array([[v.x, v.y, v.z] for v in points]) if points else np.zeros((0, 3))
+        tri = np.asarray(triangles, dtype=int) if triangles else np.zeros((0, 3), dtype=int)
     pts.setflags(write=False)
     tri.setflags(write=False)
     _TESSELLATIONS.append((shape, deflection, pts, tri))
     del _TESSELLATIONS[:-_TESSELLATIONS_MAX]
     return pts, tri
+
+
+def _mesh_source(shape):
+    """Triangles ``(points, triangles)`` du maillage d'origine quand ``shape`` est une surface 3D issue d'un maillage
+    (``importers.mesh_to_surface`` : une face plane par facette), ou la forme d'un clone ou d'une copie retournée de
+    celle-ci (mêmes faces, autre placement) ; None sinon. Ce sont ses triangles : la copie et la triangulation par
+    OpenCascade des 578 000 faces de la figurine prenaient 80 s par calcul (0,4 s ainsi). Le maillage doit encore
+    correspondre à la surface (même nombre de faces, première facette sur la première face), sinon None."""
+    np = _np()
+    from . import importers
+
+    try:
+        docs = list(FreeCAD.listDocuments().values())
+    except Exception:
+        return None
+    for doc in docs:
+        for obj in doc.Objects:
+            if not obj.Name.endswith("_surface") or not importers.is_mesh_surface(obj):
+                continue
+            mesh = doc.getObject(obj.Name[:-len("_surface")])
+            src = getattr(obj, "Shape", None)
+            if mesh is None or not hasattr(mesh, "Mesh") or src is None:
+                continue
+            try:
+                if not src.isPartner(shape):
+                    continue
+                points, facets = mesh.Mesh.Topology
+                if not facets or len(facets) != shape.countElement("Face"):
+                    return None
+                pts = np.array([[v.x, v.y, v.z] for v in points], dtype=float)
+                tri = np.asarray(facets, dtype=int).reshape(-1, 3)
+                m = shape.Placement.multiply(src.Placement.inverse()).toMatrix()
+                R = np.array([[m.A11, m.A12, m.A13], [m.A21, m.A22, m.A23], [m.A31, m.A32, m.A33]])
+                pts = pts @ R.T + np.array([m.A14, m.A24, m.A34])
+                first = np.array([[v.X, v.Y, v.Z] for v in shape.getElement("Face1").Vertexes])
+            except Exception:
+                return None
+            corners = pts[tri[0]]
+            if len(first) != 3 or max(np.abs(corners - p).max(axis=1).min() for p in first) > 1e-6:
+                return None  # maillage déplacé ou modifié depuis : triangulation de la surface
+            return pts, tri
+    return None
 
 
 def model_heights(zmap, shapes, deflection=MODEL_DEFLECTION, lateral=0.0):

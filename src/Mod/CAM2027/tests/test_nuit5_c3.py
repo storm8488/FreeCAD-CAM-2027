@@ -356,5 +356,56 @@ class TestPencilDrop(unittest.TestCase):
             numpy.testing.assert_array_equal(pencil._resample(line, 0.5), resample_ref(line, 0.5))
 
 
+class TestMeshSurfaceTriangles(unittest.TestCase):
+    """[47] Surface 3D issue d'un maillage : ses triangles viennent du maillage, sans triangulation, même carte."""
+
+    def setUp(self):
+        import MeshPart
+        from cam2027.project import importers
+
+        self.doc = FreeCAD.newDocument("C3Mesh")
+        self.mesh = self.doc.addObject("Mesh::Feature", "Cap")
+        cap = Part.makeSphere(10).common(Part.makeBox(30, 30, 30, V(-15, -15, 0)))
+        self.mesh.Mesh = MeshPart.meshFromShape(cap, LinearDeflection=0.2)
+        self.mesh.Placement = FreeCAD.Placement(V(5, 0, 0), FreeCAD.Rotation())
+        self.surface = importers.mesh_to_surface(self.doc, self.mesh)
+        self.clone = importers.surface_clone(self.surface)
+        self.clone.Placement = FreeCAD.Placement(V(1, 2, 3), FreeCAD.Rotation(V(0, 0, 1), 30))
+        self.doc.recompute()
+        sim._TESSELLATIONS[:] = []
+
+    def tearDown(self):
+        FreeCAD.closeDocument(self.doc.Name)
+        sim._TESSELLATIONS[:] = []
+
+    def _heights(self, shapes):
+        z = sim.ZMap(-20.0, -20.0, 25.0, 25.0, 20.0, 0.25)
+        return sim.model_heights(z, shapes)
+
+    def test_same_heights_from_the_mesh(self):
+        import numpy
+
+        shapes = [self.surface.Shape, self.clone.Shape]
+        for shape in shapes:
+            self.assertIsNotNone(sim._mesh_source(shape))
+        fast = self._heights(shapes)
+        sim._TESSELLATIONS[:] = []
+        saved = sim._mesh_source
+        sim._mesh_source = lambda shape: None  # triangulation par OpenCascade, comme avant
+        try:
+            slow = self._heights(shapes)
+        finally:
+            sim._mesh_source = saved
+        numpy.testing.assert_array_equal(numpy.isfinite(fast), numpy.isfinite(slow))
+        ok = numpy.isfinite(slow)
+        self.assertGreater(ok.sum(), 1000)
+        numpy.testing.assert_allclose(fast[ok], slow[ok], atol=1e-9)
+
+    def test_moved_mesh_not_used(self):
+        self.mesh.Placement = FreeCAD.Placement(V(9, 0, 0), FreeCAD.Rotation())
+        self.assertIsNone(sim._mesh_source(self.clone.Shape))
+        self.assertIsNone(sim._mesh_source(Part.makeBox(1, 1, 1)))
+
+
 if __name__ == "__main__":
     unittest.main()
