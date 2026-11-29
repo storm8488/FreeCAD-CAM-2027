@@ -962,6 +962,7 @@ class Project(object):
                 del pending[:]
 
             level = None  # Z des mouvements de coupe horizontaux en attente (fraise plate)
+            level_end = 0  # fin, dans ``pending``, de la dernière coupe horizontale du niveau en attente
             for rapid, p0, p1, index in segments:
                 z_low = min(p0[2], p1[2])
                 for name, role, depth, at in (sim.clamp_contacts(p0, p1, envelope, boxes) if z_low < clamp_top else ()):
@@ -974,8 +975,15 @@ class Project(object):
                     # pré-contrôle renvoie le paquet au séquentiel). Les plongées et pentes entre deux niveaux
                     # ne comptent pas ; un niveau minuscule rejoint le suivant.
                     if level is not None and p0[2] != level and len(pending) >= LEVEL_BATCH_MIN:
+                        # pentes et plongées après la dernière coupe du niveau (rampe d'hélice vers le suivant) :
+                        # dans le paquet du niveau suivant, avec le tour plat du fond qui les couvre
+                        # (``sim.drop_dominated``)
+                        tail = pending[level_end:]
+                        del pending[level_end:]
                         flush()
+                        pending.extend(tail)
                     level = p0[2]
+                    level_end = len(pending) + 1
                 pending.append((p0, p1, index, rapid))
                 if len(pending) >= PENDING_SEGMENTS:
                     flush()

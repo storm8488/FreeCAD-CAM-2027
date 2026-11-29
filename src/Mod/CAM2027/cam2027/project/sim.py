@@ -141,10 +141,11 @@ class ZMap(object):
 
         Fraise plate : les segments horizontaux (et les verticaux, disque au point bas) sont regroupés par
         hauteur, quel que soit leur ordre, et chaque groupe est rempli par colonnes (``_sweep_flat_level``) ;
-        boule : les segments horizontaux de même hauteur sont évalués sur leurs seules capsules
-        (``_sweep_ball_level``) ; les segments inclinés, et tout pour les autres profils, passent par fenêtres
-        communes (``_sweep_chunk``)."""
+        autres profils : les segments horizontaux de même hauteur sont évalués sur leurs seules capsules
+        (``_sweep_ball_level``) ; les segments inclinés passent par paires segment-cellule (``_sweep_pairs``), sauf
+        ceux qu'un segment horizontal du même lot couvre déjà plus bas (``drop_dominated``)."""
         np = _np()
+        P0, P1 = drop_dominated(P0, P1)
         P0, P1 = split_segments(P0, P1, tool)
         if tool.kind == "flat" and len(P0):
             P0, P1, rest0, rest1 = flat_groups_ready(P0, P1)
@@ -152,7 +153,7 @@ class ZMap(object):
                 sel = P0[:, 2] == z
                 self._sweep_flat_level(P0[sel], P1[sel], float(z), tool.radius)
             P0, P1 = rest0, rest1
-        elif tool.kind == "ball" and len(P0):
+        elif len(P0):  # boule, torique, conique : à plat, le point le plus proche est le plus bas (profil croissant)
             level = P0[:, 2] == P1[:, 2]
             H0, H1 = P0[level], P1[level]
             for z in np.unique(H0[:, 2]):
@@ -411,8 +412,13 @@ class ZMap(object):
         else:
             z_tip = np.where(vertical, np.minimum(z0, z1), z0 + t * dz)
             z = z_tip + tool.lift(np.minimum(d, r))
-            if (dz != 0).any():
+            slope = dz != 0
+            if slope.all() or (slope.any() and np.ndim(z) != 1):  # fenêtres communes : tout le paquet
                 z = np.minimum(z, self._slope_bottom(X, Y, x0, y0, z0, dx, dy, dz, L2s, vertical, t_foot, tool))
+            elif slope.any():  # paires segment-cellule : la recherche du point bas sur les seules paires en pente
+                k = np.nonzero(slope)[0]
+                z[k] = np.minimum(z[k], self._slope_bottom(X[k], Y[k], x0[k], y0[k], z0[k], dx[k], dy[k], dz[k],
+                                                           L2s[k], vertical[k], t_foot[k], tool))
         return z, inside, vertical
 
     @staticmethod
@@ -574,6 +580,45 @@ def flat_groups_ready(P0, P1):
         H1[v] = H0[v]
     rest = ~(horizontal | vertical)
     return H0, H1, P0[rest], P1[rest]
+
+
+#: pas des clés XY de ``drop_dominated`` (mm) : mêmes cordes d'un tour d'hélice à l'autre, à l'arrondi du calcul près
+DOMINATED_KEY_MM = 1e-9
+
+
+def drop_dominated(P0, P1):
+    """Retire les segments inclinés qu'un segment horizontal du même lot, aux mêmes extrémités XY (dans un sens ou
+    l'autre) et pas plus haut que leur point bas, couvre déjà : en chaque point, la fraise du segment incliné est
+    au-dessus de celle du segment horizontal, elle n'enlève rien de plus (minimum), quel que soit le profil. Ce
+    sont les rampes des hélices, dont les demi-tours plats du fond repassent sur les mêmes cordes : 120 000 des
+    143 000 segments d'une ébauche sur brut du dôme, l'essentiel du temps de son contrôle matière."""
+    np = _np()
+    if len(P0) < 2:
+        return P0, P1
+    horizontal = P0[:, 2] == P1[:, 2]
+    moves = (P0[:, 0] != P1[:, 0]) | (P0[:, 1] != P1[:, 1])
+    flat = horizontal & moves
+    slope = ~horizontal & moves
+    if not flat.any() or not slope.any():
+        return P0, P1
+    sel = np.nonzero(flat | slope)[0]
+    a = np.rint(P0[sel, :2] / DOMINATED_KEY_MM).astype(np.int64)
+    b = np.rint(P1[sel, :2] / DOMINATED_KEY_MM).astype(np.int64)
+    swap = (a[:, 0] > b[:, 0]) | ((a[:, 0] == b[:, 0]) & (a[:, 1] > b[:, 1]))
+    lo = np.where(swap[:, None], b, a)
+    hi = np.where(swap[:, None], a, b)
+    _keys, group = np.unique(np.hstack([lo, hi]), axis=0, return_inverse=True)
+    group = group.reshape(-1)
+    is_flat = flat[sel]
+    lowest = np.full(len(_keys), np.inf)
+    np.minimum.at(lowest, group[is_flat], P0[sel[is_flat], 2])
+    low = np.minimum(P0[sel, 2], P1[sel, 2])
+    covered = ~is_flat & (lowest[group] <= low)
+    if not covered.any():
+        return P0, P1
+    keep = np.ones(len(P0), dtype=bool)
+    keep[sel[covered]] = False
+    return P0[keep], P1[keep]
 
 
 def split_segments(P0, P1, tool):

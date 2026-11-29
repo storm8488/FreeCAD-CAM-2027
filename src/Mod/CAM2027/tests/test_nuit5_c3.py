@@ -198,5 +198,163 @@ def _square_path(size):
                       Path.Command("G1", {"X": size, "F": 10.0}), Path.Command("G1", {"Y": size})])
 
 
+def _reference_sweep(zmap, P0, P1, tool):
+    """Carte par fenêtres communes (``_bottom``, segment par segment de 16), sans aucun chemin rapide."""
+    import numpy
+
+    P0, P1 = sim.split_segments(P0, P1, tool)
+    for s0 in range(0, len(P0), 16):
+        res = zmap._bottom(P0[s0:s0 + 16], P1[s0:s0 + 16], tool)
+        if res is None:
+            continue
+        i0, i1, j0, j1, Z, _v = res
+        numpy.minimum(zmap.top[i0:i1, j0:j1], Z.min(axis=0), out=zmap.top[i0:i1, j0:j1])
+
+
+def _helix_segments():
+    """Rampes d'hélice et leurs demi-tours plats du fond (``stockrough._helix``), plus des coupes quelconques."""
+    import numpy
+    from cam2027.project import stockrough
+
+    segs = []
+    for (cx, cy), z_from, z_to in (((8.0, 8.0), 6.0, 2.0), ((15.0, 12.0), 4.0, 1.5)):
+        pts, _arcs = stockrough._helix((cx, cy), 2.5, z_from, z_to, 3.0)
+        segs += list(zip(pts[:-1], pts[1:]))
+    rng = numpy.random.RandomState(7)
+    for _k in range(40):
+        a = rng.uniform(2, 20, 2)
+        b = a + rng.uniform(-4, 4, 2)
+        z0, z1 = rng.uniform(1, 6, 2)
+        segs.append(((a[0], a[1], z0), (b[0], b[1], z0 if _k % 2 else z1)))  # horizontales et pentes
+    segs.append(((5.0, 5.0, 6.0), (5.0, 5.0, 1.0)))  # plongée
+    segs.append(((3.0, 15.0, 5.0), (9.0, 15.0, 2.0)))  # pente non couverte
+    segs.append(((9.0, 15.0, 3.0), (3.0, 15.0, 3.0)))  # horizontale aux mêmes XY, plus haute que son point bas
+    P0 = numpy.array([q[0] for q in segs], dtype=float)
+    P1 = numpy.array([q[1] for q in segs], dtype=float)
+    return P0, P1
+
+
+class TestSweepSameMap(unittest.TestCase):
+    """[13] [14] [16] Rampes couvertes écartées, torique / conique à plat par capsules : même carte qu'avant."""
+
+    PROFILES = [sim.ToolProfile("flat", 3.0), sim.ToolProfile("ball", 3.0),
+                sim.ToolProfile("bull", 4.0, corner_radius=1.0),
+                sim.ToolProfile("cone", 4.0, tip_diameter=0.4, included_angle_deg=90.0)]
+
+    def test_same_map_all_profiles(self):
+        import numpy
+
+        P0, P1 = _helix_segments()
+        for tool in self.PROFILES:
+            new = sim.ZMap(0.0, 0.0, 24.0, 22.0, 8.0, 0.25)
+            new.sweep_arrays(P0.copy(), P1.copy(), tool)
+            ref = sim.ZMap(0.0, 0.0, 24.0, 22.0, 8.0, 0.25)
+            _reference_sweep(ref, P0.copy(), P1.copy(), tool)
+            numpy.testing.assert_allclose(new.top, ref.top, atol=1e-9, err_msg=tool.kind)
+
+    def test_ramps_dropped_others_kept(self):
+        import numpy
+
+        P0, P1 = _helix_segments()
+        Q0, Q1 = sim.drop_dominated(P0, P1)
+        ramps = (P0[:, 2] != P1[:, 2]) & ((P0[:, 0] != P1[:, 0]) | (P0[:, 1] != P1[:, 1]))
+        self.assertLess(len(Q0), len(P0) - 30)  # les rampes des deux hélices
+        kept = {tuple(numpy.round(numpy.hstack([a, b]), 6)) for a, b in zip(Q0, Q1)}
+        self.assertIn((3.0, 15.0, 5.0, 9.0, 15.0, 2.0), kept)  # horizontale plus haute : la pente reste
+        self.assertIn((5.0, 5.0, 6.0, 5.0, 5.0, 1.0), kept)  # plongée
+        self.assertEqual(len(Q0), len(P0) - int(ramps.sum()) + sum(
+            1 for a, b, r in zip(P0, P1, ramps) if r and tuple(numpy.round(numpy.hstack([a, b]), 6)) in kept))
+
+
+def _drop_ball_reference(shapes, lines, diameter, zmin):
+    """Chute d'avant [48] : ``PathDropCutter`` passe par passe."""
+    from cam2027.project import pencil
+
+    ocl = pencil._ocl()
+    stl = ocl.STLSurf()
+    for shape in shapes:
+        verts, tris = shape.copy(True, False).tessellate(0.01)
+        for a, b, c in tris:
+            va, vb, vc = verts[a], verts[b], verts[c]
+            stl.addTriangle(ocl.Triangle(ocl.Point(va.x, va.y, va.z), ocl.Point(vb.x, vb.y, vb.z),
+                                         ocl.Point(vc.x, vc.y, vc.z)))
+    pdc = ocl.PathDropCutter()
+    pdc.setSTL(stl)
+    cutter = ocl.BallCutter(diameter, 50.0)  # gardée : OpenCamLib ne retient que son adresse
+    pdc.setCutter(cutter)
+    pdc.setZ(zmin)
+    pdc.setSampling(pencil.SAMPLING)
+    out = []
+    for line in lines:
+        path = ocl.Path()
+        for a, b in zip(line[:-1], line[1:]):
+            path.append(ocl.Line(ocl.Point(float(a[0]), float(a[1]), 0.0), ocl.Point(float(b[0]), float(b[1]), 0.0)))
+        pdc.setPath(path)
+        pdc.run()
+        out.append([(p.x, p.y, p.z) for p in pdc.getCLPoints()])
+    return out
+
+
+class TestPencilDrop(unittest.TestCase):
+    """[48] Chute de la boule en un seul calcul multi-fil : mêmes points, mêmes hauteurs."""
+
+    def test_same_points_as_path_drop_cutter(self):
+        import numpy
+        from cam2027.project import pencil
+
+        part = _fillets()
+        rng = numpy.random.RandomState(5)
+        lines = []
+        for n in (2, 3, 9, 25):
+            pts = numpy.cumsum(rng.uniform(-1.7, 1.7, (n, 2)), axis=0) + (30.0, 20.0)
+            lines.append(pencil._resample(pts, 0.5))
+        lines.append(numpy.array([[12.0, 9.0], [12.0, 9.0], [13.05, 9.0]]))  # morceau nul
+        raw = _drop_ball_reference([part], lines, 2.0, -1.0)
+        got = pencil.drop_ball([part], lines, 2.0, -1.0)
+        ref = [pencil._simplify(p) for p in raw if len(p) >= 2]
+        self.assertEqual(len(got), len(ref))
+        for g, r in zip(got, ref):
+            self.assertEqual(len(g), len(r))
+            numpy.testing.assert_allclose(numpy.array(g), numpy.array(r), atol=1e-9)
+        samples = sum(len(pencil._path_samples(l)) for l in lines)
+        self.assertEqual(samples, sum(len(p) for p in raw))
+
+    def test_simplify_and_resample_unchanged(self):
+        import numpy
+        from cam2027.project import pencil
+
+        def simplify_ref(pts, tol=0.002):
+            keep = [pts[0]]
+            for i in range(1, len(pts) - 1):
+                a, b, c = keep[-1], pts[i], pts[i + 1]
+                ab = [b[k] - a[k] for k in range(3)]
+                ac = [c[k] - a[k] for k in range(3)]
+                lac = math.sqrt(sum(v * v for v in ac))
+                if lac < 1e-9:
+                    continue
+                cross = [ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0]]
+                if math.sqrt(sum(v * v for v in cross)) / lac > tol:
+                    keep.append(b)
+            keep.append(pts[-1])
+            return keep
+
+        def resample_ref(line, spacing):
+            out = [line[0]]
+            for a, b in zip(line[:-1], line[1:]):
+                n = max(1, int(math.ceil(float(numpy.hypot(*(b - a))) / spacing)))
+                for k in range(1, n + 1):
+                    out.append(a + (b - a) * (k / float(n)))
+            return numpy.array(out)
+
+        rng = numpy.random.RandomState(11)
+        for n in (3, 10, 400):
+            t = numpy.linspace(0, 6, n)
+            pts = [tuple(v) for v in numpy.c_[t, numpy.sin(t) * (rng.rand(n) > 0.3), 0.001 * rng.rand(n)].tolist()]
+            self.assertEqual(pencil._simplify(pts), simplify_ref(pts))
+            line = numpy.cumsum(rng.uniform(-2, 2, (n, 2)), axis=0)
+            line[1] = line[0]  # morceau nul
+            numpy.testing.assert_array_equal(pencil._resample(line, 0.5), resample_ref(line, 0.5))
+
+
 if __name__ == "__main__":
     unittest.main()
