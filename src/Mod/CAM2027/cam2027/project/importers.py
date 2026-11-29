@@ -364,14 +364,18 @@ def mesh_to_surface(doc, mesh_obj, tolerance=0.05):
 
 
 def surface_clone(src):
-    """Clone de pièce du job pour une surface 3D (comme ``Job.createModelResourceClone``), sans le recalcul du
-    clone Draft : il recopiait les 578 000 faces en reconstruisant leur carte des éléments (secondes d'interface
-    figée). Le clone reçoit la forme de la surface telle quelle (mêmes faces, partagées) et n'est pas à
-    recalculer ; il suit ensuite la surface comme un clone Draft ordinaire."""
-    import Draft
+    """Clone de pièce du job pour une surface 3D (comme ``Job.createModelResourceClone``) sans recopier ses faces.
+    Le clone Draft (même objet, même Proxy) est construit ici : ``Draft.clone`` différait une mise en forme qui
+    listait deux fois les 578 000 faces (2,5 s d'interface figée) et son recalcul les recopiait en reconstruisant
+    leur carte des éléments. Le clone reçoit la forme de la surface telle quelle (mêmes faces, partagées) et n'est
+    pas à recalculer ; il suit ensuite la surface comme un clone Draft ordinaire."""
     import Part
+    from draftobjects.clone import Clone
 
-    clone = Draft.clone(src)
+    clone = src.Document.addObject("Part::FeaturePython", "Clone")
+    clone.addExtension("Part::AttachExtensionPython")
+    Clone(clone)
+    clone.Objects = [src]
     clone.Label = "Model-%s" % src.Label
     clone.addProperty("App::PropertyString", "PathResource")
     clone.PathResource = "Model"
