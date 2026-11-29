@@ -2147,6 +2147,7 @@ def _read_stats(path, key, chunk=STATS_CHUNK):
     names = set()
     raw_feeds = set()
     bbox = {}
+    order = []
     cutting = 0
     for start in range(0, n, chunk):
         vals = {k: [] for k in _STATS_AXES}
@@ -2158,6 +2159,8 @@ def _read_stats(path, key, chunk=STATS_CHUNK):
             for k, v in c.Parameters.items():
                 lst = vals.get(k)
                 if lst is not None:
+                    if not lst and k not in bbox and k not in order:
+                        order.append(k)  # ordre d'apparition des axes, comme l'ancienne lecture
                     lst.append(v)
                 elif k == "F":
                     raw_feeds.add(v)
@@ -2169,6 +2172,7 @@ def _read_stats(path, key, chunk=STATS_CHUNK):
                 bbox[k] = (lo, hi)
         if start + chunk < n:
             yield None
+    bbox = {k: bbox[k] for k in order}
     stats = {"commands": n, "cutting": cutting, "feeds": sorted(set(round(float(f) * 60.0, 3) for f in raw_feeds)),
              "axes": sorted(bbox), "gcodes": sorted(names), "bbox": bbox, "length_mm": float(path.Length)}
     if len(_PATH_STATS) >= _PATH_STATS_MAX:

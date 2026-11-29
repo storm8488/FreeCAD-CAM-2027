@@ -110,8 +110,8 @@ def _read_json(path):
                     raise UserError(".tools archive without a JSON file")
                 names.sort(key=lambda n: (n.lower() != "tools.json", n))
                 with zf.open(names[0]) as fp:
-                    return json.loads(fp.read().decode("utf-8"))
-        with open(path, "r", encoding="utf-8") as fp:
+                    return json.loads(fp.read().decode("utf-8-sig"))
+        with open(path, "r", encoding="utf-8-sig") as fp:
             return json.load(fp)
     except (zipfile.BadZipFile, zlib.error, EOFError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError("fichier Fusion illisible (%s) : %s" % (type(exc).__name__, exc))

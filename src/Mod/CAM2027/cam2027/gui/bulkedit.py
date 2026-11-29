@@ -4,7 +4,7 @@
 La dernière colonne reçoit une nouvelle valeur, appliquée à toutes les opérations cochées ; « Différences
 seulement » masque les paramètres identiques partout."""
 
-from ..i18n import tr
+from ..i18n import tr, tr_msg
 from ..project import bulkedit
 from . import theme
 from .qt import QtCore, QtGui, QtWidgets
@@ -47,6 +47,11 @@ class BulkEditDialog(QtWidgets.QDialog):
         hint.setWordWrap(True)
         theme.set_role(hint, "muted")
         lay.addWidget(hint)
+        self.error = QtWidgets.QLabel()
+        self.error.setWordWrap(True)
+        theme.set_role(self.error, "warning")
+        self.error.hide()
+        lay.addWidget(self.error)
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
@@ -119,6 +124,23 @@ class BulkEditDialog(QtWidgets.QDialog):
         else:
             editor.setText(text)
 
+    def accept(self):
+        """OK : saisies lues et vérifiées sur chaque opération cochée avant de fermer ; une valeur refusée laisse
+        le dialogue ouvert, avec le message et toutes les saisies."""
+        self.bad = None
+        try:
+            changes = self.changes()
+            for op in self.operations() if changes else ():
+                self.proj.check_operation(op, dict(changes))
+        except ValueError as exc:
+            self.error.setText(tr_msg(exc))
+            self.error.show()
+            editor = self.editors.get(self.bad)
+            if editor is not None:
+                editor.setFocus()
+            return
+        super(BulkEditDialog, self).accept()
+
     def changes(self):
         """``{paramètre: valeur}`` saisis ; ValueError (libellé, texte) sur une saisie illisible."""
         out = {}
@@ -129,6 +151,7 @@ class BulkEditDialog(QtWidgets.QDialog):
             try:
                 out[row["name"]] = bulkedit.parse(row["kind"], text, row["choices"])
             except ValueError:
+                self.bad = row["name"]
                 raise ValueError(tr("{param}: invalid value {value}", param=tr(row["label"]), value=text))
         return out
 

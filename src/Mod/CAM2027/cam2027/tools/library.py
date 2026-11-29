@@ -267,7 +267,7 @@ class ToolLibrary(object):
 
     @classmethod
     def load(cls, path):
-        with open(path, "r", encoding="utf-8") as fp:
+        with open(path, "r", encoding="utf-8-sig") as fp:
             data = json.load(fp)
         lib = cls.from_dict(data)
         lib.path = path

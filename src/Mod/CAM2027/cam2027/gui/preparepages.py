@@ -764,8 +764,15 @@ def _number_text(value):
     return str(int(value)) if float(value).is_integer() else repr(float(value))
 
 
-def open_stock(proj, new_project=False):
+def open_stock(proj, new_project=None):
+    """Page du brut ; ``new_project`` None : celle du début de projet (brut aux dimensions données) quand rien
+    n'est encore importé ni défini, comme le bouton « Ensuite » du navigateur."""
     from . import shell
+
+    if new_project is None:
+        from ..project import sheet as sheetmod
+
+        new_project = not proj.has_job and not proj.model_candidates() and not sheetmod.vector_objects(proj.doc)
 
     shell.show_space("prepare")
     return shell.inspector().show_page(StockPage(proj, new_project=new_project))

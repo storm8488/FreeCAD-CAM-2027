@@ -150,7 +150,7 @@ def save(template, path):
 
 
 def load(path):
-    with open(path, encoding="utf-8") as fp:
+    with open(path, encoding="utf-8-sig") as fp:
         data = json.load(fp)
     if data.get("format") != FORMAT:
         raise UserError("{file} is not a Fraiz toolpath template", file=os.path.basename(path))

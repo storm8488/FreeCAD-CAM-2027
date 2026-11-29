@@ -28,6 +28,21 @@ _STATE_ICONS = {"inactive": "visibility", "todo": "calculate", "stale": "recalcu
 COL_NAME, COL_STATE, COL_TOOL, COL_TIME, COL_SHOW = range(5)
 
 
+def _compute(proj, action=None):
+    """Recalcul après une action du navigateur, derrière la fenêtre de progression et « Arrêter le calcul »
+    (comme les commandes du menu) : sans elle, l'interface restait figée sans moyen d'arrêter. ``action`` (qui
+    peut elle-même calculer : copie d'une gravure enroulée) passe derrière la même fenêtre ; retourne son résultat,
+    None si le calcul a été arrêté pendant elle."""
+    from .commands import busy
+
+    result = None
+    with busy(tr("Computing the toolpaths..."), stoppable=proj):
+        if action is not None:
+            result = action()
+        proj.compute()
+    return result
+
+
 def _warn(text):
     QtWidgets.QMessageBox.warning(FreeCADGui.getMainWindow(), "Fraiz", text)
 
@@ -831,11 +846,8 @@ class Navigator(QtWidgets.QWidget):
         if proj is None:
             return
         from . import preparepages
-        from ..project import sheet as sheetmod
 
-        # rien d'importé : la page du début de projet (brut aux dimensions données)
-        first = not proj.has_job and not proj.model_candidates() and not sheetmod.vector_objects(proj.doc)
-        preparepages.open_stock(proj, new_project=first)
+        preparepages.open_stock(proj)  # rien d'importé : la page du début de projet
 
     def _open_machine(self):
         proj = state.active_project()
@@ -962,7 +974,7 @@ class Navigator(QtWidgets.QWidget):
             return
         with undo.transaction(proj.doc, tr("Enable or disable the operation")):
             proj.set_operation_active(op, active)
-            proj.compute()
+            _compute(proj)
         self.refresh()
         self._reselect(op.Name)
 
@@ -993,7 +1005,7 @@ class Navigator(QtWidgets.QWidget):
         try:
             with undo.transaction(proj.doc, tr("Move the operation")):
                 proj.move_operation_to(op, index)
-                proj.compute()
+                _compute(proj)
         except Exception as exc:
             _warn(tr_msg(exc))
         self.refresh()
@@ -1005,7 +1017,7 @@ class Navigator(QtWidgets.QWidget):
             return
         with undo.transaction(proj.doc, tr("Move the operation")):
             proj.move_operation(op, delta)
-            proj.compute()
+            _compute(proj)
         self.refresh()
         self._reselect(op.Name)
 
@@ -1015,13 +1027,13 @@ class Navigator(QtWidgets.QWidget):
             return
         try:
             with undo.transaction(proj.doc, tr("Duplicate")):
-                new, _rec = proj.duplicate_operation(op)
-                proj.compute()
+                copy = _compute(proj, lambda: proj.duplicate_operation(op))
         except Exception as exc:
             _warn(tr_msg(exc))
             return
         self.refresh()
-        self._reselect(new.Name)
+        if copy is not None:
+            self._reselect(copy[0].Name)
 
     def delete_selected(self):
         proj, op = self._selected()
@@ -1033,7 +1045,7 @@ class Navigator(QtWidgets.QWidget):
         try:
             with undo.transaction(proj.doc, tr("Delete")):
                 proj.remove_operation(op)
-                proj.compute()
+                _compute(proj)
         except Exception as exc:
             _warn(tr_msg(exc))
         self.refresh()
