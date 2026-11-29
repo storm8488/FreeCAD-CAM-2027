@@ -141,10 +141,11 @@ class ZMap(object):
 
         Fraise plate : les segments horizontaux (et les verticaux, disque au point bas) sont regroupés par
         hauteur, quel que soit leur ordre, et chaque groupe est rempli par colonnes (``_sweep_flat_level``) ;
-        boule : les segments horizontaux de même hauteur sont évalués sur leurs seules capsules
-        (``_sweep_ball_level``) ; les segments inclinés, et tout pour les autres profils, passent par fenêtres
-        communes (``_sweep_chunk``)."""
+        autres profils : les segments horizontaux de même hauteur sont évalués sur leurs seules capsules
+        (``_sweep_ball_level``) ; les segments inclinés passent par paires segment-cellule (``_sweep_pairs``), sauf
+        ceux qu'un segment horizontal du même lot couvre déjà plus bas (``drop_dominated``)."""
         np = _np()
+        P0, P1 = drop_dominated(P0, P1)
         P0, P1 = split_segments(P0, P1, tool)
         if tool.kind == "flat" and len(P0):
             P0, P1, rest0, rest1 = flat_groups_ready(P0, P1)
@@ -152,11 +153,14 @@ class ZMap(object):
                 sel = P0[:, 2] == z
                 self._sweep_flat_level(P0[sel], P1[sel], float(z), tool.radius)
             P0, P1 = rest0, rest1
-        elif tool.kind == "ball" and len(P0):
+        elif len(P0):  # boule, torique, conique : à plat, le point le plus proche est le plus bas (profil croissant)
             level = P0[:, 2] == P1[:, 2]
             H0, H1 = P0[level], P1[level]
-            for z in np.unique(H0[:, 2]):
-                sel = np.nonzero(H0[:, 2] == z)[0]
+            # groupes de même hauteur par un seul tri (stable : chaque groupe dans l'ordre du lot), pas un
+            # parcours du lot par hauteur (3 500 coupes à des Z tous différents : 0,5 s au lieu de 4 ms)
+            order = np.argsort(H0[:, 2], kind="stable")
+            cuts = np.nonzero(np.diff(H0[order, 2]))[0] + 1
+            for sel in np.split(order, cuts) if len(order) else []:
                 for s0 in range(0, len(sel), BALL_LEVEL_SEGMENTS):
                     k = sel[s0:s0 + BALL_LEVEL_SEGMENTS]
                     self._sweep_ball_level(H0[k], H1[k], tool)
@@ -411,8 +415,13 @@ class ZMap(object):
         else:
             z_tip = np.where(vertical, np.minimum(z0, z1), z0 + t * dz)
             z = z_tip + tool.lift(np.minimum(d, r))
-            if (dz != 0).any():
+            slope = dz != 0
+            if slope.all() or (slope.any() and np.ndim(z) != 1):  # fenêtres communes : tout le paquet
                 z = np.minimum(z, self._slope_bottom(X, Y, x0, y0, z0, dx, dy, dz, L2s, vertical, t_foot, tool))
+            elif slope.any():  # paires segment-cellule : la recherche du point bas sur les seules paires en pente
+                k = np.nonzero(slope)[0]
+                z[k] = np.minimum(z[k], self._slope_bottom(X[k], Y[k], x0[k], y0[k], z0[k], dx[k], dy[k], dz[k],
+                                                           L2s[k], vertical[k], t_foot[k], tool))
         return z, inside, vertical
 
     @staticmethod
@@ -574,6 +583,45 @@ def flat_groups_ready(P0, P1):
         H1[v] = H0[v]
     rest = ~(horizontal | vertical)
     return H0, H1, P0[rest], P1[rest]
+
+
+#: pas des clés XY de ``drop_dominated`` (mm) : mêmes cordes d'un tour d'hélice à l'autre, à l'arrondi du calcul près
+DOMINATED_KEY_MM = 1e-9
+
+
+def drop_dominated(P0, P1):
+    """Retire les segments inclinés qu'un segment horizontal du même lot, aux mêmes extrémités XY (dans un sens ou
+    l'autre) et pas plus haut que leur point bas, couvre déjà : en chaque point, la fraise du segment incliné est
+    au-dessus de celle du segment horizontal, elle n'enlève rien de plus (minimum), quel que soit le profil. Ce
+    sont les rampes des hélices, dont les demi-tours plats du fond repassent sur les mêmes cordes : 120 000 des
+    143 000 segments d'une ébauche sur brut du dôme, l'essentiel du temps de son contrôle matière."""
+    np = _np()
+    if len(P0) < 2:
+        return P0, P1
+    horizontal = P0[:, 2] == P1[:, 2]
+    moves = (P0[:, 0] != P1[:, 0]) | (P0[:, 1] != P1[:, 1])
+    flat = horizontal & moves
+    slope = ~horizontal & moves
+    if not flat.any() or not slope.any():
+        return P0, P1
+    sel = np.nonzero(flat | slope)[0]
+    a = np.rint(P0[sel, :2] / DOMINATED_KEY_MM).astype(np.int64)
+    b = np.rint(P1[sel, :2] / DOMINATED_KEY_MM).astype(np.int64)
+    swap = (a[:, 0] > b[:, 0]) | ((a[:, 0] == b[:, 0]) & (a[:, 1] > b[:, 1]))
+    lo = np.where(swap[:, None], b, a)
+    hi = np.where(swap[:, None], a, b)
+    _keys, group = np.unique(np.hstack([lo, hi]), axis=0, return_inverse=True)
+    group = group.reshape(-1)
+    is_flat = flat[sel]
+    lowest = np.full(len(_keys), np.inf)
+    np.minimum.at(lowest, group[is_flat], P0[sel[is_flat], 2])
+    low = np.minimum(P0[sel, 2], P1[sel, 2])
+    covered = ~is_flat & (lowest[group] <= low)
+    if not covered.any():
+        return P0, P1
+    keep = np.ones(len(P0), dtype=bool)
+    keep[sel[covered]] = False
+    return P0[keep], P1[keep]
 
 
 def split_segments(P0, P1, tool):
@@ -962,18 +1010,77 @@ def _tessellation(shape, deflection):
             if same:
                 _TESSELLATIONS.append(_TESSELLATIONS.pop(i))
                 return pts, tri
-    try:
-        fresh = shape.copy(True, False)
-    except TypeError:
-        fresh = shape
-    points, triangles = fresh.tessellate(deflection)
-    pts = np.array([[v.x, v.y, v.z] for v in points]) if points else np.zeros((0, 3))
-    tri = np.asarray(triangles, dtype=int) if triangles else np.zeros((0, 3), dtype=int)
+    source = _mesh_source(shape)
+    if source is not None:
+        pts, tri = source
+    else:
+        try:
+            fresh = shape.copy(True, False)
+        except TypeError:
+            fresh = shape
+        points, triangles = fresh.tessellate(deflection)
+        pts = np.array([[v.x, v.y, v.z] for v in points]) if points else np.zeros((0, 3))
+        tri = np.asarray(triangles, dtype=int) if triangles else np.zeros((0, 3), dtype=int)
     pts.setflags(write=False)
     tri.setflags(write=False)
     _TESSELLATIONS.append((shape, deflection, pts, tri))
     del _TESSELLATIONS[:-_TESSELLATIONS_MAX]
     return pts, tri
+
+
+def _mesh_source(shape):
+    """Triangles ``(points, triangles)`` du maillage d'origine quand ``shape`` est une surface 3D issue d'un maillage
+    (``importers.mesh_to_surface`` : une face plane par facette), ou la forme d'un clone ou d'une copie retournée de
+    celle-ci (mêmes faces, autre placement) ; None sinon. Ce sont ses triangles : la copie et la triangulation par
+    OpenCascade des 578 000 faces de la figurine prenaient 80 s par calcul (0,4 s ainsi). Le maillage doit encore
+    correspondre à la surface (même nombre de faces, première facette sur la première face), sinon None."""
+    np = _np()
+    from . import importers
+
+    try:
+        docs = list(FreeCAD.listDocuments().values())
+    except Exception:
+        return None
+    for doc in docs:
+        for obj in doc.Objects:
+            if not obj.Name.endswith("_surface") or not importers.is_mesh_surface(obj):
+                continue
+            mesh = doc.getObject(obj.Name[:-len("_surface")])
+            src = getattr(obj, "Shape", None)
+            if mesh is None or not hasattr(mesh, "Mesh") or src is None:
+                continue
+            try:
+                if not src.isPartner(shape):
+                    continue
+                points, facets = mesh.Mesh.Topology
+                if not facets or len(facets) != shape.countElement("Face"):
+                    return None
+                pts = np.array([[v.x, v.y, v.z] for v in points], dtype=float)
+                tri = np.asarray(facets, dtype=int).reshape(-1, 3)
+                m = shape.Placement.multiply(src.Placement.inverse()).toMatrix()
+                R = np.array([[m.A11, m.A12, m.A13], [m.A21, m.A22, m.A23], [m.A31, m.A32, m.A33]])
+                pts = pts @ R.T + np.array([m.A14, m.A24, m.A34])
+            except Exception:
+                return None
+            # première face de chaque morceau de la surface (``importers.MESH_SURFACE_CHUNK`` facettes) et dernière
+            # face : mêmes sommets que les facettes correspondantes du maillage, sinon maillage déplacé ou modifié
+            # depuis (ou autre découpage) : triangulation de la surface
+            try:
+                parts = shape.childShapes()
+                if all(part.ShapeType == "Face" for part in parts):
+                    parts = [shape]  # un seul morceau : ``Part.Compound`` en a gardé les faces
+                probes = [(k * importers.MESH_SURFACE_CHUNK, part.getElement("Face1")) for k, part in enumerate(parts)]
+                last = parts[-1].countElement("Face")
+                probes.append((len(tri) - 1, parts[-1].getElement("Face%d" % last)))
+            except Exception:
+                return None
+            for index, face in probes:
+                corners = np.array([[v.X, v.Y, v.Z] for v in face.Vertexes])
+                if (index >= len(tri) or len(corners) != 3
+                        or max(np.abs(pts[tri[index]] - p).max(axis=1).min() for p in corners) > 1e-6):
+                    return None
+            return pts, tri
+    return None
 
 
 def model_heights(zmap, shapes, deflection=MODEL_DEFLECTION, lateral=0.0):

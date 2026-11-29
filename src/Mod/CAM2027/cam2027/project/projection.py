@@ -37,6 +37,10 @@ def is_projection(obj):
     return SUFFIX in obj.Name and hasattr(obj, "Base")
 
 
+#: points gardés par l'objet de chute de ``SurfaceHeights`` avant d'en refaire un (recalculés à chaque appel)
+REUSE_POINTS = 1500
+
+
 class SurfaceHeights(object):
     """Hauteur de la surface de la pièce sous un point XY (OpenCamLib), NaN hors de la pièce."""
 
@@ -46,25 +50,37 @@ class SurfaceHeights(object):
         self.stl = make_stl(shapes, deflection)
         self.cutter = ocl_module().CylCutter(PROBE_DIAMETER, 100.0)
         self.top = max(s.BoundBox.ZMax for s in shapes)
+        self._bdc = None
+        self._count = 0
 
     def __call__(self, xs, ys):
         np = _np()
         from .scallop import ocl_module
 
         ocl = ocl_module()
-        bdc = ocl.BatchDropCutter()
-        bdc.setSTL(self.stl)
-        bdc.setCutter(self.cutter)
+        # un seul objet de chute tant qu'il garde peu de points : ``setSTL`` reconstruit l'arbre des triangles
+        # (80 % d'une projection quand chaque appel en refaisait un) ; OpenCamLib ne vide pas ses points, les
+        # anciens sont recalculés (mêmes hauteurs) et écartés
+        if self._bdc is None or self._count > REUSE_POINTS:
+            self._bdc = ocl.BatchDropCutter()
+            self._bdc.setSTL(self.stl)
+            self._bdc.setCutter(self.cutter)
+            self._count = 0
+        bdc = self._bdc
+        start = self._count
         for x, y in zip(np.asarray(xs).tolist(), np.asarray(ys).tolist()):
             bdc.appendPoint(ocl.CLPoint(x, y, -1.0e6))
+            self._count += 1
         bdc.run()
-        z = np.array([p.z for p in bdc.getCLPoints()], dtype=float)
+        z = np.array([p.z for p in bdc.getCLPoints()[start:]], dtype=float)
         z[z <= -1.0e6 + 1.0] = np.nan
         return z
 
 
-def project_segments(segments, heights, zref, sample=DEFAULT_SAMPLE, tolerance=DEFAULT_TOLERANCE, max_depth=6):
-    """Segments ``(rapid, p0, p1)`` à plat -> liste de mouvements ``(rapid, (x, y, z))`` projetés.
+def project_segments(segments, heights, zref, sample=DEFAULT_SAMPLE, tolerance=DEFAULT_TOLERANCE, max_depth=6,
+                     with_source=False):
+    """Segments ``(rapid, p0, p1)`` à plat -> liste de mouvements ``(rapid, (x, y, z))`` projetés
+    (``(rapid, (x, y, z), rang du segment d'origine)`` avec ``with_source``).
 
     Coupes (sous ``zref``) : ``z' = S(x, y) - (zref - z)`` ; au-dessus de ``zref`` (approches, retraits) :
     ``z' = S + (z - zref)`` pour une coupe, ``top + (z - zref)`` pour un rapide (au-dessus de toute la pièce)."""
@@ -99,9 +115,9 @@ def project_segments(segments, heights, zref, sample=DEFAULT_SAMPLE, tolerance=D
         return (x, y, s + (z - zref))
 
     out = []
-    for kind, ps in plan:
+    for rank, (kind, ps) in enumerate(plan):
         if kind == "rapid":
-            out.append((True, mapped(ps[0], None, rapid=True)))
+            out.append((True, mapped(ps[0], None, rapid=True), rank) if with_source else (True, mapped(ps[0], None, rapid=True)))
             continue
         chain = list(ps)
         for _round in range(max_depth):
@@ -125,7 +141,7 @@ def project_segments(segments, heights, zref, sample=DEFAULT_SAMPLE, tolerance=D
                 chain.insert(idx[k] + 1, mids[k])
         s = lookup(chain)
         for p, zs in zip(chain[1:], s[1:]):
-            out.append((False, mapped(p, zs)))
+            out.append((False, mapped(p, zs), rank) if with_source else (False, mapped(p, zs)))
     return out
 
 
@@ -135,19 +151,26 @@ def projected_commands(path_commands, heights, zref, horiz_feed=None, sample=DEF
 
     from . import sim
 
-    segments, _pos = sim.path_segments(path_commands)
-    feeds = [c.Parameters["F"] for c in path_commands if "F" in c.Parameters and c.Name in ("G1", "G2", "G3", "G01")]
-    feed = horiz_feed if horiz_feed is not None else (feeds[0] if feeds else None)
+    indexed, _pos = sim.path_segments(path_commands, with_index=True)
+    segments = [q[:3] for q in indexed]
+    # avance de chaque segment : celle de sa commande à plat (modale : la dernière donnée avant elle) ; une seule
+    # pour tout le parcours mettait les côtés d'une gravure à l'avance de plongée
+    modal, feed_at = None, {}
+    for index, c in enumerate(path_commands, 1):
+        if "F" in c.Parameters and c.Name in ("G1", "G2", "G3", "G01", "G02", "G03"):
+            modal = c.Parameters["F"]
+        feed_at[index] = modal
     out = []
     if segments:  # position de départ (le premier mouvement ne fait que la fixer) : au-dessus de toute la pièce
         x, y, z = segments[0][1]
         out.append(Path.Command("G0", {"Z": heights.top + max(z - zref, 0.0)}))
         out.append(Path.Command("G0", {"X": x, "Y": y}))
-    for rapid, (x, y, z) in project_segments(segments, heights, zref, sample, tolerance):
+    for rapid, (x, y, z), k in project_segments(segments, heights, zref, sample, tolerance, with_source=True):
         if rapid:
             out.append(Path.Command("G0", {"X": x, "Y": y, "Z": z}))
         else:
             params = {"X": x, "Y": y, "Z": z}
+            feed = horiz_feed if horiz_feed is not None else feed_at[indexed[k][3]]
             if feed is not None:
                 params["F"] = feed
             out.append(Path.Command("G1", params))

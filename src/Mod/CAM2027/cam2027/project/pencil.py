@@ -182,69 +182,99 @@ def pass_lines(zone, xs, ys, step, tips=None):
 
 
 def _resample(line, spacing):
+    """Points tous les ``spacing`` au plus le long de ``line`` (tableau ``(n, 2)``), sommets compris."""
     np = _np()
-    out = [line[0]]
-    for a, b in zip(line[:-1], line[1:]):
-        n = max(1, int(math.ceil(float(np.hypot(*(b - a))) / spacing)))
-        for k in range(1, n + 1):
-            out.append(a + (b - a) * (k / float(n)))
-    return np.array(out)
+    line = np.asarray(line, dtype=float)
+    if len(line) < 2:
+        return line.copy()
+    a, b = line[:-1], line[1:]
+    n = np.maximum(1, np.ceil(np.hypot((b - a)[:, 0], (b - a)[:, 1]) / spacing).astype(int))
+    span = np.repeat(np.arange(len(a)), n)
+    k = np.arange(len(span)) - np.repeat(np.cumsum(n) - n, n) + 1  # 1..n dans chaque morceau
+    frac = (k / n[span].astype(float))[:, None]
+    return np.vstack([line[:1], a[span] + (b[span] - a[span]) * frac])
 
 
 def drop_ball(shapes, lines, diameter, zmin, deflection=0.01, length=50.0):
     """Hauteurs exactes (OpenCamLib, pointe de la boule) le long des passes : ``[[(x, y, z)]]``."""
+    from . import sim
+
     ocl = _ocl()
     stl = ocl.STLSurf()
     n = 0
     for shape in shapes:
-        try:
-            fresh = shape.copy(True, False)
-        except TypeError:
-            fresh = shape
-        verts, tris = fresh.tessellate(deflection)
-        for a, b, c in tris:
-            va, vb, vc = verts[a], verts[b], verts[c]
-            stl.addTriangle(ocl.Triangle(ocl.Point(va.x, va.y, va.z), ocl.Point(vb.x, vb.y, vb.z),
-                                         ocl.Point(vc.x, vc.y, vc.z)))
+        # triangulation de la carte de hauteur reprise (même copie, même déflexion ; maillage d'origine d'une
+        # surface 3D issue d'un maillage) au lieu d'une seconde
+        verts, tris = sim._tessellation(shape, deflection)
+        for va, vb, vc in verts[tris].tolist():
+            stl.addTriangle(ocl.Triangle(ocl.Point(*va), ocl.Point(*vb), ocl.Point(*vc)))
             n += 1
     if n == 0:  # OpenCamLib sur une surface vide : plantage de FreeCAD (T3)
         raise UserError("3D finishing: the model gives no triangle to follow (empty or degenerate shape)")
     cutter = ocl.BallCutter(diameter, length)
-    # un seul PathDropCutter : ``setSTL`` reconstruit l'arbre de recherche des triangles (68 des 76 s sur le
-    # chauffage Vz330 quand il était appelé pour chacune des 178 passes) ; points identiques
-    pdc = ocl.PathDropCutter()
-    pdc.setSTL(stl)
-    pdc.setCutter(cutter)
-    pdc.setZ(zmin)
-    pdc.setSampling(SAMPLING)
-    out = []
+    # un seul calcul de chute, sur tous les fils (``BatchDropCutter``) : les points échantillonnés comme le faisait
+    # ``PathDropCutter`` passe par passe sur un seul fil (6 à 12 fois plus lent), mêmes hauteurs ; un seul
+    # ``setSTL`` (arbre de recherche des triangles : 68 des 76 s du chauffage Vz330 quand chaque passe le refaisait)
+    np = _np()
+    bdc = ocl.BatchDropCutter()
+    bdc.setSTL(stl)
+    bdc.setCutter(cutter)
+    counts = []
     for line in lines:
-        path = ocl.Path()  # référencé pendant ``run`` : OpenCamLib ne retient que son adresse
-        for a, b in zip(line[:-1], line[1:]):
-            path.append(ocl.Line(ocl.Point(float(a[0]), float(a[1]), 0.0), ocl.Point(float(b[0]), float(b[1]), 0.0)))
-        pdc.setPath(path)
-        pdc.run()
-        pts = [(p.x, p.y, p.z) for p in pdc.getCLPoints()]
+        pts = _path_samples(line)
+        counts.append(len(pts))
+        for x, y in pts.tolist():
+            bdc.appendPoint(ocl.CLPoint(x, y, zmin))
+    if not sum(counts):
+        return []
+    bdc.run()
+    cl = bdc.getCLPoints()
+    out = []
+    start = 0
+    for n in counts:
+        pts = [(p.x, p.y, p.z) for p in cl[start:start + n]]
+        start += n
         if len(pts) >= 2:
             out.append(_simplify(pts))
     return out
+
+
+def _path_samples(line):
+    """Points de chute d'une passe comme ``PathDropCutter`` (OpenCamLib) : sur chaque morceau, ``n + 1`` points
+    également espacés (extrémités comprises, la jonction de deux morceaux comptée deux fois), ``n`` = longueur /
+    ``SAMPLING`` + 1 arrondi vers le bas."""
+    np = _np()
+    line = np.asarray(line, dtype=float)
+    if len(line) < 2:
+        return np.zeros((0, 2))
+    a, b = line[:-1, :2], line[1:, :2]
+    n = (np.hypot((b - a)[:, 0], (b - a)[:, 1]) / SAMPLING + 1).astype(int)
+    span = np.repeat(np.arange(len(a)), n + 1)
+    i = np.arange(len(span)) - np.repeat(np.cumsum(n + 1) - (n + 1), n + 1)  # 0..n dans chaque morceau
+    frac = (i / n[span].astype(float))[:, None]
+    return a[span] + frac * (b[span] - a[span])
 
 
 def _simplify(pts, tol=0.002):
     """Retire les points alignés (à ``tol`` près) : moins de commandes, même trajet."""
     if len(pts) < 3:
         return pts
+    # même calcul qu'avec des listes et ``sum`` (mêmes opérations dans le même ordre), sans elles : 5,4 s sur le bitTray
+    sqrt = math.sqrt
     keep = [pts[0]]
+    ax, ay, az = pts[0]
     for i in range(1, len(pts) - 1):
-        a, b, c = keep[-1], pts[i], pts[i + 1]
-        ab = [b[k] - a[k] for k in range(3)]
-        ac = [c[k] - a[k] for k in range(3)]
-        lac = math.sqrt(sum(v * v for v in ac))
+        b = pts[i]
+        cx, cy, cz = pts[i + 1]
+        bx, by, bz = b[0] - ax, b[1] - ay, b[2] - az
+        ux, uy, uz = cx - ax, cy - ay, cz - az
+        lac = sqrt(ux * ux + uy * uy + uz * uz)
         if lac < 1e-9:
             continue
-        cross = [ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0]]
-        if math.sqrt(sum(v * v for v in cross)) / lac > tol:
+        px, py, pz = by * uz - bz * uy, bz * ux - bx * uz, bx * uy - by * ux
+        if sqrt(px * px + py * py + pz * pz) / lac > tol:
             keep.append(b)
+            ax, ay, az = b
     keep.append(pts[-1])
     return keep
 
@@ -273,29 +303,39 @@ def order_passes(passes):
 
 
 def pencil_passes(shapes, diameter, ref_diameter, stepover, threshold=0.02, max_slope_deg=90.0,
-                  resolution=DEFAULT_RESOLUTION):
-    """Passes de reprise des angles ``[[(x, y, z)]]`` et un résumé ``{"cells", "gain_max"}``."""
+                  resolution=DEFAULT_RESOLUTION, obstacles=None):
+    """Passes de reprise des angles ``[[(x, y, z)]]`` et un résumé ``{"cells", "gain_max"}``. ``shapes`` : pièces
+    dont les angles sont repris (zone bornée à leur boîte XY) ; ``obstacles`` : toutes les pièces du job, pour la
+    carte de hauteur et la chute de la boule (``shapes`` si absent)."""
     from . import sim
 
     np = _np()
     if ref_diameter <= diameter:
         raise UserError("pencil: the reference tool ({ref} mm) must be larger than the pencil tool ({d} mm)",
                         ref="%g" % ref_diameter, d="%g" % diameter)
+    solids = list(obstacles) if obstacles else list(shapes)
     bb = None
     for s in shapes:
         bb = s.BoundBox if bb is None else bb.united(s.BoundBox)
+    zbb = None
+    for s in solids:
+        zbb = s.BoundBox if zbb is None else zbb.united(s.BoundBox)
     margin = ref_diameter / 2.0 + 1.0
     res = resolution
     while ((bb.XLength + 2 * margin) / res) * ((bb.YLength + 2 * margin) / res) > MAX_CELLS:
         res *= 1.25
-    grid = sim.ZMap(bb.XMin - margin, bb.YMin - margin, bb.XMax + margin, bb.YMax + margin, bb.ZMax, res)
-    H = sim.model_heights(grid, shapes)
+    grid = sim.ZMap(bb.XMin - margin, bb.YMin - margin, bb.XMax + margin, bb.YMax + margin, zbb.ZMax, res)
+    H = sim.model_heights(grid, solids)
     inside = np.isfinite(H)
-    H = np.where(inside, H, bb.ZMin)
+    H = np.where(inside, H, zbb.ZMin)
     tips = tip_heights(H, diameter / 2.0, res)
-    zone, gain = corner_zone(H, res, ref_diameter / 2.0, diameter / 2.0, threshold, max_slope_deg, inside, tips)
+    # zone : dans la boîte XY des pièces choisies (un corps voisin compte comme obstacle, pas comme zone)
+    within = (((grid.xs >= bb.XMin - 1e-9) & (grid.xs <= bb.XMax + 1e-9))[:, None]
+              & ((grid.ys >= bb.YMin - 1e-9) & (grid.ys <= bb.YMax + 1e-9))[None, :])
+    zone, gain = corner_zone(H, res, ref_diameter / 2.0, diameter / 2.0, threshold, max_slope_deg,
+                             inside & within, tips)
     lines = [_resample(l, 0.5) for l in pass_lines(zone, grid.xs, grid.ys, stepover, tips)]
-    passes = drop_ball(shapes, lines, diameter, bb.ZMin - 1.0) if lines else []
+    passes = drop_ball(solids, lines, diameter, zbb.ZMin - 1.0) if lines else []
     info = {"cells": int(zone.sum()), "gain_max": float(gain[zone].max()) if zone.any() else 0.0,
             "resolution": res}
     return order_passes(passes), info
@@ -344,10 +384,16 @@ class ObjectPencil(PathOp.ObjectOp):
         # objets choisis (Base) ou toute la pièce ; la reprise porte sur l'objet entier
         objs = [o for o, _subs in (obj.Base or [])] or list(self.model)
         shapes = [m.Shape for m in objs if getattr(m, "Shape", None) is not None]
+        # obstacles : tous les corps du job (une face d'un corps choisie : la boule traversait les autres)
+        from . import operations as opsmod
+
+        others = list(self.model) + [o for o in objs if o not in self.model and opsmod.model_clone(self.job, o) is o]
+        obstacles = [m.Shape for m in others if getattr(m, "Shape", None) is not None]
         d = 2.0 * self.radius
         ref = float(obj.ReferenceDiameter.Value) or 3.0 * d
         step = d * max(1, min(100, int(obj.StepOver))) / 100.0
-        passes, info = pencil_passes(shapes, d, ref, step, float(obj.Threshold.Value), float(obj.MaxSlope.Value))
+        passes, info = pencil_passes(shapes, d, ref, step, float(obj.Threshold.Value), float(obj.MaxSlope.Value),
+                                     obstacles=obstacles)
         obj.Report = "%d pass(es), %d cells, up to %.2f mm taken, grid %.2f mm" % (
             len(passes), info["cells"], info["gain_max"], info["resolution"])
         if not passes:

@@ -822,8 +822,12 @@ class ObjectScallop(PathOp.ObjectOp):
             bb = shapes[0].BoundBox
             for s in shapes[1:]:
                 bb.add(s.BoundBox)
+        # surface suivie : tous les corps du job (une face d'un corps choisie : la boule passait à plat à travers
+        # les autres) ; les corps choisis ne bornent que la zone des passes
+        others = list(self.model) + [m for m in models if m not in self.model and opsmod.model_clone(self.job, m) is m]
+        solids = [m.Shape for m in others if getattr(m, "Shape", None) is not None and not m.Shape.isNull()]
         opsmod.keep_gui_alive()
-        surface = Surface(shapes, diameter, radius, leave=float(obj.DepthOffset.Value),
+        surface = Surface(solids or shapes, diameter, radius, leave=float(obj.DepthOffset.Value),
                           deflection=max(float(obj.LinearDeflection.Value), 1e-4))
         try:
             res = compute_passes(surface, (bb.XMin, bb.YMin, bb.XMax, bb.YMax), diameter, radius,

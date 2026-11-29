@@ -122,11 +122,15 @@ def rest_keep(zmap, reach, ignore):
 
 
 def _fingerprint(project, tops, resolution, radius):
+    from . import operations as opsmod
+
     h = hashlib.sha1()
     h.update(repr((sorted(project.stock_bounds().items()), resolution, round(radius, 6))).encode())
     for obj in tops:
         h.update(obj.Name.encode())
-        h.update(obj.Path.toGCode().encode())
+        # empreinte du G-code gardée tant que ``Path`` ne change pas (``toGCode`` : 1,2 s par opération précédente
+        # et par recalcul sur 186 000 commandes)
+        h.update(opsmod.path_digest(obj))
     return h.hexdigest()
 
 
