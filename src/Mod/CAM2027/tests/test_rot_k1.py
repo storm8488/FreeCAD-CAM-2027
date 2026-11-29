@@ -40,14 +40,14 @@ def _sdf(spec, P):
 
 
 def ball_gouge(moves, specs, radius, rt, step=0.2):
-    """Entaille maximale de la boule (rayon ``rt``) dans les boîtes ``specs`` le long des coupes (X, A, Z
-    interpolés linéairement, comme la machine)."""
+    """Entaille maximale de la boule (rayon ``rt``) dans les boîtes ``specs`` le long des mouvements, rapides et
+    liaisons compris (X, A, Z interpolés linéairement, comme la machine)."""
     import numpy as np
 
     pts, prev = [], None
     for m in moves:
         kind, x, y, z = m[:4]
-        if kind != "rapid" and prev is not None:
+        if prev is not None:
             n = max(1, int(math.ceil(max(abs(x - prev[0]), abs(y - prev[1]), abs(z - prev[2])) / step)))
             t = np.arange(1, n + 1) / float(n)
             pts.append(np.c_[prev[0] + (x - prev[0]) * t, prev[1] + (y - prev[1]) * t, prev[2] + (z - prev[2]) * t])
@@ -190,6 +190,82 @@ class TestAxisSpeed(unittest.TestCase):
         slow = wrap.wrap_moves(moves, 20.0, (0.0, 0.0), 1, 1000.0, 300.0, 600.0, stats)
         self.assertEqual(stats["slowed"], len([ln for ln in slow if ln.startswith("G1") and "A0.0000" not in ln]))
         self.assertLessEqual(max(a_rates("\n".join(slow))), 600.0)
+
+
+BOX = ((-30.0, -15.0, -15.0), (30.0, 15.0, 15.0), 0.0)
+
+
+def _safe_retracts(moves, safe_z):
+    return sum(1 for a, b in zip(moves, moves[1:]) if a[0] != "rapid" and b[0] == "rapid" and b[3] >= safe_z - 1e-9)
+
+
+class TestLinesLinks(unittest.TestCase):
+    """Constats 2, 3 et 6 sur la boîte 60 x 30 x 30 (brut R25, boule 6) : remontée au plan de sécurité entre deux
+    lignes voisines, tour de A à chaque niveau d'ébauche, surépaisseur gardée par la finition."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.model = _model((BOX,))
+
+    def _moves(self, **kw):
+        from cam2027.project import rotary
+
+        args = dict(stepover=0.5, sample=0.5)
+        args.update(kw)
+        return rotary.rotary_moves(self.model, STOCK, rotary.cutter_from_spec(BALL), 3.0, args.pop("stepover"),
+                                   args.pop("sample"), 5.0, **args)
+
+    def test_neighbour_lines_are_linked(self):
+        """Avant : une remontée à R + 5 par ligne (267 sur la boîte) ; après : la fraise passe d'une ligne à la
+        voisine à 1 mm au-dessus de la matière, sans rien toucher (rapides et liaisons compris). Finition seule :
+        la ligne voisine est encore sous le brut plein, la plongée part toujours de R + 1 ; après une ébauche, elle
+        part de 1 mm au-dessus du niveau d'ébauche ou de la pièce."""
+        moves, info = self._moves()
+        self.assertLessEqual(_safe_retracts(moves, 5.0), 1, info)
+        starts = [a[3] for a, b in zip(moves, moves[1:]) if b[0] == "plunge"]
+        self.assertLessEqual(max(starts), 1.05)  # 1 mm + ce que la boule perd sur un demi-pas (0,01 mm)
+        self.assertLess(ball_gouge(moves, (BOX,), STOCK, 3.0), 0.05)
+        moves, info = self._moves(stepover=1.0, step_down=2.0, leave=0.5)
+        self.assertLessEqual(_safe_retracts(moves, 5.0), info["levels"] * 4, info)  # avant : 670 (une par ligne)
+        plunges = sorted(a[3] - b[3] for a, b in zip(moves, moves[1:]) if b[0] == "plunge")
+        self.assertLess(plunges[len(plunges) // 2], 3.6)  # liaison : 1 mm + passe ou surépaisseur
+        self.assertLess(ball_gouge(moves, (BOX,), STOCK, 3.0), 0.05)
+
+    def test_roughing_levels_do_not_turn_back(self):
+        """Ébauche en lignes : un niveau sur deux à l'envers, aucun rapide de près d'un tour en A entre deux
+        niveaux (avant : A357 -> A0 à chaque niveau)."""
+        moves, info = self._moves(stepover=1.0, step_down=2.0, leave=0.5)
+        self.assertGreater(info["levels"], 3)
+        turn = 2.0 * math.pi * STOCK
+        jumps = [abs(b[2] - a[2]) for a, b in zip(moves, moves[1:]) if b[0] == "rapid"]
+        self.assertLess(max(jumps), turn / 4.0)
+        self.assertLess(ball_gouge(moves, (BOX,), STOCK, 3.0), 0.05)
+
+    def test_finishing_after_roughing_reaches_the_part(self):
+        """Avec une ébauche et une surépaisseur, la finition va jusqu'à la pièce (avant : faces à +0,5 mm) ; sans
+        ébauche, la surépaisseur reste (finition laissant de la matière)."""
+        moves, _i = self._moves(stepover=1.0, step_down=2.0, leave=0.5)
+        self.assertAlmostEqual(min(m[3] for m in moves if m[0] == "cut"), 15.0 - STOCK, delta=1e-6)
+        moves, _i = self._moves(stepover=1.0, leave=0.5)
+        self.assertAlmostEqual(min(m[3] for m in moves if m[0] == "cut"), 15.5 - STOCK, delta=1e-6)
+
+
+class TestCuttingLength(unittest.TestCase):
+    """Constat 5 : aucune alerte quand la pointe descend plus bas que la longueur de coupe de la fraise."""
+
+    def test_warning_beyond_the_flute_length(self):
+        from cam2027.project import rotary
+
+        proj, asm, ball = box_project("K1 flute", size=(60.0, 10.0, 10.0))
+        self.addCleanup(proj.close)
+        flute = ball.geometry.flute_length
+        self.assertTrue(flute and flute < 20.0, flute)  # faces à R5 : 20 mm sous le brut R25
+        _op, rec = rotary.add_operation(proj, "rotary3d", "Deep", asm.id, ball.presets[0].id,
+                                        params={"stepover": 1.0, "sample": 0.5})
+        self.assertTrue(any(w.startswith("the tool goes") for w in rec["warnings"]), rec["warnings"])
+        _op, rec = rotary.add_operation(proj, "rotary3d", "Roughed", asm.id, ball.presets[0].id,
+                                        params={"stepover": 1.0, "sample": 0.5, "step_down": 3.0})
+        self.assertFalse(any(w.startswith("the tool goes") for w in rec["warnings"]), rec["warnings"])
 
 
 if __name__ == "__main__":

@@ -549,6 +549,23 @@ def _stairs(run):
     return out
 
 
+def _edge_rise(cutter, d):
+    """Hauteur du bord de la fraise au-dessus de sa pointe à la distance ``d`` de son axe (fraise posée par
+    OpenCamLib sur une arête à ``d``) : ce qu'une arête entre deux lignes voisines peut dépasser leurs hauteurs."""
+    from .scallop import ocl_module
+
+    ocl = ocl_module()
+    stl = ocl.STLSurf()
+    stl.addTriangle(ocl.Triangle(ocl.Point(-1.0, d, 0.0), ocl.Point(1.0, d, 0.0), ocl.Point(0.0, d + 1e-3, 0.0)))
+    bdc = ocl.BatchDropCutter()
+    bdc.setSTL(stl)
+    bdc.setCutter(cutter)
+    bdc.appendPoint(ocl.CLPoint(0.0, 0.0, -1.0e6))
+    bdc.run()
+    z = bdc.getCLPoints()[0].z
+    return max(0.0, -z) if z > -1.0e6 + 1.0 else float("inf")
+
+
 def _heights(model, jobs, cutter, reach, spec):
     """Hauteurs ``model.heights`` de chaque ``(theta, xs)`` : dans des processus à part quand ``spec`` (description
     de ``cutter``) est donnée et que le calcul est assez gros (``parallel_rotary``), sinon ici, angle par angle."""
@@ -565,10 +582,17 @@ def _heights(model, jobs, cutter, reach, spec):
 def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, step_down=0.0, leave=0.0,
                  x_range=None, spiral=False, spec=None):
     """Lignes le long de l'axe (aller-retour), une par angle, en repère déroulé ; niveaux d'ébauche depuis le
-    brut si ``step_down`` > 0 (pointe jamais sous ``max(modèle, niveau)``).
+    brut si ``step_down`` > 0 (pointe jamais sous ``max(modèle, niveau)``) ; ``leave`` : surépaisseur des niveaux
+    d'ébauche, et de la finition seulement sans ébauche (``step_down`` = 0 : finition laissant une surépaisseur).
+    Un niveau sur deux est parcouru à l'envers (dernière ligne en premier) : A ne refait pas un tour à chaque niveau.
 
     ``spiral`` : une hélice continue (A tourne sans arrêt, X avance de ``stepover`` par tour ; un tour à X constant
-    à chaque bout) au lieu des lignes : pas de remontée ni de rapide entre deux passes, A sur plusieurs tours."""
+    à chaque bout) au lieu des lignes : pas de remontée ni de rapide entre deux passes, A sur plusieurs tours.
+
+    Liaisons (lignes) : d'une passe à la suivante sur la même ligne, ou à la ligne voisine au même X (pas angulaire
+    plus petit que le rayon de l'outil), la fraise ne remonte qu'à 1 mm au-dessus de la matière connue aux deux
+    bouts et entre eux (hauteurs déjà calculées, haut du niveau précédent, surépaisseur d'ébauche) plus ce que le
+    bord de la fraise peut perdre sur un demi-pas ; sinon au plan de sécurité."""
     np = _np()
     if stepover <= 0 or sample <= 0:
         raise UserError("rotary finishing: the stepover and the sample interval must be positive")
@@ -585,53 +609,83 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
         jobs = [(2.0 * math.pi * j / n_a, xs[j::n_a]) for j in range(n_a)]  # une triangulation tournée par angle
         for j, z in enumerate(_heights(model, jobs, cutter, reach, spec)):  # tous les tours à la fois
             heights[j::n_a] = z
-        rows = [(xs, ys, heights + leave - stock_radius)]
+        rows = [(xs, ys, heights - stock_radius)]
         info = {"lines": 0, "turns": turns, "samples": len(u)}
+        row_dy = None  # pas de liaison entre passes de l'hélice
     else:
         n_x = max(2, int(math.ceil((x1 - x0) / sample)) + 1)
         xs = np.linspace(x0, x1, n_x)
         n_a = max(4, int(math.ceil(2.0 * math.pi * model.r_max / stepover)))
         thetas = np.arange(n_a) * (2.0 * math.pi / n_a)
-        # surépaisseur : pointe relevée de ``leave`` (radialement) ; repère déroulé : 0 = surface du brut
+        # repère déroulé : 0 = surface du brut ; surépaisseur ajoutée par niveau
         rows = []
         all_z = _heights(model, [(t, xs) for t in thetas], cutter, reach, spec)
         for k, t in enumerate(thetas):
-            z = all_z[k] + leave - stock_radius
+            z = all_z[k] - stock_radius
             order = slice(None) if k % 2 == 0 else slice(None, None, -1)
             rows.append((xs[order], np.full(n_x, t * stock_radius), z[order]))
         info = {"lines": n_a, "samples": n_x}
+        gap = 2.0 * math.pi * model.r_max / n_a  # écart des lignes voisines au rayon maximal de la pièce
+        row_dy = 2.0 * math.pi * stock_radius / n_a if gap <= tool_radius else None
+        excess = _edge_rise(cutter, gap / 2.0) if row_dy is not None else 0.0
     floors = []
     if step_down > 0:
         z = 0.0
-        finite = [r[2][np.isfinite(r[2])] for r in rows]
+        finite = [r[2][np.isfinite(r[2])] + leave for r in rows]
         # jusqu'à la matière réelle seulement : la pointe la plus basse de la pièce, jamais sous l'axe
         low = max(min([float(f.min()) for f in finite if len(f)] or [-stock_radius]), -stock_radius)
         while z - step_down > low + 1e-9:
             z -= step_down
             floors.append(z)
-    floors.append(None)  # finition : la surface
-    moves, top = [], 0.0
+    floors.append(None)  # finition : la surface (surépaisseur seulement sans ébauche)
+    finish_leave = 0.0 if step_down > 0 else leave
+    moves, top, last, engaged = [], 0.0, None, 0.0
     for level, floor in enumerate(floors):
-        for xr, yr, grid in rows:
+        level_leave = leave if floor is not None else finish_leave
+        above = leave - level_leave  # surépaisseur d'ébauche restée au-dessus des hauteurs de ce niveau
+        # un niveau sur deux à l'envers (lignes de la dernière à la première, chacune retournée ; hélice retournée) :
+        # le niveau suivant repart d'où le précédent s'arrête, A ne revient pas en arrière d'un tour
+        seq = rows if level % 2 == 0 else [(xr[::-1], yr[::-1], g[::-1]) for xr, yr, g in reversed(rows)]
+        for r, (xr, yr, base) in enumerate(seq):
+            grid = base + level_leave
             zz = grid if floor is None else np.where(np.isfinite(grid), np.maximum(grid, floor), floor)
-            if spiral and level % 2:  # hélice parcourue à l'envers un niveau sur deux : A ne revient pas en arrière
-                xr, yr, zz = xr[::-1], yr[::-1], zz[::-1]
-            run = []
+            run, start = [], None
             for i in list(range(len(zz))) + [None]:
                 if i is not None and np.isfinite(zz[i]) and zz[i] < top + 1e-9 + (0 if floor is not None else 1e9):
+                    if not run:
+                        start = i
                     run.append((float(xr[i]), float(yr[i]), float(zz[i])))
                     continue
                 if len(run) >= 2:
                     xa, ya, za = run[0]
-                    moves.append(("rapid", xa, ya, safe_z))
-                    moves.append(("rapid", xa, ya, min(safe_z, max(za, top) + 1.0)))
-                    moves.append(("plunge", xa, ya, za))
+                    link = None
+                    if last is not None and row_dy is not None:
+                        lx, ly, lz, l_level, l_row, l_end = last
+                        if (l_level, l_row) == (level, r):  # même ligne : par-dessus les points sautés
+                            skipped = zz[l_end + 1:start]
+                            hi = float(np.max(skipped[np.isfinite(skipped)])) if np.isfinite(skipped).any() else top
+                            link = max(lz, za, top, hi)
+                        elif abs(xa - lx) < 1e-9 and abs(ya - ly) <= row_dy + 1e-9:  # ligne voisine, même X
+                            link = max(lz, za, top) + excess
+                    if link is not None and link + above + 1.0 < safe_z:
+                        h = link + above + 1.0
+                        moves += [("rapid", lx, ly, h), ("rapid", xa, ya, h), ("plunge", xa, ya, za)]
+                    else:
+                        if last is not None:
+                            moves.append(("rapid", last[0], last[1], safe_z))
+                        moves.append(("rapid", xa, ya, safe_z))
+                        moves.append(("rapid", xa, ya, min(safe_z, max(za + above, top) + 1.0)))
+                        moves.append(("plunge", xa, ya, za))
                     moves.extend(("cut", xv, yv, zv) for xv, yv, zv in _stairs(run)[1:])
-                    moves.append(("rapid", run[-1][0], run[-1][1], safe_z))
+                    engaged = max(engaged, top - min(p[2] for p in run), above)
+                    last = run[-1] + (level, r, i - 1 if i is not None else len(zz) - 1)
                 run = []
         if floor is not None:
             top = floor
-    info.update(levels=len(floors), r_max=model.r_max)
+    if last is not None:
+        moves.append(("rapid", last[0], last[1], safe_z))
+    # profondeur de coupe la plus grande sous la matière restante (surface du brut, niveau précédent)
+    info.update(levels=len(floors), r_max=model.r_max, engagement=engaged)
     check_tip_above_axis(moves, stock_radius)
     return moves, info
 
@@ -866,6 +920,10 @@ def generate(project, op):
         else:
             moves, info = list(hit[1]), dict(hit[2])
         rec["info"] = info
+        flute = tool.geometry.flute_length
+        if flute and info.get("engagement", 0.0) > flute + 1e-6:
+            warnings.append(Msg("the tool goes {d:.1f} mm into the material, deeper than its cutting length {f:.1f} mm: set a roughing step down, or rough the part first",  # noqa: E501
+                                d=info["engagement"], f=flute))
     else:
         raise UserError("unknown rotary operation {kind}", kind=kind)
     if not moves:
@@ -895,7 +953,7 @@ def generate(project, op):
 
 
 #: débuts des avertissements que ``generate`` refait à chaque calcul (les anciens sont retirés)
-GENERATED_WARNINGS = ("drawing Y", "drawing X", "A axis max feed")
+GENERATED_WARNINGS = ("drawing Y", "drawing X", "A axis max feed", "the tool goes")
 
 
 def add_operation(project, kind, name, assembly_id, preset_id, base=None, params=None):
