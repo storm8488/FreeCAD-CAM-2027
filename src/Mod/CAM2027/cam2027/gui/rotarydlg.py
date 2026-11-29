@@ -98,6 +98,7 @@ class RotaryDialog(QtWidgets.QDialog):
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         form.addRow(self.buttons)
+        self._shown_kind = kind  # stratégie dont les champs « Pas » et « Passe » portent les valeurs
         self.kind.currentIndexChanged.connect(self._update)
         self._update()
 
@@ -114,6 +115,14 @@ class RotaryDialog(QtWidgets.QDialog):
 
     def _update(self):
         kind = self.current_kind()
+        if kind != self._shown_kind:
+            # « Pas » : % du diamètre (poche) ou mm (finition 3D) ; « Passe » : ébauche de la finition 3D (0 =
+            # finition seule) ou passe des gravures : valeurs par défaut de la nouvelle stratégie, pas reprises
+            d = rotary.defaults(kind)
+            self.stepover.setValue(d.get("stepover", 0.4) * (100.0 if kind == "wrap_pocket" else 1.0))
+            if "rotary3d" in (kind, self._shown_kind):
+                self.step_down.setValue(d.get("step_down", 0.5))
+            self._shown_kind = kind
         shown = {"wrap_contour": ("depth", "step_down", "side", "radial", "safe"),
                  "wrap_pocket": ("depth", "step_down", "stepover", "radial", "safe"),
                  "rotary3d": ("spiral", "step_down", "stepover", "sample", "leave", "safe")}[kind]
