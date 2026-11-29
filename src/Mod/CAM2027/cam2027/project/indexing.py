@@ -91,7 +91,8 @@ def rotated_model(job, machine, source, angle):
 
     La copie reste **hors du modèle du job** : les opérations « toute la pièce » (géométrie vide)
     continuent de ne voir que la pièce réelle ; seules les opérations indexées la référencent.
-    Copie figée : réindexer si la pièce change.
+    Une copie existante est refaite si la pièce ou le centre de l'axe A ont changé (réindexer suffit ;
+    ``refresh_rotated`` le fait pour toutes les copies quand le profil machine change).
     """
     cy, cz, _sign = check_machine(machine)
     doc = job.Document
@@ -100,12 +101,45 @@ def rotated_model(job, machine, source, angle):
     if copy is None:
         copy = doc.addObject("Part::Feature", name)
         copy.Label = "%s @A%g" % (source.Label, angle)
-        shape = source.Shape.copy()
-        shape.transformShape(rotation_matrix(angle, cy, cz))
-        copy.Shape = shape
         if FreeCAD.GuiUp and copy.ViewObject is not None:
             copy.ViewObject.Visibility = False
+    _update_rotated(copy, source, angle, cy, cz)
     return copy
+
+
+def _update_rotated(copy, source, angle, cy, cz):
+    """Forme de la copie = ``source`` tournée autour du centre courant ; rien n'est réaffecté (ni les opérations
+    qui la référencent marquées à recalculer) si elle l'est déjà."""
+    # rotation sans recopie de la géométrie : seul le placement change (comme la copie retournée du recto-verso)
+    want = source.Shape.transformed(rotation_matrix(angle, cy, cz))
+    cur = copy.Shape
+    if not cur.isNull() and cur.isPartner(want) and all(
+            abs(a - b) < 1e-9 for a, b in zip(cur.Placement.toMatrix().A, want.Placement.toMatrix().A)):
+        return False
+    copy.Shape = want
+    return True
+
+
+def refresh_rotated(doc, machine):
+    """Refait les copies tournées ``<source>_A<angle>`` du document (centre de l'axe A changé) ; nombre de
+    copies refaites. Rien si le profil ne permet pas l'indexation."""
+    try:
+        cy, cz, _sign = check_machine(machine)
+    except UserError:
+        return 0
+    done = 0
+    for obj in list(doc.Objects):
+        if "_A" not in obj.Name or " @A" not in obj.Label or obj.TypeId != "Part::Feature":
+            continue
+        source = source_of_rotated(doc, obj)
+        if source is obj:
+            continue
+        try:
+            angle = float(obj.Name.rsplit("_A", 1)[1].replace("m", "-").replace("p", "."))
+        except ValueError:
+            continue
+        done += _update_rotated(obj, source, angle, cy, cz)
+    return done
 
 
 def index_base(project, kind, base, angle, tool_diameter):

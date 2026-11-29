@@ -203,5 +203,62 @@ class TestWrapOutsideX(_Case):
         self.assertFalse([w for w in rec["warnings"] if w.startswith("drawing")], rec["warnings"])
 
 
+
+class TestIndexCentre(_Case):
+    """[19] copie tournée d'un index refaite quand le centre de l'axe A change (profil, puis réindexation)."""
+
+    def mach(self, cz):
+        m = rotary_machine()
+        m.rotary.center_offset_mm = (0.0, cz)
+        m.rotary.min_deg, m.rotary.max_deg = -360.0, 360.0
+        return m
+
+    def test_copy_follows_centre(self):
+        import Part
+        from cam2027.project import indexing
+        from cam2027.project.project import Project
+
+        step = os.path.join(self.tmp, "bar.step")
+        Part.makeBox(80, 30, 30, FreeCAD.Vector(0, -15, -15)).cut(
+            Part.makeBox(30, 5, 10, FreeCAD.Vector(25, 10, -5))).exportStep(step)
+        lib = self.lib()
+        proj = Project.create("idx", lib, self.mach(0.0))
+        self.addCleanup(proj.close)
+        part = proj.import_model(step, label="Bar").objects[0]
+        proj.create_job([part], stock={"kind": "cylinder_x", "radius": 22.0, "length": 84.0, "x_start": -2.0,
+                                       "center": (0.0, 0.0)})
+        clone = proj.job.Model.Group[0]
+        side = ["Face%d" % i for i, f in enumerate(clone.Shape.Faces, 1)
+                if f.Surface.__class__.__name__ == "Plane" and abs(f.BoundBox.YMin - 10) < 1e-6
+                and abs(f.BoundBox.YMax - 10) < 1e-6 and abs(f.Area - 300) < 1e-3][0]
+        asm, pre = self.tool(lib)
+        op, _rec = proj.add_operation("pocket2d", "Side", asm, pre, base=[(clone, [side])],
+                                      params={"StepDown": 2.0, "StartDepth": 15.0, "FinalDepth": 10.0}, index_deg=90)
+
+        def expected(cz):
+            exp = part.Shape.copy()
+            exp.transformShape(indexing.rotation_matrix(90, 0.0, cz))
+            return exp.BoundBox
+
+        def same(bb, ref):
+            return max(abs(a - b) for a, b in zip((bb.YMin, bb.YMax, bb.ZMin, bb.ZMax),
+                                                     (ref.YMin, ref.YMax, ref.ZMin, ref.ZMax))) < 1e-6
+
+        copy = op.Base[0][0]
+        self.assertTrue(same(copy.Shape.BoundBox, expected(0.0)))
+        proj.set_machine(self.mach(5.0))  # le vrai centre de l'axe A, mesuré
+        self.assertTrue(same(proj.doc.getObject(copy.Name).Shape.BoundBox, expected(5.0)))
+        proj.set_operation_index(op, 0)
+        proj.set_operation_index(op, 90)
+        self.assertTrue(same(op.Base[0][0].Shape.BoundBox, expected(5.0)))
+        # la réindexation seule suffit aussi (profil enregistré sans passer par set_machine)
+        proj._machine = self.mach(-3.0)
+        proj.set_operation_index(op, 0)
+        proj.set_operation_index(op, 90)
+        self.assertTrue(same(op.Base[0][0].Shape.BoundBox, expected(-3.0)))
+        # copie déjà à jour : pas réaffectée (les opérations qui la référencent ne sont pas à recalculer)
+        self.assertEqual(indexing.refresh_rotated(proj.doc, self.mach(-3.0)), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

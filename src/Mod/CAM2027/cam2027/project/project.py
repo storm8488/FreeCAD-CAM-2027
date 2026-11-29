@@ -164,6 +164,7 @@ class Project(object):
     def set_machine(self, machine):
         docobjects.ProjectInfo.set_json(self.info, "Machine", machine.to_dict())
         self._machine = machine
+        indexing.refresh_rotated(self.doc, machine)  # centre de l'axe A changé : copies indexées refaites
 
     @property
     def registry(self):
