@@ -346,6 +346,8 @@ def analyze_gcode(text):
     g93_arcs = 0  # arcs en G93 (non produits par CAM2027, non contrôlés)
     max_a_rate = 0.0  # vitesse angulaire maximale de A en G93 (deg/min)
     max_a_step = 0.0  # plus grand changement de A dans un seul mouvement de coupe (deg)
+    max_feed_g93 = 0.0  # vitesse réelle X/Y/Z des coupes G93 (mm/min) : distance XYZ × F
+    max_feed_z_g93 = 0.0  # vitesse réelle des plongées G93 (X et Y inchangés, mm/min)
     a_current = None
     relative = False  # G91 : positions inconnues (palpage relatif), hors enveloppe
     plane = "17"
@@ -433,6 +435,15 @@ def analyze_gcode(text):
                 g93_missing_f += 1
             if motion in ("G2", "G3"):
                 g93_arcs += 1
+            elif "F" in values and not relative and not not_position:
+                # F = 1 / durée (min) : la vitesse des axes linéaires est leur distance × F
+                d = [values[a] - pos[a] for a in "XYZ" if a in values and pos[a] is not None]
+                if all(a not in values or pos[a] is not None for a in "XYZ"):
+                    max_feed_g93 = max(max_feed_g93, sum(v * v for v in d) ** 0.5 * values["F"])
+                    # plongée : X, Y et A inchangés (Z qui suit la surface pendant que A tourne n'en est pas une)
+                    if "Z" in values and all(a not in values or abs(values[a] - pos[a]) < 1e-6 for a in "XY") and (
+                            "A" not in values or (a_current is not None and abs(values["A"] - a_current) < 1e-6)):
+                        max_feed_z_g93 = max(max_feed_z_g93, abs(values["Z"] - pos["Z"]) * values["F"])
         if "A" in values:
             a_value = values["A"]
             if cutting:
@@ -509,6 +520,8 @@ a not in values or (pos[a] is not None and abs(values[a] - pos[a]) < 1e-6) for a
         "pauses": pauses,
         "max_feed": max_feed,
         "max_feed_z": max_feed_z,
+        "max_feed_g93": max_feed_g93,
+        "max_feed_z_g93": max_feed_z_g93,
         "spindle_speeds": sorted(spindle),
         "a_feed_lines": a_feed_lines,
         "a_positions": a_positions,
@@ -599,14 +612,26 @@ def verify(analysis, machine, stock_bounds=None):
         elif span[1] - span[0] > travel + 1e-6:
             issues.append(("error", Msg("{axis} envelope ({size:.2f} mm) exceeds travel ({travel:.2f} mm)",
                                         axis=axis, size=span[1] - span[0], travel=travel)))
+    g93_feed = analysis.get("max_feed_g93", 0.0)
     if machine.max_feed_xy_mm_min is None:
-        issues.append(("unverifiable", Msg("max feed unknown: F{f:.0f} not checked", f=analysis["max_feed"])))
-    elif analysis["max_feed"] > machine.max_feed_xy_mm_min:
-        issues.append(("error", Msg("feed F{f:.0f} exceeds machine maximum {m:.0f}", f=analysis["max_feed"],
-                                    m=machine.max_feed_xy_mm_min)))
+        if analysis["max_feed"] or not g93_feed:  # programme tout en G93 : pas de « F0 non vérifiée »
+            issues.append(("unverifiable", Msg("max feed unknown: F{f:.0f} not checked", f=analysis["max_feed"])))
+        if g93_feed:
+            issues.append(("unverifiable", Msg("max feed unknown: inverse-time (G93) moves up to {f:.0f} mm/min along X/Y/Z not checked",
+                                               f=g93_feed)))
+    else:
+        if analysis["max_feed"] > machine.max_feed_xy_mm_min:
+            issues.append(("error", Msg("feed F{f:.0f} exceeds machine maximum {m:.0f}", f=analysis["max_feed"],
+                                        m=machine.max_feed_xy_mm_min)))
+        if g93_feed > machine.max_feed_xy_mm_min + 1e-6:
+            issues.append(("error", Msg("inverse-time (G93) moves reach {f:.0f} mm/min along X/Y/Z, above the machine maximum {m:.0f}",
+                                        f=g93_feed, m=machine.max_feed_xy_mm_min)))
     if machine.max_feed_z_mm_min is not None and analysis.get("max_feed_z", 0.0) > machine.max_feed_z_mm_min:
         issues.append(("error", Msg("plunge feed F{f:.0f} exceeds machine Z maximum {m:.0f}", f=analysis["max_feed_z"],
                                     m=machine.max_feed_z_mm_min)))
+    if machine.max_feed_z_mm_min is not None and analysis.get("max_feed_z_g93", 0.0) > machine.max_feed_z_mm_min + 1e-6:
+        issues.append(("error", Msg("inverse-time (G93) plunges reach {f:.0f} mm/min, above the machine Z maximum {m:.0f}",
+                                    f=analysis["max_feed_z_g93"], m=machine.max_feed_z_mm_min)))
     if analysis["spindle_speeds"]:
         smax = max(analysis["spindle_speeds"])
         smin = min(s for s in analysis["spindle_speeds"] if s > 0) if any(s > 0 for s in analysis["spindle_speeds"]) else 0
@@ -778,8 +803,10 @@ def prep_sheet(project, sections, analysis, issues, out_paths):
         if axis in analysis["bbox"]:
             lo, hi = analysis["bbox"][axis]
             lines.append("- %s: %.3f .. %.3f" % (axis, lo, hi))
-    lines.append("- Max feed: F%.0f, spindle: %s, tool changes (M6): %d, pauses (M0): %d" % (
-        analysis["max_feed"], ", ".join("S%.0f" % s for s in analysis["spindle_speeds"]), analysis["tool_changes"],
+    g93_feed = analysis.get("max_feed_g93", 0.0)
+    lines.append("- Max feed: F%.0f%s, spindle: %s, tool changes (M6): %d, pauses (M0): %d" % (
+        analysis["max_feed"], (", inverse-time (G93) moves up to %.0f mm/min along X/Y/Z" % g93_feed) if g93_feed else "",
+        ", ".join("S%.0f" % s for s in analysis["spindle_speeds"]), analysis["tool_changes"],
         analysis.get("pauses", 0)))
     lines.append("")
     lines.append("## Checks")
