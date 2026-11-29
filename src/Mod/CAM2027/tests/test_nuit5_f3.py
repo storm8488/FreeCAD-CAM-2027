@@ -66,6 +66,7 @@ class TestWarmOpPathStats(unittest.TestCase):
         self.doc = FreeCAD.newDocument("F3Warm")
         self.op = self.doc.addObject("Path::Feature", "Op")
         self.op.Path = _path()
+        opsmod._PATH_STATS.clear()  # même parcours, même nom d'un test à l'autre : lu à neuf
 
     def tearDown(self):
         FreeCAD.closeDocument(self.doc.Name)

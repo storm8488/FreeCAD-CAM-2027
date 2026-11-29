@@ -2270,6 +2270,7 @@ def warm_op_path_stats(obj, chunk=STATS_CHUNK):
     key = _path_key(path, obj)
     stats = _PATH_STATS.get(key)
     if stats is None:
+        yield  # copie du parcours et empreinte : une tranche à elles seules sur 600 000 commandes
         for stats in _read_stats(path, key, chunk):
             if stats is None:
                 yield

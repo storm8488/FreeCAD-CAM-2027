@@ -517,7 +517,12 @@ class Navigator(QtWidgets.QWidget):
         self._warm_timer.stop()
         if self._reread:
             self._reread = False
+            items = self.tree.selectedItems()
+            name = items[0].data(COL_NAME, QtCore.Qt.UserRole) if items else None
             self.refresh()
+            for i in range(self.tree.topLevelItemCount()):  # sélection gardée : la liste vient d'être complétée
+                if name is not None and self.tree.topLevelItem(i).data(COL_NAME, QtCore.Qt.UserRole) == name:
+                    self.tree.setCurrentItem(self.tree.topLevelItem(i))
 
     def steps_done(self):
         """{étape: fait} : pièce, brut, opérations, export (lecture seule)."""

@@ -418,6 +418,9 @@ def scenario_rv_bittray(scenario, tmp):
     proj.save(saved)
     FreeCAD.closeDocument(proj.doc.Name)
     G.pump(0.5)
+    from cam2027.project import operations as opsmod
+
+    opsmod._PATH_STATS.clear()  # [F3] comme une nouvelle session : aucun parcours déjà lu
     FreeCAD.openDocument(saved)
     G.pump(1.0)
     proj = G.project()
