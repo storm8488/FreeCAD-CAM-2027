@@ -77,6 +77,18 @@ def angle_tag(angle):
     return ("%g" % angle).replace("-", "m").replace(".", "p")
 
 
+def _tag_angle(tag):
+    """Angle d'un suffixe ``angle_tag`` (``90``, ``m90``, ``22p5``) ; None si ce n'en est pas un."""
+    import re
+
+    if not re.match(r"^m?\d+(p\d+)?(e[+m]?\d+)?$", tag):
+        return None
+    try:
+        return float(tag.replace("m", "-").replace("p", "."))
+    except ValueError:
+        return None
+
+
 def source_of(clone):
     """Objet source d'un clone du job (ou l'objet lui-même)."""
     for attr in ("Objects", "Base"):
@@ -144,11 +156,7 @@ def _rotated_copies(doc):
         source = source_of_rotated(doc, obj)
         if source is obj:
             continue
-        try:
-            angle = float(obj.Name.rsplit("_A", 1)[1].replace("m", "-").replace("p", "."))
-        except ValueError:
-            continue
-        yield obj, source, angle
+        yield obj, source, _tag_angle(obj.Name.rsplit("_A", 1)[1])
 
 
 def light_rotated(doc, machine):
@@ -185,7 +193,8 @@ def purge_rotated(doc):
     copies supprimées."""
     gone = 0
     for obj, source, _angle in _rotated_copies(doc):
-        if obj.InList or obj.Shape.isNull() or not obj.Shape.isPartner(source.Shape):
+        if (obj.InList or obj.Shape.isNull() or not obj.Shape.isPartner(source.Shape)
+                or not obj.Label.startswith("%s @A" % source.Label)):  # objet de l'utilisateur : jamais supprimé
             continue
         doc.removeObject(obj.Name)
         gone += 1
@@ -206,6 +215,9 @@ def index_base(project, kind, base, angle, tool_diameter):
     job = project.job
     if not base:  # None (API) ou [] (``expand_drawing_base`` de None) : toute la pièce
         base = [(c, []) for c in job.Model.Group]
+    if kind == "stockrough":  # protège toujours le modèle du job à A0, jamais la copie tournée : entaille
+        raise UserError("indexed operation A{angle:g}: stock roughing protects the part at A0 only: use 3D roughing or the adaptive at an index",
+                        angle=angle)
     whole = kind in opsmod.HOLE_STRATEGIES or kind == "rough3d"
     if not whole and any(not list(subs) for _o, subs in base):  # refus immédiat : pas de copie de 11 s (figurine)
         raise UserError("indexed operation A{angle:g}: select the faces or edges to machine", angle=angle)
@@ -222,8 +234,8 @@ def index_base(project, kind, base, angle, tool_diameter):
                     rotated, tool_diameter, vector=FreeCAD.Vector(0, 0, 1))]  # ToolDiameter / toolDiameter (26)
             elif kind == "rough3d":
                 subs = opsmod.raised_faces(rotated)
-        elif kind not in opsmod.HOLE_STRATEGIES:
-            check_faces_up(kind, source, rotated, subs, angle)
+        else:
+            check_faces_up(kind, source, rotated, subs, angle, project.machine)
         if subs:
             out.append((rotated, subs))
     if not out:
@@ -247,7 +259,16 @@ def up_angle(normal, tol=1e-6):
     return 180.0 if angle <= -180.0 else angle
 
 
-def check_faces_up(kind, source, rotated, subs, angle, tol=1e-6):
+def _in_range(machine, angle):
+    """``angle`` ou un équivalent à 360° près dans la course A du profil (le premier qui y entre)."""
+    rot = machine.rotary
+    for a in (angle, angle + 360.0, angle - 360.0):
+        if (rot.min_deg is None or a >= rot.min_deg - 1e-9) and (rot.max_deg is None or a <= rot.max_deg + 1e-9):
+            return a
+    return angle
+
+
+def check_faces_up(kind, source, rotated, subs, angle, machine=None, tol=1e-6):
     """Faces planes choisies : la fraise vient de +Z. Une face qui regarde vers le bas une fois tournée est atteinte
     à travers la pièce (poche à A-90 au lieu de A90 : 20 mm d'entaille) ; une face de côté ne donne aucun parcours
     pour un fond plat. Refus avec l'angle qui la tourne vers le haut."""
@@ -263,6 +284,8 @@ def check_faces_up(kind, source, rotated, subs, angle, tol=1e-6):
         if nz > 1.0 - tol or (nz >= -tol and kind not in FLAT_FLOOR_STRATEGIES):
             continue
         good = up_angle(_face_normal(source.Shape.getElement(sub)))
+        if good is not None and machine is not None:
+            good = _in_range(machine, good)
         if good is None:
             raise UserError("indexed operation A{angle:g}: face {face} does not face up (+Z) once turned and no A angle turns it up: select a face the tool reaches from above",
                             angle=angle, face=sub)
@@ -282,8 +305,11 @@ def stock_axis_issues(project):
         return []
     try:
         cy, cz, _sign = check_machine(project.machine)
-    except UserError:  # axe A retiré du profil : l'export refuse déjà les mots A
-        return []
+    except UserError as exc:  # centre effacé après calcul : les G0 A déjà calculés ne sont plus vérifiables
+        return [("error", Msg("indexed operations: {error}", error=exc))]
+    axis = project.job.Stock.Placement.Rotation.multVec(FreeCAD.Vector(0, 0, 1))
+    if abs(abs(axis.x) - 1.0) > 1e-6:  # cylindre vertical (ou penché) : pas une barre sur l'axe A
+        return [("error", Msg("indexed operations: the round stock is not along X (the A axis): use a round bar on the A axis in Stock and fixture"))]
     try:
         wrapmod.check_stock_axis(project.job, (cy, cz))
     except UserError as exc:
@@ -295,8 +321,8 @@ def stock_axis_issues(project):
 def source_of_rotated(doc, obj):
     """Objet source d'une copie tournée ``<source>_A<angle>`` (ou l'objet lui-même / la source d'un clone)."""
     name = obj.Name
-    if "_A" in name:
-        head = name.rsplit("_A", 1)[0]
+    if "_A" in name and obj.TypeId == "Part::Feature" and _tag_angle(name.rsplit("_A", 1)[1]) is not None:
+        head = name.rsplit("_A", 1)[0]  # « Bloc_Arriere » n'est pas une copie de « Bloc »
         src = doc.getObject(head)
         if src is not None and getattr(src, "Shape", None) is not None:
             return src
@@ -356,7 +382,7 @@ def refresh(project):
                 return False
         following = next((o for o in ops[k + 1:] if not is_index_op(o)), None)
         base = base_operation(following) if following is not None else obj
-        gcode = ["G0 Z%.3f" % rotation_height(project, base), "G0 A%.4f" % (sign * getattr(obj, ANGLE_PROPERTY) + 0.0)]  # + 0.0 : jamais « A-0 »
+        gcode = ["G0 Z%.3f" % rotation_height(project, base), "G0 A%.4f" % (round(sign * getattr(obj, ANGLE_PROPERTY), 4) + 0.0)]  # jamais « A-0 »
         if list(obj.Gcode) != gcode:
             obj.Gcode = gcode
             changed = True
@@ -414,7 +440,7 @@ def sync(project):
                 idx.addProperty("App::PropertyFloat", ANGLE_PROPERTY, "CAM2027", "Index angle A (deg)")
                 setattr(idx, ANGLE_PROPERTY, float(angle))
                 idx.Source = "Text"
-                idx.Gcode = ["G0 Z%.3f" % clearance, "G0 A%.4f" % (sign * angle + 0.0)]  # + 0.0 : jamais « A-0 »
+                idx.Gcode = ["G0 Z%.3f" % clearance, "G0 A%.4f" % (round(sign * angle, 4) + 0.0)]  # jamais « A-0 »
                 tc = getattr(base, "ToolController", None)
                 if tc is not None:
                     idx.ToolController = tc  # même outil que l'opération suivante : pas de changement d'outil

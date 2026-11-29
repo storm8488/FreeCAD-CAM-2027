@@ -303,5 +303,84 @@ class TestIndexedApi(unittest.TestCase):
         proj.close()
 
 
+class TestIndexedReview(unittest.TestCase):
+    """Relecture Astra : angle conseillé dans la course, perçage d'un fond tourné vers le bas, ébauche dans le brut,
+    centre effacé, sélection sur la pièce source, objet « Bloc_Arriere »."""
+
+    def test_advised_angle_in_range(self):
+        proj, lib, _part = _bar_project(tempfile.mkdtemp(), _bar4(), "k3g")
+        m = _machine()
+        m.rotary.min_deg, m.rotary.max_deg = 0.0, 360.0
+        proj.set_machine(m)
+        clone = proj.job.Model.Group[0]
+        _t, asm, pre = _endmill(lib)
+        with self.assertRaises(UserError) as cm:  # fond -Y : A-90 hors course, A270 conseillé
+            proj.add_operation("pocket2d", "S", asm.id, pre.id, base=[(clone, [_floor(clone, "y", -10.0)])],
+                               index_deg=90.0)
+        self.assertIn("use A270", str(cm.exception))
+        proj.close()
+
+    def test_drill_planar_face_facing_down_refused(self):
+        bar = Part.makeBox(80, 30, 30, V(0, -15, -15)).cut(Part.makeCylinder(1.5, 10, V(20, 5, 0), V(0, 1, 0)))
+        proj, lib, _part = _bar_project(tempfile.mkdtemp(), bar, "k3d")
+        clone = proj.job.Model.Group[0]
+        bottom = _floor(clone, "y", 5.0, area=3.141592653589793 * 1.5 ** 2)  # fond du trou borgne ouvert sur +Y
+        d = min([t for t in lib.search("drill") if t.tool_type == "drill"], key=lambda t: abs(t.geometry.diameter - 3))
+        asm = lib.assemblies_for_tool(d.id)[0]
+        with self.assertRaises(UserError):
+            proj.add_operation("drilling", "D", asm.id, d.presets[0].id, base=[(clone, [bottom])], index_deg=-90.0)
+        proj.close()
+
+    def test_stockrough_refused_at_index(self):
+        proj, lib, _part = _bar_project(tempfile.mkdtemp(), _bar4(), "k3k")
+        clone = proj.job.Model.Group[0]
+        _t, asm, pre = _endmill(lib)
+        with self.assertRaises(UserError):
+            proj.add_operation("stockrough", "R", asm.id, pre.id, base=[(clone, [_floor(clone, "y", 10.0)])],
+                               index_deg=90.0)
+        proj.close()
+
+    def test_centre_erased_after_compute(self):
+        proj, lib, _part = _bar_project(tempfile.mkdtemp(), _bar4(), "k3e")
+        clone = proj.job.Model.Group[0]
+        _t, asm, pre = _endmill(lib)
+        proj.add_operation("pocket2d", "S", asm.id, pre.id, base=[(clone, [_floor(clone, "y", 10.0)])],
+                           params={"StepDown": 2.0}, index_deg=90.0)
+        proj.compute()
+        m = _machine()
+        m.rotary.center_offset_mm = None
+        proj.set_machine(m)
+        _text, _a, issues = proj.preview_gcode()
+        self.assertTrue(any(lvl == "error" and "indexed operations" in str(msg) for lvl, msg in issues), issues)
+        proj.close()
+
+    def test_floors_selected_on_source_split(self):
+        from cam2027.gui import addop
+
+        bar = Part.makeBox(80, 30, 30, V(0, -15, -15))
+        bar = bar.cut(Part.makeBox(15, 5, 10, V(10, 10, -5))).cut(Part.makeBox(15, 3, 10, V(40, 12, -5)))
+        proj, lib, part = _bar_project(tempfile.mkdtemp(), bar, "k3p")
+        clone = proj.job.Model.Group[0]
+        floors = [_floor(clone, "y", 10.0), _floor(clone, "y", 12.0)]
+        _t, asm, pre = _endmill(lib)
+        with _gui_stubs([]):
+            addop.create_operation(proj, "pocket2d", "", asm.id, pre.id, [(part, floors)], 90.0)
+        self.assertEqual(len(proj.registry), 2)
+        proj.close()
+
+    def test_similar_name_is_not_a_rotated_copy(self):
+        from cam2027.project import indexing
+
+        proj, _lib, part = _bar_project(tempfile.mkdtemp(), _bar4(), "k3b")
+        other = proj.doc.addObject("Part::Feature", part.Name + "_Arriere")
+        other.Shape = part.Shape
+        self.assertIs(indexing.source_of_rotated(proj.doc, other), other)
+        mine = proj.doc.addObject("Part::Feature", part.Name + "_A90")  # nom d'une copie, objet de l'utilisateur
+        mine.Shape = part.Shape
+        indexing.purge_rotated(proj.doc)
+        self.assertIsNotNone(proj.doc.getObject(part.Name + "_A90"))
+        proj.close()
+
+
 if __name__ == "__main__":
     unittest.main()

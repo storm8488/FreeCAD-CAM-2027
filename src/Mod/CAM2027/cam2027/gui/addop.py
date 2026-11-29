@@ -272,15 +272,19 @@ class _IndexView:
         self.angle = float(index_deg)
 
     def _turn(self, obj):
-        from ..project import indexing
+        from ..project import indexing, operations as opsmod
 
-        if self.angle is None or obj not in list(self.proj.job.Model.Group):
+        if self.angle is None:
             return obj
-        if obj.Name not in self.to_turned:
-            copy = indexing.rotated_model(self.proj.job, self.proj.machine, indexing.source_of(obj), self.angle)
-            self.to_turned[obj.Name] = copy
+        clone = opsmod.model_clone(self.proj.job, obj)  # clone du job ou pièce source cliquée
+        if clone not in list(self.proj.job.Model.Group):
+            return obj
+        copy = self.proj.doc.getObject(self.to_turned.get(obj.Name, ""))
+        if copy is None:  # jamais faite, ou supprimée depuis (opérations retirées) : refaite
+            copy = indexing.rotated_model(self.proj.job, self.proj.machine, indexing.source_of(clone), self.angle)
+            self.to_turned[obj.Name] = copy.Name
             self.to_model[copy.Name] = obj
-        return self.to_turned[obj.Name]
+        return copy
 
     def objects(self, models):
         return [self._turn(m) for m in models]
@@ -320,7 +324,9 @@ def create_operation(proj, k, label, asm_id, preset_id, base, index_deg=None):
     if not base:
         models = list(proj.job.Model.Group)  # toute la pièce : chaque objet du modèle, pas seulement le premier
         with busy(tr("Computing the toolpaths...")) as b:
-            auto = opsmod.auto_geometry(k, turned.objects(models))  # fonds des alvéoles d'un plateau : 0,5 s
+            seen = turned.objects(models)
+            auto = opsmod.auto_geometry(k, seen)  # fonds des alvéoles d'un plateau : 0,5 s
+            top = max(m.Shape.BoundBox.ZMax for m in seen) if seen else None  # à l'angle de l'index
         if auto:  # cherchée à l'angle de l'index, reportée sur la pièce (``add_operation`` la tourne)
             auto = turned.back(auto)
         else:
@@ -336,7 +342,7 @@ def create_operation(proj, k, label, asm_id, preset_id, base, index_deg=None):
             # le dessus du brut est surfacé jusqu'au haut de la pièce, sur tout le brut
             base = [(proj.job.Stock, [opsmod.stock_top_face(proj.job.Stock)])]
             params.update({"BoundaryShape": "Stock",
-                           "FinalDepth": max(m.Shape.BoundBox.ZMax for m in models)})
+                           "FinalDepth": top})
         else:
             _warn(tr("Nothing to machine found automatically for this strategy: select the faces in the 3D view (click, Ctrl+click), then add the operation."))
             return False
@@ -380,6 +386,7 @@ def create_operation(proj, k, label, asm_id, preset_id, base, index_deg=None):
     if not added_ops:
         _after_change()
         fit = opsmod.largest_tool_for(turned.pairs(base)) if k in ("pocket", "pocket2d", "adaptive") else None
+        turned.purge()  # copies refaites pour ce diagnostic
         if fit is not None and fit < tool.geometry.diameter:
             _warn(tr("The {d} mm tool is too large for the pockets found on the part (largest tool that fits: {fit} mm): choose a smaller tool, or select the faces to machine.",
                      d="%g" % tool.geometry.diameter, fit="%.1f" % fit))
