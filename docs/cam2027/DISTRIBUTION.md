@@ -12,12 +12,17 @@ powershell -ExecutionPolicy Bypass -File scripts\build-distribution.ps1
 powershell -ExecutionPolicy Bypass -File scripts\install-shortcut.ps1
 ```
 
-- Résultat : `%USERPROFILE%\CAM2027\` (≈ 2 Go), exécutables `bin\Fraiz.exe` (interface) et
+- Résultat : `%USERPROFILE%\Fraiz\` (≈ 2 Go), exécutables `bin\Fraiz.exe` (interface) et
   `bin\FraizCmd.exe` (console). Raccourcis « Fraiz » sur le Bureau et dans le menu Démarrer.
 - Mise à jour depuis une distribution CAM2027 : relancer `install-shortcut.ps1` après la construction (l'ancien
   raccourci « CAM2027 » visait `bin\CAM2027.exe`, qui n'existe plus ; le script le retire). Depuis la 0.2.0, le
   script copie aussi l'ancien dossier de réglages `%APPDATA%\CAM2027` dans `%APPDATA%\Fraiz` s'il n'existe pas
   encore (réglages, profil machine, bibliothèque d'outils ; l'ancien dossier est gardé).
+- Depuis la nuit 5 : le logiciel est dans `%USERPROFILE%\Fraiz`. La construction et `install-shortcut.ps1`
+  déplacent l'ancien dossier `%USERPROFILE%\CAM2027` (s'il contient `bin\Fraiz.exe` ou `bin\CAM2027.exe`) vers
+  `%USERPROFILE%\Fraiz` si celui-ci n'existe pas encore et si Fraiz ne tourne pas depuis l'ancien dossier ; sinon un
+  message le dit et l'ancien dossier est gardé (le raccourci le vise alors). `uninstall.ps1 -RemoveApp` supprime
+  les deux dossiers, sauf celui depuis lequel Fraiz tourne encore.
 - Réglages et bibliothèque d'outils : `%APPDATA%\Fraiz\v1-1\` (séparé de FreeCAD).
 - Désinstaller : `scripts\uninstall.ps1 -RemoveApp` (bibliothèques d'outils copiées d'abord dans
   `Documents\CAM2027-library-backup\<n>-<profil>`, projets jamais supprimés).

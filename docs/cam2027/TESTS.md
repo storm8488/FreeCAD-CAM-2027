@@ -37,7 +37,7 @@ de tests choisit la 1.1.4 si elle est installée ; `FREECAD_BIN` force une versi
 
 ```bat
 set CAM2027_SCENARIO_FILES=C:\chemin\piece.stl;C:\chemin\assemblage.step
-%USERPROFILE%\CAM2027\bin\CAM2027.exe Mod\CAM2027\tests\gui_scenarios.py
+%USERPROFILE%\Fraiz\bin\Fraiz.exe Mod\CAM2027\tests\gui_scenarios.py
 ```
 
 Les **vraies commandes** sont appelées comme par les boutons ; dialogues de fichier, saisies, boîtes
