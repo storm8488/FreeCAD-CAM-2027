@@ -33,6 +33,10 @@ MOD = os.path.dirname(HERE)
 if MOD not in sys.path:
     sys.path.insert(0, MOD)
 
+from tests import no_throttle  # noqa: E402
+
+no_throttle.disable()  # Windows 11 bride un FreeCADCmd sans fenêtre : durées des tests faussées sinon
+
 import FreeCAD  # noqa: E402
 import Part  # noqa: E402
 
