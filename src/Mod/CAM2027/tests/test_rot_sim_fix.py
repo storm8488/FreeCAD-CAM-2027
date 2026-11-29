@@ -46,6 +46,42 @@ class TestPartFloor(unittest.TestCase):
         self.assertTrue(np.array_equal(p2, full.part_radius([rod], (0.0, 0.0))))
 
 
+class TestTouchingSolids(unittest.TestCase):
+    def test_interface_between_two_solids_is_not_a_floor(self):
+        """Relecture d'Astra : deux tubes coaxiaux qui se touchent (r 3..6 et 6..9), en deux formes ou en un
+        composé : un seul intervalle plein [3, 9], plancher 3 (pas l'interface à 6)."""
+        import Part
+
+        v = FreeCAD.Vector
+
+        def tube(a, b):
+            return Part.makeCylinder(b, 20.0, v(0, 0, 0), v(1, 0, 0)).cut(Part.makeCylinder(a, 20.0, v(0, 0, 0),
+                                                                                           v(1, 0, 0)))
+
+        inner, outer = tube(3.0, 6.0), tube(6.0, 9.0)
+        for shapes in ([inner, outer], [outer, inner], [Part.makeCompound([inner, outer])],
+                       [tube(3.0, 7.0), outer]):  # deux formes qui se chevauchent
+            st = sim_rotary.RadialStock(0.0, 20.0, 10.0, res=0.5)
+            part, floor = st.part_radius(shapes, (0.0, 0.0), with_floor=True)
+            self.assertAlmostEqual(float(np.nanmedian(part)), 9.0, delta=0.02)
+            self.assertAlmostEqual(float(np.nanmedian(floor)), 3.0, delta=0.02, msg=len(shapes))
+            self.assertTrue(np.array_equal(part, st.part_radius(shapes, (0.0, 0.0))))
+
+
+class TestExactExit(unittest.TestCase):
+    def test_surface_not_lowered_through_material_above_the_ball(self):
+        """Relecture d'Astra : boule Ø18 pointe sur l'axe ; le rayon à 60° de sa verticale sort de la boule à 9,
+        la sortie du cylindre (10,4) est au-delà du brut (10) : la matière 9..10 reste, la surface ne descend pas
+        à 0."""
+        for cls in (sim_rotary.RadialStock, SequentialStock):
+            st = cls(0.0, 20.0, 10.0, res=0.5)
+            st.sweep_states([(False, (10.0, 0.0, 0.0, 0.0))], sim.ToolProfile("ball", 18.0))
+            i = int(np.argmin(np.abs(st.xs - 10.0)))
+            j = int(np.argmin(np.abs(st.ts - math.pi / 3)))
+            self.assertLess(float(st.deep[i, j]), 0.5, cls)  # la boule passe bien sur ce rayon
+            self.assertGreater(float(st.r[i, j]), 9.9, cls)
+
+
 class TestPhantomGouge(unittest.TestCase):
     def _check(self, cls, states):
         st = cls(0.0, 20.0, 10.0, res=0.5)

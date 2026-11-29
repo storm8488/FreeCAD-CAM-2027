@@ -51,6 +51,8 @@ WORKERS = max(1, min(4, (os.cpu_count() or 1) // 2))
 WAIT_S = 0.05
 #: tours du point fixe de la carte ``r`` avant de couper un paquet en deux
 FIXED_POINT = 16
+#: interfaces (faces de solides qui se touchent) passées au plus en cherchant le plancher d'un rayon
+FLOOR_STEPS = 6
 
 
 _POOL = []
@@ -216,18 +218,18 @@ class RadialStock(object):
             dx, sd, safe_cd, Y, H = dx[found], sd[found], safe_cd[found], Y[found], H[found]
             if not len(pe):
                 return none
+            # ``sb`` (sortie du cylindre) majore la sortie d'un bout non plat (rayon qui ressort par le bout) :
+            # sortie exacte, sinon la surface descendrait à travers de la matière restée au-dessus de la fraise
+            k = np.nonzero(np.isfinite(sb))[0]
+            sb = sb.copy()
+            sb[k] = self._last_inside(profile, smin[k], sb[k], dx[k], sd[k], safe_cd[k], Y[k], H[k])
         if self.floor is None:
             return p[pe], cell, sb, smin, smin, np.zeros(len(pe))
         # la fraise (convexe) coupe le rayon sur [s_min, s_sortie], la pièce sur [plancher, dessus] : par le dessus
         # (s_sortie au-dessus du dessus, ou pièce pleine jusqu'à l'axe), son plus bas point dans la pièce est
-        # max(s_min, plancher) ; sinon (sous la pièce ou dedans), elle en enlève s_sortie - max(s_min, plancher).
-        # ``sb`` (sortie du cylindre) majore la sortie d'un bout non plat : sortie exacte où il faut
+        # max(s_min, plancher) ; sinon (sous la pièce ou dedans), elle en enlève s_sortie - max(s_min, plancher)
         fl, top = self.floor.reshape(-1)[cell], self.part_top.reshape(-1)[cell]
-        exit_ = sb.copy()
-        # (au-dessus du dessus dès s_min : rien dans la pièce, sortie inutile)
-        k = np.nonzero((sb > fl) & (fl > 0.0) & (smin < top) & np.isfinite(sb))[0]
-        if profile.kind != "flat" and len(k):
-            exit_[k] = self._last_inside(profile, smin[k], sb[k], dx[k], sd[k], safe_cd[k], Y[k], H[k])
+        exit_ = sb
         above = (fl <= 0.0) | (exit_ >= top - 1e-9)
         low = np.maximum(smin, fl)
         sp = np.where((exit_ > fl) & above, low, np.inf)
@@ -314,6 +316,13 @@ class RadialStock(object):
         k = np.nonzero(~RadialStock._inside(profile, sb, dx, sd, cd, dy, h))[0]
         a, b = smin[k], sb[k]
         dx, sd, cd, dy, h = dx[k], sd[k], cd[k], dy[k], h[k]
+        if profile.kind == "ball":  # sortie par la sphère : seconde racine de |P(s) - centre| = rayon
+            rt = profile.radius
+            c = h + rt
+            half = sd * dy + cd * c
+            disc = half * half - (dy * dy + c * c + dx * dx - rt * rt)
+            out[k] = np.clip(half + np.sqrt(np.maximum(disc, 0.0)), a, b)
+            return out
         for _ in range(BISECT):
             m = (a + b) / 2.0
             im = RadialStock._inside(profile, m, dx, sd, cd, dy, h)
@@ -442,9 +451,22 @@ class RadialStock(object):
     def part_radius(self, shapes, center, deflection=0.005, with_floor=False):
         """Rayon de la pièce sur chaque cellule (NaN hors de la pièce) : section de sa triangulation par le
         demi-plan de chaque angle. ``with_floor`` : ``(rayon, plancher)``, plancher = rayon intérieur de
-        l'intervalle plein extérieur (deuxième traversée en partant de l'extérieur ; 0 si une seule : pleine
-        jusqu'à l'axe ; NaN hors de la pièce)."""
+        l'intervalle plein extérieur (deuxième traversée en partant de l'extérieur, faces de solides qui se touchent
+        passées ; 0 si une seule : pleine jusqu'à l'axe ; NaN hors de la pièce). Plusieurs formes : réunion de leurs
+        intervalles extérieurs qui se touchent ou se chevauchent (des solides qui se chevauchent dans une même
+        forme ne sont pas démêlés)."""
         np = _np()
+        if with_floor and len(shapes) > 1:  # chaque forme, puis réunion des intervalles qui se touchent ou mordent
+            got = [self.part_radius([s], center, deflection, True) for s in shapes]
+            tops = np.stack([np.where(np.isfinite(t), t, -np.inf) for t, _f in got])
+            floors = np.stack([f for _t, f in got])
+            k = np.argmax(tops, axis=0)[None]
+            top = np.take_along_axis(tops, k, axis=0)[0]
+            fl = np.take_along_axis(floors, k, axis=0)[0]
+            for _ in range(len(shapes)):
+                joins = (tops >= fl - 1e-6) & (floors < fl)
+                fl = np.where(joins.any(axis=0), np.min(np.where(joins, floors, np.inf), axis=0), fl)
+            return np.where(np.isfinite(top), top, np.nan), np.where(np.isfinite(top), fl, np.nan)
         A, B, C = sim._triangles(shapes, deflection)
         cy, cz = center
         out = np.full(self.r.shape, np.nan)
@@ -489,9 +511,23 @@ class RadialStock(object):
             zz = z1[seg] + (z2[seg] - z1[seg]) * (self.xs[idx] - x1[seg]) / span
             col = np.full(nx, -np.inf)
             np.maximum.at(col, idx, zz)
-            if with_floor:  # deuxième traversée (distincte : une arête commune à deux triangles compte une fois)
+            if with_floor:  # traversée suivante en descendant ; un nombre pair de traversées au même rayon (faces
+                # de deux solides qui se touchent) ne borne pas de vide : on passe à la suivante
+                cand = col.copy()
                 second = np.full(nx, -np.inf)
-                np.maximum.at(second, idx, np.where((zz > 0.0) & (zz < col[idx] - 1e-6), zz, -np.inf))
+                todo = np.isfinite(col)
+                for _ in range(FLOOR_STEPS):
+                    nxt = np.full(nx, -np.inf)
+                    np.maximum.at(nxt, idx, np.where((zz > 0.0) & (zz < cand[idx] - 1e-6), zz, -np.inf))
+                    same = np.zeros(nx, dtype=np.int64)
+                    np.add.at(same, idx, np.abs(zz - nxt[idx]) <= 1e-6)
+                    stop = todo & ~(np.isfinite(nxt) & (same % 2 == 0))
+                    second[stop] = nxt[stop]
+                    todo &= ~stop
+                    cand = nxt
+                    if not todo.any():
+                        break
+                # (au-delà de ``FLOOR_STEPS`` interfaces : pleine jusqu'à l'axe, comme avant le plancher)
                 floor[:, j] = np.where(np.isfinite(col), np.where(np.isfinite(second), second, 0.0), np.nan)
             col[~np.isfinite(col)] = np.nan
             out[:, j] = np.fmax(out[:, j], col)

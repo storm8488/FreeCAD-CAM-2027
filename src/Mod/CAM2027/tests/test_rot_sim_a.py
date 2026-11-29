@@ -52,6 +52,23 @@ class SequentialStock(sim_rotary.RadialStock):
         else:
             smin, found = self._old_first_inside(profile, dx, sd, safe_cd, dy, h, sa, sb, lo)
             valid &= found
+            # sortie exacte (``sb`` : sortie du cylindre) : dichotomie entre s_min (dedans) et sb
+            def inside(s):
+                q = np.sqrt(dx * dx + (s * sd - dy) ** 2)
+                return (q <= rt + 1e-9) & (s * safe_cd - h >= profile.lift(np.minimum(q, rt)) - 1e-12)
+
+            fin = np.isfinite(sb)
+            a, b = smin.copy(), np.where(fin, sb, smin)
+            for _ in range(sim_rotary.BISECT):
+                m = (a + b) / 2.0
+                im = inside(m)
+                a, b = np.where(im, m, a), np.where(im, b, m)
+            if profile.kind == "ball":  # sortie par la sphère (centre à h + rt sur l'axe de la fraise)
+                c = h + rt
+                p = sd * dy + safe_cd * c
+                a = np.clip(p + np.sqrt(np.maximum(p * p - (dy * dy + c * c + dx * dx - rt * rt), 0.0)), smin,
+                            np.where(fin, sb, smin))
+            sb = np.where(fin & ~inside(np.where(fin, sb, 0.0)), a, sb)
         sub_r = self.r[i0:i1][:, cols]
         connected = sb >= sub_r - 1e-6
         hit = False
@@ -64,19 +81,7 @@ class SequentialStock(sim_rotary.RadialStock):
         if self.floor is not None:  # intervalle plein extérieur de la pièce [plancher, dessus]
             fl, top = self.floor[i0:i1][:, cols], self.part_top[i0:i1][:, cols]
             dp, un = self.deep_part[i0:i1][:, cols], self.under[i0:i1][:, cols]
-            exit_ = np.where(np.isfinite(sb), sb, np.inf)
-            if profile.kind != "flat":  # sortie exacte : dichotomie entre s_min (dedans) et sb (sortie du cylindre)
-                def inside(s):
-                    q = np.sqrt(dx * dx + (s * sd - dy) ** 2)
-                    return (q <= rt + 1e-9) & (s * safe_cd - h >= profile.lift(np.minimum(q, rt)) - 1e-12)
-
-                a, b = smin.copy(), np.where(np.isfinite(sb), sb, smin)
-                for _ in range(sim_rotary.BISECT):
-                    m = (a + b) / 2.0
-                    im = inside(m)
-                    a, b = np.where(im, m, a), np.where(im, b, m)
-                need = (sb > fl) & (fl > 0.0) & np.isfinite(sb) & ~inside(np.where(np.isfinite(sb), sb, 0.0))
-                exit_ = np.where(need, a, exit_)
+            exit_ = sb
             noted = valid & (lo < sub_r) & (exit_ > fl)  # comme le moteur par paquets : sous la surface du moment
             above = (fl <= 0.0) | (exit_ >= top - 1e-9)
             low = np.maximum(smin, fl)
