@@ -273,29 +273,39 @@ def order_passes(passes):
 
 
 def pencil_passes(shapes, diameter, ref_diameter, stepover, threshold=0.02, max_slope_deg=90.0,
-                  resolution=DEFAULT_RESOLUTION):
-    """Passes de reprise des angles ``[[(x, y, z)]]`` et un résumé ``{"cells", "gain_max"}``."""
+                  resolution=DEFAULT_RESOLUTION, obstacles=None):
+    """Passes de reprise des angles ``[[(x, y, z)]]`` et un résumé ``{"cells", "gain_max"}``. ``shapes`` : pièces
+    dont les angles sont repris (zone bornée à leur boîte XY) ; ``obstacles`` : toutes les pièces du job, pour la
+    carte de hauteur et la chute de la boule (``shapes`` si absent)."""
     from . import sim
 
     np = _np()
     if ref_diameter <= diameter:
         raise UserError("pencil: the reference tool ({ref} mm) must be larger than the pencil tool ({d} mm)",
                         ref="%g" % ref_diameter, d="%g" % diameter)
+    solids = list(obstacles) if obstacles else list(shapes)
     bb = None
     for s in shapes:
         bb = s.BoundBox if bb is None else bb.united(s.BoundBox)
+    zbb = None
+    for s in solids:
+        zbb = s.BoundBox if zbb is None else zbb.united(s.BoundBox)
     margin = ref_diameter / 2.0 + 1.0
     res = resolution
     while ((bb.XLength + 2 * margin) / res) * ((bb.YLength + 2 * margin) / res) > MAX_CELLS:
         res *= 1.25
-    grid = sim.ZMap(bb.XMin - margin, bb.YMin - margin, bb.XMax + margin, bb.YMax + margin, bb.ZMax, res)
-    H = sim.model_heights(grid, shapes)
+    grid = sim.ZMap(bb.XMin - margin, bb.YMin - margin, bb.XMax + margin, bb.YMax + margin, zbb.ZMax, res)
+    H = sim.model_heights(grid, solids)
     inside = np.isfinite(H)
-    H = np.where(inside, H, bb.ZMin)
+    H = np.where(inside, H, zbb.ZMin)
     tips = tip_heights(H, diameter / 2.0, res)
-    zone, gain = corner_zone(H, res, ref_diameter / 2.0, diameter / 2.0, threshold, max_slope_deg, inside, tips)
+    # zone : dans la boîte XY des pièces choisies (un corps voisin compte comme obstacle, pas comme zone)
+    within = (((grid.xs >= bb.XMin - 1e-9) & (grid.xs <= bb.XMax + 1e-9))[:, None]
+              & ((grid.ys >= bb.YMin - 1e-9) & (grid.ys <= bb.YMax + 1e-9))[None, :])
+    zone, gain = corner_zone(H, res, ref_diameter / 2.0, diameter / 2.0, threshold, max_slope_deg,
+                             inside & within, tips)
     lines = [_resample(l, 0.5) for l in pass_lines(zone, grid.xs, grid.ys, stepover, tips)]
-    passes = drop_ball(shapes, lines, diameter, bb.ZMin - 1.0) if lines else []
+    passes = drop_ball(solids, lines, diameter, zbb.ZMin - 1.0) if lines else []
     info = {"cells": int(zone.sum()), "gain_max": float(gain[zone].max()) if zone.any() else 0.0,
             "resolution": res}
     return order_passes(passes), info
@@ -344,10 +354,16 @@ class ObjectPencil(PathOp.ObjectOp):
         # objets choisis (Base) ou toute la pièce ; la reprise porte sur l'objet entier
         objs = [o for o, _subs in (obj.Base or [])] or list(self.model)
         shapes = [m.Shape for m in objs if getattr(m, "Shape", None) is not None]
+        # obstacles : tous les corps du job (une face d'un corps choisie : la boule traversait les autres)
+        from . import operations as opsmod
+
+        others = list(self.model) + [o for o in objs if o not in self.model and opsmod.model_clone(self.job, o) is o]
+        obstacles = [m.Shape for m in others if getattr(m, "Shape", None) is not None]
         d = 2.0 * self.radius
         ref = float(obj.ReferenceDiameter.Value) or 3.0 * d
         step = d * max(1, min(100, int(obj.StepOver))) / 100.0
-        passes, info = pencil_passes(shapes, d, ref, step, float(obj.Threshold.Value), float(obj.MaxSlope.Value))
+        passes, info = pencil_passes(shapes, d, ref, step, float(obj.Threshold.Value), float(obj.MaxSlope.Value),
+                                     obstacles=obstacles)
         obj.Report = "%d pass(es), %d cells, up to %.2f mm taken, grid %.2f mm" % (
             len(passes), info["cells"], info["gain_max"], info["resolution"])
         if not passes:
