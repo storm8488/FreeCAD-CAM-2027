@@ -457,6 +457,12 @@ class RotaryModel(object):
         bdc.run()
         z = np.array([p.z for p in bdc.getCLPoints()], dtype=float)
         z[z <= -1.0e6 + 1.0] = np.nan
+        # pointe jamais au-delà de l'axe : les facettes entièrement sous l'axe ne sont pas données à OpenCamLib, la
+        # fraise y tombait à travers l'axe jusqu'à une facette qui le traverse et entaillait la pièce de l'autre
+        # côté (figurine : 12,8 mm). Une facette sous l'axe ne porte la pointe que sous l'axe : à l'axe ou plus
+        # haut, la fraise ne la touche pas ; relever la pointe à l'axe donne donc la hauteur exacte avec toutes
+        # les facettes, bornée à l'axe.
+        np.maximum(z, 0.0, out=z, where=np.isfinite(z))
         return z
 
 
@@ -590,7 +596,8 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
     if step_down > 0:
         z = 0.0
         finite = [r[2][np.isfinite(r[2])] for r in rows]
-        low = min([float(f.min()) for f in finite if len(f)] or [-stock_radius])
+        # jusqu'à la matière réelle seulement : la pointe la plus basse de la pièce, jamais sous l'axe
+        low = max(min([float(f.min()) for f in finite if len(f)] or [-stock_radius]), -stock_radius)
         while z - step_down > low + 1e-9:
             z -= step_down
             floors.append(z)
@@ -617,7 +624,18 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
         if floor is not None:
             top = floor
     info.update(levels=len(floors), r_max=model.r_max)
+    check_tip_above_axis(moves, stock_radius)
     return moves, info
+
+
+def check_tip_above_axis(moves, stock_radius):
+    """Contrôle final de la finition 3D rotative : refuse (``UserError``) un parcours dont la pointe passe sous
+    l'axe A (au-delà de l'axe, la fraise entre dans la pièce de l'autre côté) ou dont une hauteur est inconnue."""
+    for m in moves:
+        z = m[3]
+        if m[0] != "rapid" and not (z >= -stock_radius - 1e-6):
+            raise UserError("rotary finishing: the tool tip would go {d:.2f} mm past the A axis (X {x:.2f}): toolpath refused, it would cut into the other side of the part",  # noqa: E501
+                            d=-(stock_radius + z) if z == z else float("nan"), x=m[1])
 
 
 def cutter_spec(tool):
