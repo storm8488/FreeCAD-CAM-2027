@@ -3,12 +3,14 @@
 
 function Test-FraizApp([string]$Dir) {
     # un dossier n'est le logiciel que s'il contient son exécutable (Fraiz ou l'ancien CAM2027)
+    if (-not $Dir) { return $false }
     (Test-Path (Join-Path $Dir "bin\Fraiz.exe")) -or (Test-Path (Join-Path $Dir "bin\CAM2027.exe"))
 }
 
 function Get-AppProcess([string]$Dir) {
     # processus lancés depuis ce dossier (Fraiz.exe, FraizCmd.exe, CAM2027.exe...)
-    $prefix = (Join-Path ([IO.Path]::GetFullPath($Dir)) "")
+    # chemin résolu depuis le dossier courant de PowerShell (pas celui de .NET, qui peut différer)
+    $prefix = (Join-Path $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Dir) "")
     @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
 }
 

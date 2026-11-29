@@ -24,7 +24,10 @@ STRATEGIES = ["profile", "pocket", "pocket2d", "adaptive", "drilling", "millface
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--exe", default=os.path.join(os.environ["USERPROFILE"], "Fraiz", "bin", "Fraiz.exe"))
+    exe = os.path.join(os.environ["USERPROFILE"], "Fraiz", "bin", "Fraiz.exe")
+    if not os.path.isfile(exe):  # ancien dossier, pas encore repris par install-shortcut.ps1
+        exe = os.path.join(os.environ["USERPROFILE"], "CAM2027", "bin", "Fraiz.exe")
+    ap.add_argument("--exe", default=exe)
     ap.add_argument("--timeout", type=int, default=240)
     ap.add_argument("--files", default="plate;dome")
     ap.add_argument("--strategies", default=",".join(STRATEGIES))

@@ -49,7 +49,15 @@ $Binaries = @{
 
 if (-not (Test-Path "$Source\bin\FreeCAD.exe")) { throw "FreeCAD introuvable dans $Source" }
 . (Join-Path $PSScriptRoot "legacy-app.ps1")
-$null = Move-LegacyApp $OldDest $Dest
+# un -Dest choisi sans -OldDest (dossier de préparation...) : l'ancien dossier de l'utilisateur n'est pas repris
+if (-not $PSBoundParameters.ContainsKey("Dest") -or $PSBoundParameters.ContainsKey("OldDest")) {
+    $null = Move-LegacyApp $OldDest $Dest
+}
+# $Dest est supprimé puis refait : refuser un dossier qui n'est pas le logiciel (projets, sources...)
+if ((Test-Path $Dest) -and (Get-ChildItem -Force $Dest | Select-Object -First 1) -and -not (Test-FraizApp $Dest) -and
+    -not (Test-Path (Join-Path $Dest "bin\FreeCAD.exe"))) {
+    throw "$Dest existe et n'est pas Fraiz (pas de bin\Fraiz.exe) : choisissez un autre -Dest."
+}
 if (Get-AppProcess $Dest) { throw "Fraiz tourne depuis $Dest : fermez-le avant de reconstruire." }
 
 Write-Host "Copie de FreeCAD vers $Dest (sans les modules supprimés)..."

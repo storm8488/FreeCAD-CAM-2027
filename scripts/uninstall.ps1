@@ -13,12 +13,14 @@ param(
     [switch]$KeepProfile,
     [switch]$RemoveApp,
     [string]$App = "$env:USERPROFILE\Fraiz",
-    [string]$OldApp = "$env:USERPROFILE\CAM2027",
     [string[]]$ShortcutDirs = @([Environment]::GetFolderPath("Desktop"), (Join-Path ([Environment]::GetFolderPath("StartMenu")) "Programs")),
     [string[]]$Profiles = @((Join-Path $env:LOCALAPPDATA "CAM2027\home"), (Join-Path $env:APPDATA "Fraiz"), (Join-Path $env:APPDATA "CAM2027")),
-    [string]$Backup = (Join-Path ([Environment]::GetFolderPath("MyDocuments")) "CAM2027-library-backup")
+    [string]$Backup = (Join-Path ([Environment]::GetFolderPath("MyDocuments")) "CAM2027-library-backup"),
+    [string]$OldApp = "$env:USERPROFILE\CAM2027"
 )
 $ErrorActionPreference = "Stop"
+# un -App choisi sans -OldApp : seul ce dossier est supprimé, pas l'ancien dossier de l'utilisateur
+if ($PSBoundParameters.ContainsKey("App") -and -not $PSBoundParameters.ContainsKey("OldApp")) { $OldApp = "" }
 # -File ne sait pas passer un tableau : plusieurs dossiers séparés par « ; » dans une seule valeur
 $ShortcutDirs = @($ShortcutDirs | ForEach-Object { $_ -split ';' } | Where-Object { $_ })
 $Profiles = @($Profiles | ForEach-Object { $_ -split ';' } | Where-Object { $_ })

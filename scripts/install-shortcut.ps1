@@ -13,20 +13,25 @@
 [CmdletBinding()]
 param(
     [string]$App = "$env:USERPROFILE\Fraiz",
-    [string]$OldApp = "$env:USERPROFILE\CAM2027",
     [string[]]$ShortcutDirs = @([Environment]::GetFolderPath("Desktop"), (Join-Path ([Environment]::GetFolderPath("StartMenu")) "Programs")),
     [string]$OldSettings = (Join-Path $env:APPDATA "CAM2027"),
-    [string]$Settings = (Join-Path $env:APPDATA "Fraiz")
+    [string]$Settings = (Join-Path $env:APPDATA "Fraiz"),
+    [string]$OldApp = "$env:USERPROFILE\CAM2027"
 )
+# un -App choisi sans -OldApp (dossier de préparation...) : l'ancien dossier de l'utilisateur n'est pas déplacé
+if ($PSBoundParameters.ContainsKey("App") -and -not $PSBoundParameters.ContainsKey("OldApp")) { $OldApp = "" }
 
 # -File ne sait pas passer un tableau : plusieurs dossiers séparés par « ; » dans une seule valeur
 $ShortcutDirs = @($ShortcutDirs | ForEach-Object { $_ -split ';' } | Where-Object { $_ })
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 . (Join-Path $PSScriptRoot "legacy-app.ps1")
-$legacy = @((Join-Path $App "bin\CAM2027.exe"), (Join-Path $OldApp "bin\CAM2027.exe"), (Join-Path $root "scripts\cam2027.cmd"))
-$null = Move-LegacyApp $OldApp $App
-if (-not (Test-Path (Join-Path $App "bin\Fraiz.exe")) -and (Test-Path (Join-Path $OldApp "bin\Fraiz.exe"))) {
-    $App = $OldApp  # ancien dossier gardé (Fraiz y tourne) : le raccourci continue de marcher
+$legacy = @((Join-Path $App "bin\CAM2027.exe"), (Join-Path $root "scripts\cam2027.cmd"))
+if ($OldApp) {
+    $legacy += Join-Path $OldApp "bin\CAM2027.exe"
+    $null = Move-LegacyApp $OldApp $App
+    if (-not (Test-Path (Join-Path $App "bin\Fraiz.exe")) -and (Test-Path (Join-Path $OldApp "bin\Fraiz.exe"))) {
+        $App = $OldApp  # ancien dossier gardé (Fraiz y tourne) : le raccourci continue de marcher
+    }
 }
 $exe = Join-Path $App "bin\Fraiz.exe"
 if (Test-Path $exe) {

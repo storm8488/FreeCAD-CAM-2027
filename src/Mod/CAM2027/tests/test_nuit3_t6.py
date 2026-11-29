@@ -305,6 +305,20 @@ class TestFraizFolder(unittest.TestCase):
         self.assertTrue(os.path.isdir(os.path.join(self.old_app, "bin")))
         self.assertFalse(os.path.exists(self.new_app))
 
+    def test_build_refuses_a_dest_that_is_not_fraiz(self):
+        """La construction supprime puis refait ``-Dest`` : un dossier « Fraiz » qui n'est pas le logiciel est refusé."""
+        source = os.path.join(self.tmp, "freecad")
+        os.makedirs(os.path.join(source, "bin"))
+        open(os.path.join(source, "bin", "FreeCAD.exe"), "wb").close()
+        os.makedirs(self.new_app)
+        project = os.path.join(self.new_app, "my-project.FCStd")
+        open(project, "wb").close()
+        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                            os.path.join(SCRIPTS, "build-distribution.ps1"), "-Source", source,
+                            "-Dest", self.new_app, "-OldDest", self.old_app], capture_output=True, timeout=120)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertTrue(os.path.isfile(project))
+
     def test_uninstall_removes_both_folders_but_not_a_running_one(self):
         self._make_app(self.new_app, "new")
         self._make_app(self.old_app, "old")
