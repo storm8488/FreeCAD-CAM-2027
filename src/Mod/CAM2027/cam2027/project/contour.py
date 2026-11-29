@@ -590,9 +590,12 @@ def _start(loop):
     return best[1] if best else 0.0
 
 
-def place_tabs(loop, count, width, radius, height, s0, keep_out):
+def place_tabs(loop, count, width, radius, height, s0, keep_out, s_out=None, back=0.0):
     """Centres des attaches : répartis sur le périmètre depuis le départ, chacun calé au milieu du plus proche
-    segment droit assez long (plateau + pentes), hors de la zone de départ ``[s0 - keep_out[0], s0 + keep_out[1]]``."""
+    segment droit assez long (plateau + pentes), hors de la zone de départ ``[s0 - keep_out[0], s0 + keep_out[1]]``
+    (arc d'entrée) et de la même zone autour de ``s_out`` (arc de sortie, au bout de la rampe). [C2] La rampe
+    elle-même passe au-dessus des attaches (``walk``) ; seul le retour par la saignée (``back`` mm après le départ,
+    à un niveau intermédiaire sous le dessus des attaches) les couperait : cette longueur est exclue aussi."""
     if count <= 0 or loop.length <= 0:
         return []
     P = loop.length
@@ -603,9 +606,14 @@ def place_tabs(loop, count, width, radius, height, s0, keep_out):
         if s[0] == "L" and L >= foot:
             straights.append((loop.cum[i], L))
 
+    back = back % P if back > 0 else 0.0
+
     def excluded(c):
         d = (c - s0) % P
-        return d < keep_out[1] + foot / 2.0 or d > P - keep_out[0] - foot / 2.0
+        if d < keep_out[1] + back + foot / 2.0 or d > P - keep_out[0] - foot / 2.0:
+            return True
+        e = (c - s_out) % P if s_out is not None else None
+        return e is not None and (e < keep_out[1] + foot / 2.0 or e > P - keep_out[0] - foot / 2.0)
 
     def apart(c, chosen):
         return all(gap(c, o) >= foot for o in chosen)
@@ -712,7 +720,8 @@ def contour_moves(loops_by_face, levels, z_start, clearance, safe, radius, opts,
     ``finish`` : ``[(contours de finition, contours d'ébauche correspondants)]`` (surépaisseur > 0).
     Retourne ``(Moves, statistiques)``."""
     mv = Moves()
-    st = {"loops": 0, "ramps": 0, "helix": 0, "leads": 0, "no_leads": 0, "tabs": 0, "bones": 0, "finish": 0}
+    st = {"loops": 0, "ramps": 0, "helix": 0, "leads": 0, "no_leads": 0, "tabs": 0, "bones": 0, "finish": 0,
+          "tabs_missing": 0}
     tan = math.tan(math.radians(max(0.5, min(45.0, opts["ramp_angle"]))))
     steps = [a - b for a, b in zip([z_start] + levels[:-1], levels)]
     ramp = max(steps) / tan if steps else 0.0
@@ -823,7 +832,9 @@ def plan(faces, radius, start, final, step_down, side="Outside", climb=True, lea
     tan = math.tan(math.radians(max(0.5, min(45.0, ramp_angle))))
     steps = [a - b for a, b in zip([start] + levels[:-1], levels)]
     ramp = max(steps) / tan
-    rough, finish, narrow = [], [], 0
+    rough, finish, narrow, missing = [], [], 0, 0
+    # retour par la saignée (arc de sortie à l'envers) à un niveau intermédiaire sous le dessus des attaches
+    back = ramp if not helix and tab_top is not None and any(z < tab_top - 1e-9 for z in levels[:-1]) else 0.0
     for face in faces:
         fin_loops, lost, _ = face_loops(face, side, radius if side != "On" else 0.0, climb, holes)
         narrow += lost
@@ -833,11 +844,14 @@ def plan(faces, radius, start, final, step_down, side="Outside", climb=True, lea
             narrow += max(0, lost_r - lost)
         guard = Guard([face], side, radius + leave)
         R = lead_radius or radius
-        keep = (2.0 * R + radius, ramp + 2.0 * R + radius)
+        keep = (2.0 * R + radius, 2.0 * R + radius)  # arcs d'entrée et de sortie
         starts = {id(fl): _start(fl) for fl in fin_loops}
         tab_xy = {}
         for fl in fin_loops:
-            centres = place_tabs(fl, tab_count, tab_width, radius, tab_height, starts[id(fl)], keep) if tab_top is not None else []
+            s_f = starts[id(fl)]
+            centres = place_tabs(fl, tab_count, tab_width, radius, tab_height, s_f, keep,
+                                 None if helix else s_f + ramp, back) if tab_top is not None else []
+            missing += max(0, tab_count - len(centres))
             tab_xy[id(fl)] = [fl.point(c) for c in centres]
         for rl in rough_loops:
             fl = _nearest(fin_loops, rl)
@@ -856,6 +870,7 @@ def plan(faces, radius, start, final, step_down, side="Outside", climb=True, lea
     mv, st = contour_moves(rough, levels, start, clearance, safe, radius, opts, finish)
     st["levels"] = len(levels)
     st["narrow"] = narrow
+    st["tabs_missing"] = missing
     return mv, st
 
 
@@ -973,6 +988,10 @@ class ObjectContour(PathOp.ObjectOp):
                       "lead arcs, %d tab(s), %d dogbone(s), %d finishing pass(es), %d contour(s) too narrow for the tool"
                       % (st["loops"], st["levels"], st["ramps"], st["helix"], st["leads"], st["no_leads"], st["tabs"],
                          st["bones"], st["finish"], st["narrow"]))
+        if st["tabs_missing"]:  # [C2] attaches demandées sans place : la pièce se libérerait sans prévenir
+            obj.Report += ", %d requested tab(s) without room" % st["tabs_missing"]
+            FreeCAD.Console.PrintWarning("CAM2027 %s: %d of the requested tabs have no room (contour too short, or "
+                                         "tabs taller than the cut)\n" % (obj.Label, st["tabs_missing"]))
         if open_edges:
             obj.Report += ", %d open edge(s) ignored" % open_edges
             FreeCAD.Console.PrintWarning("CAM2027 %s: %d open edge(s) ignored (closed contours only)\n" % (obj.Label, open_edges))

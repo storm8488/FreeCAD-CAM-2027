@@ -69,17 +69,17 @@ class TestContourTabs(unittest.TestCase):
 
     def test_square_single_pass(self):
         sq = polygon([(0, 0), (30, 0), (30, 30), (0, 30)])
-        for helix in (False, True):
-            mv, st, captured = self._plan(sq, 6.0, helix)
-            self.assertEqual(st["tabs"], 4, (helix, st))
+        for step, helix in ((6.0, False), (6.0, True), (1.0, False), (1.0, True)):
+            mv, st, captured = self._plan(sq, step, helix)
+            self.assertEqual(st["tabs"], 4, (step, helix, st))
             self.assertEqual(st["tabs_missing"], 0)
             top = -6.0 + 1.5
             for loop, centres in captured:
                 for c in centres:
                     x, y = loop.point(c)
-                    near = [m for m in mv.out if m[0] in ("G1", "G2", "G3") and math.hypot(m[1] - x, m[2] - y) < 2.5]
+                    near = [m for m in mv.out if m[0] in ("G1", "G2", "G3") and math.hypot(m[1] - x, m[2] - y) < 5.5 + 0.05]  # plateau : 2,5 + rayon 3
                     self.assertTrue(near)
-                    self.assertGreaterEqual(min(m[3] for m in near), top - 1e-6, (helix, x, y))  # attache intacte
+                    self.assertGreaterEqual(min(m[3] for m in near), top - 1e-6, (step, helix, x, y))  # attache intacte
 
     def test_missing_tabs_reported(self):
         small = Part.Face(Part.Wire(Part.makeCircle(5.0)))
