@@ -114,19 +114,45 @@ def to_machine(x, y, z, radius, center, sign):
     return x, sign * math.degrees(y / radius), cz + radius + z
 
 
-def wrap_moves(moves, radius, center, sign, feed, plunge_feed):
-    """Lignes G-code enroulées (avances réelles en mm/min). Les mouvements de coupe sont en G93."""
+#: marge sous la vitesse maximale de A (arrondis du F par FreeCAD et par le post-processeur)
+A_RATE_MARGIN = 0.9999
+
+
+def bounded_inverse_feed(f, a, last_a, max_a_rate, stats, length, precision=4):
+    """F en temps inverse ``f`` (1/min) d'une coupe qui amène A de ``last_a`` à ``a`` (degrés tels qu'écrits),
+    réduit pour que A ne dépasse pas ``max_a_rate`` (deg/min, None : pas de limite), même après l'arrondi du
+    post-processeur à ``precision`` décimales (A et F ; au moins 2 décimales supposées, l'export peut en changer).
+    ``stats`` : coupes comptées, ralenties, avance réelle la plus basse (mm/min, ``length`` = déplacement en mm)."""
+    stats["cuts"] = stats.get("cuts", 0) + 1
+    if max_a_rate and last_a is not None:
+        da = abs(a - last_a)
+        q = max(10.0 ** -precision, 0.01)  # A écrit à q / 2 près à chaque bout, F à q / 2 près
+        limit = max_a_rate * A_RATE_MARGIN
+        if da > 0.0 and (da + q) * (f + q) > limit:
+            f = math.floor((limit / (da + q) - q) * 1e4) / 1e4
+            stats["slowed"] = stats.get("slowed", 0) + 1
+            stats["min_feed"] = min(stats.get("min_feed", float("inf")), f * length)
+    return f
+
+
+def wrap_moves(moves, radius, center, sign, feed, plunge_feed, max_a_rate=None, stats=None, precision=4):
+    """Lignes G-code enroulées (avances réelles en mm/min). Les mouvements de coupe sont en G93. ``max_a_rate`` :
+    vitesse maximale de A (deg/min) ; une coupe qui la dépasserait est ralentie (``bounded_inverse_feed``,
+    ``precision`` : décimales du post-processeur)."""
     if radius <= 0:
         raise UserError("wrapping radius must be positive")
+    stats = {} if stats is None else stats
     cy, _cz = center
     lines = ["G94"]
     prev = None  # (x, y, z) déroulés
     inverse = False
+    last_a = None  # A tel qu'écrit dans la dernière ligne
     for kind, x, y, z in moves:
         if prev is None:
             # entrée : monter au plan de sécurité avant de tourner, puis se placer au-dessus de l'axe
             X, A, Z = to_machine(x, y, max(z, 0.0), radius, center, sign)
             lines += ["G0 Z%.4f" % Z, "G0 Y%.4f" % cy, "G0 X%.4f A%.4f" % (X, A)]
+            last_a = float("%.4f" % A)
             if z < 0:
                 lines.append("G0 Z%.4f" % to_machine(x, y, z, radius, center, sign)[2])
             prev = (x, y, z)
@@ -142,6 +168,7 @@ def wrap_moves(moves, radius, center, sign, feed, plunge_feed):
             else:
                 lines.append("G0 X%.4f A%.4f" % (X, A))
                 lines.append("G0 Z%.4f" % Z)
+            last_a = float("%.4f" % A)
             prev = (x, y, z)
             continue
         if feed <= 0 or plunge_feed <= 0:
@@ -159,10 +186,16 @@ def wrap_moves(moves, radius, center, sign, feed, plunge_feed):
             t = float(k) / n
             qx, qy, qz = px + (x - px) * t, py + (y - py) * t, pz + (z - pz) * t
             length = math.sqrt(((x - px) / n) ** 2 + (arc / n) ** 2 + ((z - pz) / n) ** 2)
+            # pointe près de l'axe : elle bouge à peine mais le corps de la fraise tourne ; comme pour les parois
+            # radiales, un quart du déplacement à la surface du brut (et la rotation n'est jamais sautée)
+            length = max(length, 0.25 * abs(y - py) / n)
             if length < 1e-9:
                 continue
             X, A, Z = to_machine(qx, qy, qz, radius, center, sign)
-            lines.append("G1 X%.4f A%.4f Z%.4f F%.4f" % (X, A, Z, rate / length))
+            a = float("%.4f" % A)
+            f = bounded_inverse_feed(rate / length, a, last_a, max_a_rate, stats, length, precision)
+            lines.append("G1 X%.4f A%.4f Z%.4f F%.4f" % (X, A, Z, f))
+            last_a = a
         prev = (x, y, z)
     if inverse:
         lines.append("G94")

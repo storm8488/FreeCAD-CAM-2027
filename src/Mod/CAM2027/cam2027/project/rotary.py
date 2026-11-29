@@ -28,7 +28,7 @@ coupe) et tracés par ``wrap.preview_polylines``.
 
 import math
 
-from ..i18n import UserError, tr
+from ..i18n import Msg, UserError, tr, tr_msg
 from . import wrap as wrapmod
 
 KINDS = {
@@ -286,18 +286,23 @@ def _tip(x, y, z, dy, radius):
     return x, dy * c + h * s, -dy * s + h * c
 
 
-def gcode_lines(moves, radius, center, sign, feed, plunge_feed):
+def gcode_lines(moves, radius, center, sign, feed, plunge_feed, max_a_rate=None, stats=None, precision=4):
     """Lignes G-code d'un parcours enroulé ; mouvements avec décalage Y (parois radiales) : X, Y, Z et A
     ensemble en G93, F = avance / déplacement de la pointe sur la pièce. Sans décalage : ``wrap.wrap_moves``
-    (même sortie qu'avant)."""
+    (même sortie qu'avant). ``max_a_rate`` (deg/min) : coupes ralenties pour que A ne la dépasse pas, comptées
+    dans ``stats`` (``wrap.bounded_inverse_feed``, ``precision`` : décimales du post-processeur)."""
+    stats = {} if stats is None else stats
     if not has_y_offset(moves):
-        return wrapmod.wrap_moves(moves, radius, center, sign, feed, plunge_feed)
+        return wrapmod.wrap_moves(moves, radius, center, sign, feed, plunge_feed, max_a_rate, stats, precision)
     if radius <= 0:
         raise UserError("wrapping radius must be positive")
     cy, cz = center
 
     def machine(x, y, z, dy):
         return "X%.4f Y%.4f A%.4f" % (x, cy + dy, sign * math.degrees(y / radius)), "Z%.4f" % (cz + radius + z)
+
+    def a_of(y):
+        return float("%.4f" % (sign * math.degrees(y / radius)))
 
     lines, prev, inverse = ["G94"], None, False
     for m in moves:
@@ -308,7 +313,7 @@ def gcode_lines(moves, radius, center, sign, feed, plunge_feed):
             lines += ["G0 %s" % machine(x, y, max(z, 0.0), dy)[1], "G0 %s" % machine(x, y, z, dy)[0]]
             if z < 0:
                 lines.append("G0 %s" % machine(x, y, z, dy)[1])
-            prev = (x, y, z, dy)
+            prev, last_a = (x, y, z, dy), a_of(y)
             continue
         if kind == "rapid":
             if inverse:
@@ -316,7 +321,7 @@ def gcode_lines(moves, radius, center, sign, feed, plunge_feed):
                 inverse = False
             xya, zw = machine(x, y, z, dy)
             lines += ["G0 %s" % zw, "G0 %s" % xya] if z > prev[2] else ["G0 %s" % xya, "G0 %s" % zw]
-            prev = (x, y, z, dy)
+            prev, last_a = (x, y, z, dy), a_of(y)
             continue
         if feed <= 0 or plunge_feed <= 0:
             raise UserError("wrapping needs positive feeds")
@@ -338,7 +343,10 @@ def gcode_lines(moves, radius, center, sign, feed, plunge_feed):
             length = max(math.dist(tip, last), 0.25 * math.dist(top, last_top), 1e-3)
             last, last_top = tip, top
             xya, zw = machine(*q)
-            lines.append("G1 %s %s F%.4f" % (xya, zw, rate / length))
+            a = a_of(q[1])
+            f = wrapmod.bounded_inverse_feed(rate / length, a, last_a, max_a_rate, stats, length, precision)
+            lines.append("G1 %s %s F%.4f" % (xya, zw, f))
+            last_a = a
         prev = (x, y, z, dy)
     if inverse:
         lines.append("G94")
@@ -441,9 +449,13 @@ class RotaryModel(object):
         keep = (ty.min(axis=1) <= reach) & (ty.max(axis=1) >= -reach) & (tz.max(axis=1) > 0.0)
         if not keep.any():  # aucune facette sous la fraise : OpenCamLib planterait sur une surface vide (T3)
             return np.full(len(xs), np.nan)
-        if type(cutter).__name__ == "BallCutter":
+        # boule : bord exact ; autres fraises (plate, torique, V) : bord tabulé (V de 12,7 : 535 Mo et 1,6 s par
+        # angle sur la figurine sans ce tri, contre 229 Mo et 0,5 s pour la boule)
+        ball = type(cutter).__name__ == "BallCutter"
+        rise = None if ball else _rise_table(cutter)
+        if ball or rise is not None:
             keep &= _above_floor(self.v[:, 0], yr, zr, self.f, keep, tz.max(axis=1), np.asarray(xs, dtype=float),
-                                 float(cutter.getRadius()))
+                                 float(cutter.getRadius()), rise)
         stl = ocl.STLSurf()
         X = self.v[:, 0]
         for a, b, d in self.f[keep].tolist():
@@ -457,6 +469,12 @@ class RotaryModel(object):
         bdc.run()
         z = np.array([p.z for p in bdc.getCLPoints()], dtype=float)
         z[z <= -1.0e6 + 1.0] = np.nan
+        # pointe jamais au-delà de l'axe : les facettes entièrement sous l'axe ne sont pas données à OpenCamLib, la
+        # fraise y tombait à travers l'axe jusqu'à une facette qui le traverse et entaillait la pièce de l'autre
+        # côté (figurine : 12,8 mm). Une facette sous l'axe ne porte la pointe que sous l'axe : à l'axe ou plus
+        # haut, la fraise ne la touche pas ; relever la pointe à l'axe donne donc la hauteur exacte avec toutes
+        # les facettes, bornée à l'axe.
+        np.maximum(z, 0.0, out=z, where=np.isfinite(z))
         return z
 
 
@@ -464,10 +482,33 @@ class RotaryModel(object):
 MAX_FLOOR_PAIRS = 3000000
 
 
-def _above_floor(X, yr, zr, f, keep, tri_zmax, xs, R):
-    """Facettes gardées qui peuvent porter la boule (rayon ``R``) en au moins un point de ``xs`` : résultat
+#: fraises dont le bord est tabulé (``_rise_table``) : id -> (fraise, table), la fraise gardée (id non réutilisé)
+_RISE = {}
+
+
+def _rise_table(cutter, n=64):
+    """Hauteur du bord de la fraise au-dessus de sa pointe en ``n + 1`` distances de 0 au rayon (``_edge_rise``) :
+    ``(distances, hauteurs)``. Bords convexes (plate, torique, V) : l'interpolation linéaire ne les sous-estime
+    jamais, le plancher de ``_above_floor`` reste sous la vraie hauteur."""
+    np = _np()
+    hit = _RISE.get(id(cutter))
+    if hit is not None and hit[0] is cutter:
+        return hit[1]
+    R = float(cutter.getRadius())
+    ds = np.r_[np.linspace(0.0, R, n, endpoint=False), R * (1.0 - 1e-9)]
+    table = (ds, np.array([_edge_rise(cutter, d) for d in ds.tolist()]))
+    if not np.isfinite(table[1]).all():
+        table = None  # bord introuvable : pas de tri
+    while len(_RISE) >= 8:
+        _RISE.pop(next(iter(_RISE)))
+    _RISE[id(cutter)] = (cutter, table)
+    return table
+
+
+def _above_floor(X, yr, zr, f, keep, tri_zmax, xs, R, rise=None):
+    """Facettes gardées qui peuvent porter la fraise (rayon ``R``) en au moins un point de ``xs`` : résultat
     d'OpenCamLib inchangé, surface STL plus petite (finition 3D rotative : la reconstruire facette par facette
-    à chaque angle coûtait autant que le calcul).
+    à chaque angle coûtait autant que le calcul). ``rise`` : bord de la fraise (``_rise_table``), boule si None.
 
     La pointe posée sur une facette est sous le point de contact, donc sous le haut de la facette ; un sommet à
     une distance d < R de l'axe de la fraise la porte au moins à ``z + sqrt(R² - d²) - R``. Une facette dont le
@@ -494,7 +535,10 @@ def _above_floor(X, yr, zr, f, keep, tri_zmax, xs, R):
             k = np.repeat(np.arange(len(vx)), counts)
             smp = np.repeat(lo, counts) + (np.arange(m) - np.repeat(np.cumsum(counts) - counts, counts))
             d2 = (xs[smp] - vx[k]) ** 2 + vy[k] ** 2
-            z = vz[k] + np.sqrt(np.clip(R * R - d2, 0.0, None)) - R
+            if rise is None:
+                z = vz[k] + np.sqrt(np.clip(R * R - d2, 0.0, None)) - R
+            else:  # bord tabulé : marge pour l'interpolation près du bord (torique : tangente verticale)
+                z = vz[k] - np.interp(np.sqrt(d2), rise[0], rise[1]) - 1e-3
             order = np.argsort(smp, kind="stable")
             ss, zs = smp[order], z[order]
             starts = np.flatnonzero(np.r_[True, ss[1:] != ss[:-1]])
@@ -535,6 +579,23 @@ def _stairs(run):
     return out
 
 
+def _edge_rise(cutter, d):
+    """Hauteur du bord de la fraise au-dessus de sa pointe à la distance ``d`` de son axe (fraise posée par
+    OpenCamLib sur une arête à ``d``) : ce qu'une arête entre deux lignes voisines peut dépasser leurs hauteurs."""
+    from .scallop import ocl_module
+
+    ocl = ocl_module()
+    stl = ocl.STLSurf()
+    stl.addTriangle(ocl.Triangle(ocl.Point(-1.0, d, 0.0), ocl.Point(1.0, d, 0.0), ocl.Point(0.0, d + 1e-3, 0.0)))
+    bdc = ocl.BatchDropCutter()
+    bdc.setSTL(stl)
+    bdc.setCutter(cutter)
+    bdc.appendPoint(ocl.CLPoint(0.0, 0.0, -1.0e6))
+    bdc.run()
+    z = bdc.getCLPoints()[0].z
+    return max(0.0, -z) if z > -1.0e6 + 1.0 else float("inf")
+
+
 def _heights(model, jobs, cutter, reach, spec):
     """Hauteurs ``model.heights`` de chaque ``(theta, xs)`` : dans des processus à part quand ``spec`` (description
     de ``cutter``) est donnée et que le calcul est assez gros (``parallel_rotary``), sinon ici, angle par angle."""
@@ -551,10 +612,18 @@ def _heights(model, jobs, cutter, reach, spec):
 def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, step_down=0.0, leave=0.0,
                  x_range=None, spiral=False, spec=None):
     """Lignes le long de l'axe (aller-retour), une par angle, en repère déroulé ; niveaux d'ébauche depuis le
-    brut si ``step_down`` > 0 (pointe jamais sous ``max(modèle, niveau)``).
+    brut si ``step_down`` > 0 (pointe jamais sous ``max(modèle, niveau)``) ; ``leave`` : surépaisseur des niveaux
+    d'ébauche, et de la finition seulement sans ébauche (``step_down`` = 0 : finition laissant une surépaisseur).
+    Un niveau sur deux est parcouru à l'envers (dernière ligne en premier) : A ne refait pas un tour à chaque niveau.
 
     ``spiral`` : une hélice continue (A tourne sans arrêt, X avance de ``stepover`` par tour ; un tour à X constant
-    à chaque bout) au lieu des lignes : pas de remontée ni de rapide entre deux passes, A sur plusieurs tours."""
+    à chaque bout) au lieu des lignes : pas de remontée ni de rapide entre deux passes, A sur plusieurs tours.
+
+    Liaisons (lignes) : d'une passe à la suivante sur la même ligne, ou à la ligne voisine au même X, la fraise ne
+    remonte qu'à 1 mm au-dessus de la matière connue (hauteurs déjà calculées des deux lignes sous la fraise, haut
+    du niveau précédent, surépaisseur d'ébauche) plus ce que le bord de la fraise peut perdre entre deux points
+    calculés ; sinon au plan de sécurité. Ligne voisine : seulement si l'écart des lignes au rayon du brut ne
+    dépasse pas le rayon de l'outil (sinon les niveaux précédents laissent du brut entre les lignes)."""
     np = _np()
     if stepover <= 0 or sample <= 0:
         raise UserError("rotary finishing: the stepover and the sample interval must be positive")
@@ -571,53 +640,116 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
         jobs = [(2.0 * math.pi * j / n_a, xs[j::n_a]) for j in range(n_a)]  # une triangulation tournée par angle
         for j, z in enumerate(_heights(model, jobs, cutter, reach, spec)):  # tous les tours à la fois
             heights[j::n_a] = z
-        rows = [(xs, ys, heights + leave - stock_radius)]
+        rows = [(xs, ys, heights - stock_radius)]
         info = {"lines": 0, "turns": turns, "samples": len(u)}
+        row_dy = None  # pas de liaison entre passes de l'hélice
     else:
         n_x = max(2, int(math.ceil((x1 - x0) / sample)) + 1)
         xs = np.linspace(x0, x1, n_x)
         n_a = max(4, int(math.ceil(2.0 * math.pi * model.r_max / stepover)))
         thetas = np.arange(n_a) * (2.0 * math.pi / n_a)
-        # surépaisseur : pointe relevée de ``leave`` (radialement) ; repère déroulé : 0 = surface du brut
+        # repère déroulé : 0 = surface du brut ; surépaisseur ajoutée par niveau
         rows = []
         all_z = _heights(model, [(t, xs) for t in thetas], cutter, reach, spec)
         for k, t in enumerate(thetas):
-            z = all_z[k] + leave - stock_radius
+            z = all_z[k] - stock_radius
             order = slice(None) if k % 2 == 0 else slice(None, None, -1)
             rows.append((xs[order], np.full(n_x, t * stock_radius), z[order]))
         info = {"lines": n_a, "samples": n_x}
+        row_dy = 2.0 * math.pi * stock_radius / n_a  # écart des lignes voisines au rayon du brut
+        rise = _rise_table(cutter)
+        if rise is None:
+            row_dy = None
+        else:
+            def rise_at(d):
+                return float(np.interp(d, rise[0], rise[1])) + 1e-3 if d < tool_radius else float("inf")
+
+            along = rise_at(sample / 2.0)  # bord de la fraise entre deux points d'une ligne
+            across = rise_at(math.hypot(sample / 2.0, row_dy / 2.0))  # entre deux lignes voisines
+            near = row_dy <= tool_radius  # pas de brut laissé entre deux lignes voisines
+            window = tool_radius + sample
     floors = []
     if step_down > 0:
         z = 0.0
-        finite = [r[2][np.isfinite(r[2])] for r in rows]
-        low = min([float(f.min()) for f in finite if len(f)] or [-stock_radius])
+        finite = [r[2][np.isfinite(r[2])] + leave for r in rows]
+        # jusqu'à la matière réelle seulement : la pointe la plus basse de la pièce, jamais sous l'axe
+        low = max(min([float(f.min()) for f in finite if len(f)] or [-stock_radius]), -stock_radius)
         while z - step_down > low + 1e-9:
             z -= step_down
             floors.append(z)
-    floors.append(None)  # finition : la surface
-    moves, top = [], 0.0
+        if leave > 1e-9 and z > low + 1e-9:  # dernière ébauche à la surépaisseur : la finition n'enlève qu'elle
+            floors.append(low)
+    floors.append(None)  # finition : la surface (surépaisseur seulement sans ébauche)
+    finish_leave = 0.0 if step_down > 0 else leave
+    moves, top, last, engaged = [], 0.0, None, 0.0
     for level, floor in enumerate(floors):
-        for xr, yr, grid in rows:
+        level_leave = leave if floor is not None else finish_leave
+        above = leave - level_leave  # surépaisseur d'ébauche restée au-dessus des hauteurs de ce niveau
+        # un niveau sur deux à l'envers (lignes de la dernière à la première, chacune retournée ; hélice retournée) :
+        # le niveau suivant repart d'où le précédent s'arrête, A ne revient pas en arrière d'un tour
+        seq = rows if level % 2 == 0 else [(xr[::-1], yr[::-1], g[::-1]) for xr, yr, g in reversed(rows)]
+        for r, (xr, yr, base) in enumerate(seq):
+            grid = base + level_leave
             zz = grid if floor is None else np.where(np.isfinite(grid), np.maximum(grid, floor), floor)
-            if spiral and level % 2:  # hélice parcourue à l'envers un niveau sur deux : A ne revient pas en arrière
-                xr, yr, zz = xr[::-1], yr[::-1], zz[::-1]
-            run = []
+            run, start = [], None
             for i in list(range(len(zz))) + [None]:
                 if i is not None and np.isfinite(zz[i]) and zz[i] < top + 1e-9 + (0 if floor is not None else 1e9):
+                    if not run:
+                        start = i
                     run.append((float(xr[i]), float(yr[i]), float(zz[i])))
                     continue
-                if len(run) >= 2:
+                # ébauche : un point seul est usiné aussi (plongée), sinon le niveau suivant le croirait enlevé
+                if len(run) >= (2 if floor is None else 1):
                     xa, ya, za = run[0]
-                    moves.append(("rapid", xa, ya, safe_z))
-                    moves.append(("rapid", xa, ya, min(safe_z, max(za, top) + 1.0)))
-                    moves.append(("plunge", xa, ya, za))
+                    link = None
+                    if last is not None and row_dy is not None:
+                        lx, ly, lz, l_level, l_row, l_end, l_xr, l_zz = last
+                        if (l_level, l_row) == (level, r):  # même ligne : par-dessus les points sautés
+                            skipped = zz[l_end + 1:start]
+                            hi = float(np.max(skipped[np.isfinite(skipped)])) if np.isfinite(skipped).any() else top
+                            link = max(lz, za, top, hi) + along
+                        elif abs(xa - lx) < 1e-9 and abs(ya - ly) <= row_dy + 1e-9 and (near or top == 0.0):
+                            # ligne voisine au même X : hauteurs des deux lignes sous la fraise
+                            link = max(lz, za, top, _window_max(l_xr, l_zz, xa, window),
+                                       _window_max(xr, zz, xa, window)) + across
+                    if link is not None and link + above + 1.0 < safe_z:
+                        h = link + above + 1.0
+                        moves += [("rapid", lx, ly, h), ("rapid", xa, ya, h), ("plunge", xa, ya, za)]
+                    else:
+                        if last is not None:
+                            moves.append(("rapid", last[0], last[1], safe_z))
+                        moves.append(("rapid", xa, ya, safe_z))
+                        moves.append(("rapid", xa, ya, min(safe_z, max(za + above, top) + 1.0)))
+                        moves.append(("plunge", xa, ya, za))
                     moves.extend(("cut", xv, yv, zv) for xv, yv, zv in _stairs(run)[1:])
-                    moves.append(("rapid", run[-1][0], run[-1][1], safe_z))
+                    engaged = max(engaged, top - min(p[2] for p in run), above)
+                    last = run[-1] + (level, r, i - 1 if i is not None else len(zz) - 1, xr, zz)
                 run = []
         if floor is not None:
             top = floor
-    info.update(levels=len(floors), r_max=model.r_max)
+    if last is not None:
+        moves.append(("rapid", last[0], last[1], safe_z))
+    # profondeur de coupe la plus grande sous la matière restante (surface du brut, niveau précédent)
+    info.update(levels=len(floors), r_max=model.r_max, engagement=engaged)
+    check_tip_above_axis(moves, stock_radius)
     return moves, info
+
+
+def _window_max(xr, zz, x, half):
+    """Hauteur la plus haute (connue) de ``zz`` à moins de ``half`` de ``x`` ; -inf si aucune."""
+    np = _np()
+    sel = (np.abs(xr - x) <= half) & np.isfinite(zz)
+    return float(zz[sel].max()) if sel.any() else -float("inf")
+
+
+def check_tip_above_axis(moves, stock_radius):
+    """Contrôle final de la finition 3D rotative : refuse (``UserError``) un parcours dont la pointe passe sous
+    l'axe A (au-delà de l'axe, la fraise entre dans la pièce de l'autre côté) ou dont une hauteur est inconnue."""
+    for m in moves:
+        z = m[3]
+        if m[0] != "rapid" and not (z >= -stock_radius - 1e-6):
+            raise UserError("rotary finishing: the tool tip would go {d:.2f} mm past the A axis (X {x:.2f}): toolpath refused, it would cut into the other side of the part",  # noqa: E501
+                            d=-(stock_radius + z) if z == z else float("nan"), x=m[1])
 
 
 def cutter_spec(tool):
@@ -785,7 +917,7 @@ def generate(project, op):
     tool = project.library.tool(rec["tool_id"])
     tool_r = tool.geometry.diameter / 2.0
     safe = p["safe_margin"]
-    warnings = []
+    warnings, generated = [], []
     if kind in ("wrap_contour", "wrap_pocket"):
         base = []
         for name, subs in rec["wrap_base"]:
@@ -840,12 +972,22 @@ def generate(project, op):
         else:
             moves, info = list(hit[1]), dict(hit[2])
         rec["info"] = info
+        flute = tool.geometry.flute_length
+        if flute and info.get("engagement", 0.0) > flute + 1e-6:
+            generated.append(tr_msg(Msg("the tool goes {d:.1f} mm into the material, deeper than its cutting length {f:.1f} mm: set a roughing step down, or rough the part first",  # noqa: E501
+                                d=info["engagement"], f=flute)))
     else:
         raise UserError("unknown rotary operation {kind}", kind=kind)
     if not moves:
         raise UserError("{op}: no toolpath (nothing to cut)", op=op.Label)
     values = rec["values"]
-    lines = gcode_lines(moves, radius, (cy, cz), sign, values["feed_mm_min"], values["plunge_feed_mm_min"])
+    max_a_rate = project.machine.rotary.max_feed_deg_min
+    stats = {}
+    lines = gcode_lines(moves, radius, (cy, cz), sign, values["feed_mm_min"], values["plunge_feed_mm_min"],
+                        max_a_rate, stats, _post_precision(project.machine))
+    if stats.get("slowed"):
+        generated.append(tr_msg(Msg("A axis max feed {m:.0f} deg/min: the feed is reduced on {n} of {t} cutting moves (down to {f:.0f} mm/min, near the axis)",  # noqa: E501
+                            m=max_a_rate, n=stats["slowed"], t=stats["cuts"], f=stats["min_feed"])))
     gcode = wrapmod.path_gcode(lines)
     same = kind == "rotary3d" and hit is not None and list(op.Gcode) == list(gcode)
     if not same:
@@ -856,10 +998,23 @@ def generate(project, op):
         shown.Label = tr("{name} (preview)", name=op.Label)
     else:
         project._wrap_preview(op, preview(moves, radius, (cy, cz)))
-    rec["warnings"] = [w for w in rec.get("warnings", []) if not w.startswith(("drawing Y", "drawing X"))] + warnings
+    # avertissements du calcul (vitesse de A, longueur de coupe) : gardés traduits (le registre est du JSON, le
+    # gabarit d'un ``Msg`` s'y perd) et remplacés à chaque calcul
+    old = rec.get("generated_warnings", [])
+    kept = [w for w in rec.get("warnings", []) if w not in old and not w.startswith(("drawing Y", "drawing X"))]
+    rec["warnings"] = kept + warnings + generated
+    rec["generated_warnings"] = generated
     project._save_registry(reg)
     project.doc.recompute()
     return lines, moves
+
+
+def _post_precision(machine):
+    """Décimales du post-processeur (``--precision=N`` de ses arguments ; 3 par défaut, comme le post grbl)."""
+    import re
+
+    m = re.search(r"--precision[= ](\d+)", machine.post_processor_args or "")
+    return min(4, int(m.group(1))) if m else 3
 
 
 def add_operation(project, kind, name, assembly_id, preset_id, base=None, params=None):
