@@ -779,11 +779,8 @@ class Navigator(QtWidgets.QWidget):
         if proj is None:
             return
         from . import preparepages
-        from ..project import sheet as sheetmod
 
-        # rien d'importé : la page du début de projet (brut aux dimensions données)
-        first = not proj.has_job and not proj.model_candidates() and not sheetmod.vector_objects(proj.doc)
-        preparepages.open_stock(proj, new_project=first)
+        preparepages.open_stock(proj)  # rien d'importé : la page du début de projet
 
     def _open_machine(self):
         proj = state.active_project()

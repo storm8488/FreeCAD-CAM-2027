@@ -5,6 +5,8 @@
   ouvert avec un message, les saisies sont gardées ; une valeur refusée par une opération : idem.
 - ``n5c6-nav-busy`` : actions du navigateur qui recalculent (case Actif, glisser-déposer, Monter, Dupliquer,
   Supprimer) : chacune passe par la fenêtre de progression avec « Arrêter le calcul » (``commands.busy``).
+- ``n5c6-stock-empty`` : projet vide (« Dimensions du brut » annulée), commande « Brut et montage » : la page du
+  début de projet s'ouvre, comme le bouton du navigateur.
 """
 
 import tempfile
@@ -107,6 +109,24 @@ def scenario_nav_busy(scenario):
     G.pump(0.2)
 
 
+def scenario_stock_empty(scenario):
+    from cam2027.gui import commands
+
+    proj = G.new_project(scenario, scenario)
+    n = len(G.driver.dialogs)
+    G.driver.handlers[G.tr("Stock dimensions")] = lambda page: False
+    commands.StockFixture().Activated()
+    G.pump(0.2)
+    opened = G.driver.dialogs[n:]
+    if opened != [G.tr("Stock dimensions")]:
+        G.problem(scenario, "C6 Stock and fixture on an empty project opened %s instead of the stock dimensions" % opened)
+    else:
+        G.log("  C6 empty project: Stock and fixture opens %s" % opened)
+    G.driver.take()
+    __import__("FreeCAD").closeDocument(proj.doc.Name)
+    G.pump(0.2)
+
+
 def _run(scenario, fn):
     try:
         fn()
@@ -122,4 +142,5 @@ def scenarios(h, files, tmp):
     return (
         ("n5c6-bulk-invalid", lambda: _run("n5c6-bulk-invalid", lambda: scenario_bulk_invalid("n5c6-bulk-invalid"))),
         ("n5c6-nav-busy", lambda: _run("n5c6-nav-busy", lambda: scenario_nav_busy("n5c6-nav-busy"))),
+        ("n5c6-stock-empty", lambda: _run("n5c6-stock-empty", lambda: scenario_stock_empty("n5c6-stock-empty"))),
     )
