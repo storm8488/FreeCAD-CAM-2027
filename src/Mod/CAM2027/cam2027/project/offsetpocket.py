@@ -7,7 +7,7 @@ décalée vers l'intérieur pas à pas (``flatfinish.offset_loops``, OpenCascade
 l'extérieur, la dernière longeant exactement les parois. Profondeur : de la profondeur de départ au fond de la
 face (fond de poche d'un solide) ou à la profondeur finale (face d'un dessin), par pas axial ; chaque fond est
 atteint dans la même opération. Entrée dans la matière en **hélice** (arcs G2) au centre de la zone la plus
-large, plongée droite seulement si l'hélice ne tient pas (signalée). D'une passe à la suivante la fraise reste en
+large de chaque morceau (usinés l'un après l'autre), plongée droite seulement si l'hélice ne tient pas (signalée). D'une passe à la suivante la fraise reste en
 bas quand le trajet direct reste dans la zone permise.
 """
 
@@ -46,14 +46,17 @@ def regions(base, start):
     return out
 
 
-def helix_centre(region, radius, leave, limit):
-    """``(rayon d'hélice, centre)`` dans la zone la plus large où l'hélice tient, sinon ``(None, None)``."""
+def helix_centre(region, radius, leave, limit, within=None):
+    """``(rayon d'hélice, centre)`` dans la zone la plus large où l'hélice tient, sinon ``(None, None)``.
+    ``within`` : un des morceaux de la zone permise au centre de la fraise, l'hélice y est cherchée seulement."""
     h = min(radius, (limit / 2.0) if limit > 0 else 0.75 * radius)
     for hr in (h, h / 2.0):
         if hr < 0.1:
             break
         core = flatfinish.inset(region, radius + leave + hr)
         faces = getattr(core, "Faces", []) if core is not None else []
+        if within is not None:
+            faces = [f for f in faces if within.isInside(f.OuterWire.Vertexes[0].Point, 1e-3, True)]
         if faces:
             face = max(faces, key=lambda f: f.Area)
             c = face.CenterOfMass
@@ -73,6 +76,35 @@ def segment_inside(allowed, a, b, z, spacing):
                                         for k in range(n + 1)])
 
 
+def _pieces(region, offset, loops):
+    """[C2] Boucles groupées par morceau de la zone permise au centre de la fraise (``inset(region, offset)``) :
+    ``[(boucles, morceau)]``, le plus grand d'abord ; ``[(boucles, None)]`` pour une zone d'un seul tenant. Une
+    zone coupée en deux par un col plus étroit que la fraise : chaque morceau a ses boucles et son hélice."""
+    core = flatfinish.inset(region, offset)
+    faces = sorted(getattr(core, "Faces", []) if core is not None else [], key=lambda f: -f.Area)
+    if len(faces) < 2:
+        return [(loops, None)]
+    z = region.BoundBox.ZMin
+    groups = [[] for _f in faces]
+    for kp in loops:
+        p = FreeCAD.Vector(kp[1][0][0], kp[1][0][1], z)
+        hit = [i for i, f in enumerate(faces) if f.isInside(p, 1e-3, True)]
+        i = hit[0] if hit else min(range(len(faces)), key=lambda i: faces[i].distToShape(Part.Vertex(p))[0])
+        groups[i].append(kp)
+    return [(g, f) for g, f in zip(groups, faces) if g]
+
+
+def _near_cut(cuts, p, d):
+    """``p`` à moins de ``d`` d'un des segments déjà coupés ``cuts`` (saignée ouverte à ce niveau)."""
+    for a, b in cuts:
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        L2 = dx * dx + dy * dy
+        t = 0.0 if L2 < 1e-12 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2))
+        if math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]) < d:
+            return True
+    return False
+
+
 def pocket_moves(region, floor, start, final, step_down, radius, step, leave, helix_angle, helix_limit):
     """Mouvements d'une zone : ``(genre, x, y, z)`` ou ``("arc", x, y, z, i, j)`` ; retourne
     ``(mouvements, statistiques)`` (``helix`` / ``plunges`` entrées, ``narrow`` 1 si la fraise ne tient pas)."""
@@ -89,42 +121,48 @@ def pocket_moves(region, floor, start, final, step_down, radius, step, leave, he
         allowed = flatfinish.inset(region, radius + leave - 1e-3)
     except Exception:
         allowed = None
-    hr, centre = helix_centre(region, radius, leave, helix_limit)
     zr = region.BoundBox.ZMin  # les tests « dans la zone » se font à la hauteur de la face (isInside est 3D)
     levels = depth_levels(start, bottom, step_down, Msg("2D pocket"))
     moves = []
-    pos = None
-    z_prev = start
-    for z in levels:
-        loops = [(k, [(x, y, z) for x, y, _z in pts]) for k, pts in loops0]
-        first = flatfinish._closest_start(loops[0][1], centre)[0] if centre else loops[0][1][0]
-        # entrée : hélice au centre de la zone la plus large, depuis le niveau précédent
-        if hr is not None and allowed is not None and segment_inside(allowed, centre, first, zr, radius / 2.0):
-            pts, arcs = _helix(centre, hr, z_prev + 0.2 if z_prev < start else start, z, helix_angle)
-            moves.append(("link", pts[0][0], pts[0][1], z))
-            moves.append(("plunge", pts[0][0], pts[0][1], pts[0][2]))
-            moves.extend(("arc",) + a for a in arcs)
-            moves.append(("plunge", centre[0], centre[1], z))
-            stats["helix"] += 1
-            pos = (centre[0], centre[1], z)
-        else:
-            pos = None
-        for _k, pts in loops:
-            pts = flatfinish._closest_start(pts, pos)
-            s = pts[0]
-            # liaison en coupe seulement si tout le trajet droit reste dans la zone permise
-            direct = pos is not None and allowed is not None and segment_inside(allowed, pos, s, zr, radius / 2.0)
-            if direct:
-                moves.append(("cut", s[0], s[1], z))
+    for piece_loops, within in _pieces(region, radius + leave, loops0):  # [C2] morceau après morceau
+        hr, centre = helix_centre(region, radius, leave, helix_limit, within)
+        z_prev = start
+        for z in levels:
+            loops = [(k, [(x, y, z) for x, y, _z in pts]) for k, pts in piece_loops]
+            first = flatfinish._closest_start(loops[0][1], centre)[0] if centre else loops[0][1][0]
+            cuts = []  # segments coupés à ce niveau : une plongée dans leur saignée n'est pas comptée
+            # entrée : hélice au centre de la zone la plus large, depuis le niveau précédent
+            if hr is not None and allowed is not None and segment_inside(allowed, centre, first, zr, radius / 2.0):
+                pts, arcs = _helix(centre, hr, z_prev + 0.2 if z_prev < start else start, z, helix_angle)
+                moves.append(("link", pts[0][0], pts[0][1], z))
+                moves.append(("plunge", pts[0][0], pts[0][1], pts[0][2]))
+                moves.extend(("arc",) + a for a in arcs)
+                moves.append(("plunge", centre[0], centre[1], z))
+                stats["helix"] += 1
+                pos = (centre[0], centre[1], z)
+                cuts.append((pos, pos))  # l'hélice a ouvert un trou de son rayon + celui de la fraise
             else:
-                if pos is None and hr is None:
-                    stats["plunges"] += 1
-                moves.append(("link", s[0], s[1], z))
-                moves.append(("plunge", s[0], s[1], z))
-            for p in pts[1:] + [pts[0]]:
-                moves.append(("cut", p[0], p[1], z))
-            pos = s
-        z_prev = z
+                pos = None
+            for _k, pts in loops:
+                pts = flatfinish._closest_start(pts, pos)
+                s = pts[0]
+                # liaison en coupe seulement si tout le trajet droit reste dans la zone permise
+                direct = pos is not None and allowed is not None and segment_inside(allowed, pos, s, zr, radius / 2.0)
+                if direct:
+                    moves.append(("cut", s[0], s[1], z))
+                    cuts.append((pos, s))
+                else:
+                    if not _near_cut(cuts, s, radius):  # plongée droite dans la matière : signalée
+                        stats["plunges"] += 1
+                    moves.append(("link", s[0], s[1], z))
+                    moves.append(("plunge", s[0], s[1], z))
+                prev = s
+                for p in pts[1:] + [pts[0]]:
+                    moves.append(("cut", p[0], p[1], z))
+                    cuts.append((prev, p))
+                    prev = p
+                pos = s
+            z_prev = z
     return moves, stats
 
 
