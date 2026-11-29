@@ -28,7 +28,7 @@ coupe) et tracés par ``wrap.preview_polylines``.
 
 import math
 
-from ..i18n import UserError
+from ..i18n import UserError, tr
 from . import wrap as wrapmod
 
 KINDS = {
@@ -366,10 +366,19 @@ class RotaryModel(object):
 
     def __init__(self, shapes, center, deflection=0.005):
         np = _np()
+        from .sim import _mesh_source
+
         verts, tris = [], []
         for shape in shapes:
-            v, f = shape.tessellate(deflection)
             base = sum(len(a) for a in verts)
+            # surface d'un maillage (ou son clone) : les triangles du maillage, ceux de ses faces planes ; la
+            # triangulation des 578 258 faces de la figurine était un seul appel d'OpenCascade de 50 s
+            source = _mesh_source(shape)
+            if source is not None:
+                verts.append(np.array(source[0], dtype=float))
+                tris.append(np.array(source[1], dtype=np.int64) + base)
+                continue
+            v, f = shape.tessellate(deflection)
             verts.append(np.array([(p.x, p.y, p.z) for p in v], dtype=float))
             tris.append(np.array(f, dtype=np.int64) + base)
         self.v = np.vstack(verts)
@@ -490,8 +499,21 @@ def _stairs(run):
     return out
 
 
+def _heights(model, jobs, cutter, reach, spec):
+    """Hauteurs ``model.heights`` de chaque ``(theta, xs)`` : dans des processus à part quand ``spec`` (description
+    de ``cutter``) est donnée et que le calcul est assez gros (``parallel_rotary``), sinon ici, angle par angle."""
+    if spec is not None:
+        from . import parallel_rotary
+
+        if parallel_rotary.wanted(model, jobs):
+            out = parallel_rotary.heights(model, jobs, spec, reach)
+            if out is not None:
+                return out
+    return [model.heights(theta, xs, cutter, reach) for theta, xs in jobs]
+
+
 def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, step_down=0.0, leave=0.0,
-                 x_range=None, spiral=False):
+                 x_range=None, spiral=False, spec=None):
     """Lignes le long de l'axe (aller-retour), une par angle, en repère déroulé ; niveaux d'ébauche depuis le
     brut si ``step_down`` > 0 (pointe jamais sous ``max(modèle, niveau)``).
 
@@ -510,8 +532,9 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
         xs = np.clip(x0 + stepover * (u - 1.0), x0, x1)
         ys = u * (2.0 * math.pi * stock_radius)
         heights = np.empty(len(u))
-        for j in range(n_a):  # une triangulation tournée par angle, tous les tours à la fois
-            heights[j::n_a] = model.heights(2.0 * math.pi * j / n_a, xs[j::n_a], cutter, reach)
+        jobs = [(2.0 * math.pi * j / n_a, xs[j::n_a]) for j in range(n_a)]  # une triangulation tournée par angle
+        for j, z in enumerate(_heights(model, jobs, cutter, reach, spec)):  # tous les tours à la fois
+            heights[j::n_a] = z
         rows = [(xs, ys, heights + leave - stock_radius)]
         info = {"lines": 0, "turns": turns, "samples": len(u)}
     else:
@@ -521,8 +544,9 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
         thetas = np.arange(n_a) * (2.0 * math.pi / n_a)
         # surépaisseur : pointe relevée de ``leave`` (radialement) ; repère déroulé : 0 = surface du brut
         rows = []
+        all_z = _heights(model, [(t, xs) for t in thetas], cutter, reach, spec)
         for k, t in enumerate(thetas):
-            z = model.heights(t, xs, cutter, reach) + leave - stock_radius
+            z = all_z[k] + leave - stock_radius
             order = slice(None) if k % 2 == 0 else slice(None, None, -1)
             rows.append((xs[order], np.full(n_x, t * stock_radius), z[order]))
         info = {"lines": n_a, "samples": n_x}
@@ -560,26 +584,41 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
     return moves, info
 
 
-def make_cutter(tool):
-    """Fraise OpenCamLib depuis un outil de la bibliothèque (plate, boule, torique, conique) ; (fraise, rayon)."""
-    from .scallop import make_cutter as ball_or_bull, ocl_module
-
+def cutter_spec(tool):
+    """Description de la fraise OpenCamLib d'un outil de la bibliothèque (plate, boule, torique, conique), à
+    passer aux processus de calcul : ``(description, rayon)``."""
     g = tool.geometry
     length = max(g.flute_length or 0.0, 4.0 * g.diameter)
     if tool.tool_type == "ballend":
-        return ball_or_bull(g.diameter, g.diameter / 2.0, length), g.diameter / 2.0
+        return ("drop", g.diameter, g.diameter / 2.0, length), g.diameter / 2.0
     if tool.tool_type == "bullnose" and g.corner_radius:
-        return ball_or_bull(g.diameter, g.corner_radius, length), g.diameter / 2.0
+        return ("drop", g.diameter, g.corner_radius, length), g.diameter / 2.0
     if tool.tool_type in ("endmill",):
-        return ocl_module().CylCutter(g.diameter, length), g.diameter / 2.0
+        return ("cyl", g.diameter, length), g.diameter / 2.0
     if tool.tool_type in CONE_TOOLS and g.tip_included_angle_deg:
-        ocl = ocl_module()
         half = math.radians(g.tip_included_angle_deg / 2.0)
         tip = g.tip_diameter or 0.0
         if tip > 1e-6:  # pointe plate : cylindre du bout, cône, puis corps
-            return ocl.CylConeCutter(tip, g.diameter, half), g.diameter / 2.0
-        return ocl.ConeCutter(g.diameter, half, length), g.diameter / 2.0
+            return ("cylcone", tip, g.diameter, half), g.diameter / 2.0
+        return ("cone", g.diameter, half, length), g.diameter / 2.0
     raise UserError("rotary finishing needs a flat, ball, bull nose or V end mill")
+
+
+def cutter_from_spec(spec):
+    """Fraise OpenCamLib d'une description ``cutter_spec``."""
+    from .scallop import make_cutter as ball_or_bull, ocl_module
+
+    kind, args = spec[0], spec[1:]
+    if kind == "drop":  # boule ou torique, comme la finition à crête constante
+        return ball_or_bull(*args)
+    ocl = ocl_module()
+    return {"cyl": ocl.CylCutter, "cylcone": ocl.CylConeCutter, "cone": ocl.ConeCutter}[kind](*args)
+
+
+def make_cutter(tool):
+    """Fraise OpenCamLib depuis un outil de la bibliothèque (plate, boule, torique, conique) ; (fraise, rayon)."""
+    spec, radius = cutter_spec(tool)
+    return cutter_from_spec(spec), radius
 
 
 # -- carte de hauteur radiale (contrôle des tests) ---------------------------------------------------------------
@@ -666,6 +705,36 @@ def defaults(kind):
     return base
 
 
+#: finitions 3D rotatives déjà calculées dans la session : clé (pièce, brut, fraise, réglages) -> (étendue de la
+#: pièce, mouvements, info). Créer l'opération la calcule, puis « Calculer » du dialogue recalcule toutes les
+#: opérations enroulées (``Project.compute``) : sur la figurine, la même finition était calculée deux fois de suite.
+_MEMO = {}
+MEMO_MAX = 2
+
+
+def _memo_key(project, op, shapes, center, radius, spec, params):
+    """Clé des entrées de la finition 3D rotative : formes de la pièce (même forme OpenCascade, même placement),
+    axe, rayon du brut, fraise et réglages ; None si une forme ne se laisse pas identifier (pas de reprise)."""
+    import json
+
+    import FreeCAD
+
+    # document fermé : ses entrées partent (une forme d'un autre document pourrait reprendre l'adresse, donc le
+    # ``hashCode``, d'une forme libérée)
+    try:
+        open_docs = {d.Name: getattr(d, "Uid", "") for d in FreeCAD.listDocuments().values()}
+    except Exception:
+        open_docs = {}
+    for k in [k for k in _MEMO if open_docs.get(k[0][0]) != k[0][1]]:
+        del _MEMO[k]
+    try:
+        parts = tuple((s.hashCode(), repr(s.Placement), s.ShapeType) for s in shapes)
+    except Exception:
+        return None
+    return ((project.doc.Name, getattr(project.doc, "Uid", "")), op.Name, parts, tuple(center), float(radius),
+            tuple(spec), json.dumps(params, sort_keys=True, default=str))
+
+
 def generate(project, op):
     """(Re)calcule une opération rotative du projet : G-code G93 dans l'opération « Custom », aperçu 3D."""
     from .indexing import check_machine
@@ -703,20 +772,36 @@ def generate(project, op):
                                  p["step_down"], safe, p["start"], radial_walls=radial)
     elif kind == "rotary3d":
         shapes = [o.Shape for o in project.job.Model.Group if getattr(o, "Shape", None) is not None]
-        model = RotaryModel(shapes, (cy, cz))
-        if model.r_max > radius + 1e-6:
+        spec, tool_r = cutter_spec(tool)
+        key = _memo_key(project, op, shapes, (cy, cz), radius, spec, p)
+        hit = _MEMO.get(key) if key is not None else None
+        if hit is None:
+            model = RotaryModel(shapes, (cy, cz))
+            extent = (model.r_max, model.x_min, model.x_max)
+        else:
+            extent = hit[0]
+        r_max, x_min, x_max = extent
+        if r_max > radius + 1e-6:
             raise UserError("rotary finishing: the part (radius {r:.2f} mm) is larger than the round stock ({s:.2f} mm)",
-                            r=model.r_max, s=radius)
-        cutter, tool_r = make_cutter(tool)
+                            r=r_max, s=radius)
         if p.get("spiral"):
             rot = project.machine.rotary
-            turns = math.ceil((model.x_max - model.x_min) / p["stepover"]) + 2
+            turns = math.ceil((x_max - x_min) / p["stepover"]) + 2
             limit = rot.max_deg if sign > 0 else (None if rot.min_deg is None else -rot.min_deg)
             if limit is not None and 360.0 * turns > limit + 1e-6:  # A va de 0 à ± 360° x tours
                 raise UserError("rotary finishing: the spiral turns the A axis {t:.0f} times ({d:.0f}°), more than its travel ({a:g}° to {b:g}° in the machine profile): use lines along the axis",  # noqa: E501
                                 t=turns, d=360.0 * turns, a=rot.min_deg, b=rot.max_deg)
-        moves, info = rotary_moves(model, radius, cutter, tool_r, p["stepover"], p["sample"], safe,
-                                   step_down=p["step_down"], leave=p["leave"], spiral=bool(p.get("spiral")))
+        if hit is None:
+            moves, info = rotary_moves(model, radius, cutter_from_spec(spec), tool_r, p["stepover"], p["sample"], safe,
+                                       step_down=p["step_down"], leave=p["leave"], spiral=bool(p.get("spiral")),
+                                       spec=spec)
+            del model
+            if key is not None:
+                _MEMO[key] = (extent, moves, dict(info))
+                while len(_MEMO) > MEMO_MAX:
+                    _MEMO.pop(next(iter(_MEMO)))
+        else:
+            moves, info = list(hit[1]), dict(hit[2])
         rec["info"] = info
     else:
         raise UserError("unknown rotary operation {kind}", kind=kind)
@@ -724,8 +809,16 @@ def generate(project, op):
         raise UserError("{op}: no toolpath (nothing to cut)", op=op.Label)
     values = rec["values"]
     lines = gcode_lines(moves, radius, (cy, cz), sign, values["feed_mm_min"], values["plunge_feed_mm_min"])
-    op.Gcode = wrapmod.path_gcode(lines)
-    project._wrap_preview(op, preview(moves, radius, (cy, cz)))
+    gcode = wrapmod.path_gcode(lines)
+    same = kind == "rotary3d" and hit is not None and list(op.Gcode) == list(gcode)
+    if not same:
+        op.Gcode = gcode
+    shown = project.doc.getObject(op.Name + "_Preview")
+    if same and shown is not None:
+        # aperçu inchangé (mêmes mouvements) : pas réaffiché, 1 s d'affichage des 190 000 segments de la figurine
+        shown.Label = tr("{name} (preview)", name=op.Label)
+    else:
+        project._wrap_preview(op, preview(moves, radius, (cy, cz)))
     rec["warnings"] = [w for w in rec.get("warnings", []) if not w.startswith(("drawing Y", "drawing X"))] + warnings
     project._save_registry(reg)
     project.doc.recompute()
