@@ -2137,23 +2137,24 @@ def path_stats(path, owner=None):
         _PATH_STATS[key] = hit  # la plus récemment lue : gardée le plus longtemps
         return hit
     cmds = path.Commands
-    feeds = set()
-    axes = set()
-    bbox = {}
-    cutting = 0
-    for c in cmds:
-        if c.Name in _CUTTING_CODES:
-            cutting += 1
-        params = c.Parameters
-        if "F" in params:
-            feeds.add(round(float(params["F"]) * 60.0, 3))
-        for k, v in params.items():
-            if k in ("X", "Y", "Z", "A", "B", "C"):
-                axes.add(k)
-                lo, hi = bbox.get(k, (v, v))
-                bbox[k] = (min(lo, v), max(hi, v))
-    stats = {"commands": len(cmds), "cutting": cutting, "feeds": sorted(feeds), "axes": sorted(axes),
-             "gcodes": sorted(set(c.Name for c in cmds)), "bbox": bbox, "length_mm": float(path.Length)}
+    # [C6] une liste en compréhension par axe : la boucle commande par commande, paramètre par paramètre, prenait
+    # 1,3 à 1,9 s au premier rafraîchissement après la réouverture (cache vide), deux fois plus que celle-ci
+    names = [c.Name for c in cmds]
+    params = [c.Parameters for c in cmds]
+    first = {}
+    ranges = {}
+    for k in ("X", "Y", "Z", "A", "B", "C"):
+        vals = [d[k] for d in params if k in d]
+        if vals:
+            i = next(i for i, d in enumerate(params) if k in d)
+            first[k] = (i, list(params[i]).index(k))
+            ranges[k] = (min(vals), max(vals))
+    bbox = {k: ranges[k] for k in sorted(first, key=first.get)}  # dans l'ordre d'apparition, comme avant
+    feeds = set(round(float(f) * 60.0, 3) for f in set(d["F"] for d in params if "F" in d))
+    gcodes = set(names)
+    cutting = sum(names.count(n) for n in gcodes if n in _CUTTING_CODES)
+    stats = {"commands": len(cmds), "cutting": cutting, "feeds": sorted(feeds), "axes": sorted(bbox),
+             "gcodes": sorted(gcodes), "bbox": bbox, "length_mm": float(path.Length)}
     if len(_PATH_STATS) >= _PATH_STATS_MAX:
         # la plus ancienne seulement : tout vider faisait relire tous les parcours au rafraîchissement suivant du
         # panneau (0,5 s pour 21 000 commandes, hors de toute fenêtre de progression)

@@ -103,5 +103,50 @@ class BulkApplyTest(unittest.TestCase):
         self.assertEqual(json.dumps(proj.registry, sort_keys=True, default=str), reg_before)
 
 
+def _reference_stats(path):
+    """Lecture commande par commande d'avant C6 (référence du résultat)."""
+    from cam2027.project.operations import _CUTTING_CODES
+
+    cmds = path.Commands
+    feeds, axes, bbox, cutting = set(), set(), {}, 0
+    for c in cmds:
+        if c.Name in _CUTTING_CODES:
+            cutting += 1
+        params = c.Parameters
+        if "F" in params:
+            feeds.add(round(float(params["F"]) * 60.0, 3))
+        for k, v in params.items():
+            if k in ("X", "Y", "Z", "A", "B", "C"):
+                axes.add(k)
+                lo, hi = bbox.get(k, (v, v))
+                bbox[k] = (min(lo, v), max(hi, v))
+    return {"commands": len(cmds), "cutting": cutting, "feeds": sorted(feeds), "axes": sorted(axes),
+            "gcodes": sorted(set(c.Name for c in cmds)), "bbox": bbox, "length_mm": float(path.Length)}
+
+
+class PathStatsTest(unittest.TestCase):
+    """Constat 49 : statistiques du parcours lues plus vite, même résultat (ordre des axes compris)."""
+
+    def test_same_as_reference(self):
+        import random
+
+        import Path
+        from cam2027.project import operations
+
+        rnd = random.Random(4)
+        for n in (0, 1, 500):
+            cmds = [Path.Command("(comment)"), Path.Command("G0", {"Z": 5.0})] if n else []
+            for i in range(n):
+                name = rnd.choice(("G0", "G1", "G2", "G3", "G81", "M3", "G1"))
+                params = {k: rnd.uniform(-50, 50) for k in rnd.sample(("X", "Y", "Z", "A", "I", "J", "F"), 3)}
+                cmds.append(Path.Command(name, params))
+            path = Path.Path(cmds)
+            operations._PATH_STATS.clear()
+            got = operations.path_stats(path)
+            want = _reference_stats(path)
+            self.assertEqual(got, want)
+            self.assertEqual(list(got["bbox"]), list(want["bbox"]))
+
+
 if __name__ == "__main__":
     unittest.main()
