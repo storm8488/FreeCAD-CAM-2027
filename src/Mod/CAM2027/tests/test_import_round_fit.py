@@ -188,6 +188,22 @@ class TestFreeAngle(unittest.TestCase):
         self.assertEqual(modelplace.carry_scale((0.5, 1, 1), ("top", 30.0), ("left", 0)), (1.0, 1.0, 0.5))
         self.assertEqual(modelplace.carry_scale((0.5, 1, 1), ("top", 0), ("top", 30.0)), (0.5, 1.0, 1.0))
 
+    def test_carry_scale_at_45_degrees(self):
+        """Relecture : à -135°, X et Y finaux sont aussi près de X du fichier ; l'échelle (0,5 ; 1 ; 1) revenait
+        (1 ; 1 ; 1)."""
+        self.assertEqual(modelplace.carry_scale((0.5, 1, 1), ("top", -135.0), ("top", -135.0)), (0.5, 1.0, 1.0))
+        self.assertEqual(sorted(modelplace.carry_scale((0.5, 1, 1), ("top", 45.0), ("top", 0))), [0.5, 1.0, 1.0])
+
+    def test_best_fit_free_angle_without_points_in_spec(self):
+        """Relecture : ``best_fit`` prend ses ``points`` pour un angle libre même absents de ``spec``."""
+        bar = Part.makeBox(100, 10, 10, V(-50, -5, -5))
+        bar.rotate(V(0, 0, 0), V(0, 0, 1), 45)  # barre dessinée à 45° dans le fichier, redressée à -45°
+        pts = _points(bar)
+        cyl_x = _cyl(V(-51, 0, 0), FreeCAD.Rotation(V(0, 1, 0), 90), 8.0, 102.0)
+        spec = {"rotate_z": -45.0, "stock_bounds": modelplace.round_stock_bounds(cyl_x), "axis_z": 0.0}
+        fit = modelplace.best_fit(bar.BoundBox, pts, cyl_x, spec)
+        self.assertEqual((fit["rotate_z"], fit["overflow"]), (-45.0, 0.0))
+
     def test_kept_points_include_the_cut_edge(self):
         """Triangle pointe en haut (Z 10), base à Z -10 sur 100 de large, coupé à Z 0 : 50 de large gardés."""
         import numpy

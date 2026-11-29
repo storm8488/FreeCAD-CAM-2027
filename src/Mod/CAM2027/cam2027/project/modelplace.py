@@ -427,13 +427,24 @@ def carry_scale(scale, before, after):
     """Échelle (sur les axes finaux) d'une pose ``before`` = (orientation, rotation Z) reportée sur la pose
     ``after`` : chaque axe du fichier garde son facteur (sans cela, une pièce réduite sur un seul axe était
     déformée quand on la tournait)."""
-    a, b = rotation_matrix(*before).A, rotation_matrix(*after).A
-    # axe du fichier le plus proche de chaque axe final (le seul non nul pour un quart de tour ; angle libre)
-    near = lambda m, i: max(range(3), key=lambda j: abs(m[4 * i + j]))  # noqa: E731
+    if tuple(before) == tuple(after):
+        return tuple(scale)
+
+    def near(m):
+        """Axe du fichier le plus proche de chaque axe final (le seul non nul pour un quart de tour), chacun pris
+        une fois : à 45°, X et Y finaux sont à égale distance de X du fichier."""
+        out, free = [], [0, 1, 2]
+        for i in range(3):
+            j = max(free, key=lambda k: abs(m[4 * i + k]))
+            free.remove(j)
+            out.append(j)
+        return out
+
+    a, b = near(rotation_matrix(*before).A), near(rotation_matrix(*after).A)
     source = [1.0, 1.0, 1.0]
     for i in range(3):
-        source[near(a, i)] = scale[i]
-    return tuple(source[near(b, i)] for i in range(3))
+        source[a[i]] = scale[i]
+    return tuple(source[b[i]] for i in range(3))
 
 
 def best_fit(box, points, cyl, spec, discard=False, facets=None):
@@ -449,6 +460,8 @@ def best_fit(box, points, cyl, spec, discard=False, facets=None):
 
     pts = numpy.asarray(points, dtype=float).reshape(-1, 3)
     spec = dict(spec)
+    if spec.get("points") is None:
+        spec["points"] = pts  # angle libre : boîtes prises sur les sommets
     if "axis_z" not in spec:
         spec["axis_z"] = axis_z(cyl)
     stock = spec.get("stock_bounds") or round_stock_bounds(cyl)

@@ -181,6 +181,7 @@ class ImportPage(Page):
         self.flush = False  # brut rond d'axe X : « au ras du dessus » demandé au lieu du centrage sur l'axe
         self.step = 0
         self._busy = False
+        self._typed = False  # une taille a été saisie dans les champs depuis la dernière taille appliquée
         self.preview = None
         self._over_timer = QtCore.QTimer(self)
         self._over_timer.setSingleShot(True)
@@ -510,6 +511,7 @@ class ImportPage(Page):
     def _size_edited(self, axis, value):
         if self._busy:
             return
+        self._typed = True
         if self.keep_ratio.isChecked():
             self._show_sizes(modelplace.proportional_size(self._oriented_scaled_box(), axis, value * self._factor()))
         self.apply_size_button.setEnabled(self._pending_size())
@@ -524,10 +526,11 @@ class ImportPage(Page):
         return tuple(s.value() * f for s in self.size_spins)
 
     def _differs(self, factor):
-        """Les champs de taille (affichés dans l'unité ``factor``) diffèrent de la taille appliquée de plus que
-        leur arrondi : en pouces (4 décimales), 100 mm affichés 3,9370 in ne sont plus une taille « saisie »."""
-        return any(abs(s.value() - a / factor) > 0.5 * 10 ** -s.decimals() + 1e-9
-                   for s, a in zip(self.size_spins, self._applied_sizes()))
+        """Une taille a été saisie (champs affichés dans l'unité ``factor``) et diffère de la taille appliquée.
+        Seule une saisie compte : l'arrondi de l'affichage n'en est pas une (100 mm affichés 3,9370 in donnaient
+        99,9998 mm, appliqués à « Position »)."""
+        return self._typed and any(abs(s.value() * factor - a) > 1e-6 * max(1.0, a)
+                                   for s, a in zip(self.size_spins, self._applied_sizes()))
 
     def _pending_size(self):
         return self._differs(self._factor())
@@ -591,6 +594,7 @@ class ImportPage(Page):
             return
         if sizes:
             self._show_sizes(self._applied_sizes())
+            self._typed = False
         self.apply_size_button.setEnabled(not sizes and self._pending_size())
         self._show_depth()
         m, info = self.placement()
