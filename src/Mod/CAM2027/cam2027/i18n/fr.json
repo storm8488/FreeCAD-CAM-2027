@@ -2176,5 +2176,6 @@
   "drawing Y {lo:.2f}..{hi:.2f} mm spans {s:.2f} mm, more than the unrolled circumference {c:.2f} mm: it overlaps itself once wrapped": "dessin en Y {lo:.2f}..{hi:.2f} mm, soit {s:.2f} mm, plus que la circonférence déroulée {c:.2f} mm : il se recouvre une fois enroulé",
   "wrapped machining: the depth {d:.2f} mm reaches the axis of the round stock (radius {r:.2f} mm): it must be less than the radius": "usinage enroulé : la profondeur {d:.2f} mm atteint l'axe du brut rond (rayon {r:.2f} mm) : elle doit rester inférieure au rayon",
   "wrapped operation {op} has no cutting move (failed or empty toolpath): recompute it and read its warnings": "l'opération enroulée {op} n'a aucun mouvement de coupe (calcul en échec ou parcours vide) : recalculez-la et lisez ses avertissements",
-  "2D drawing: the stock is round, use it as the unrolled drawing of a wrapped operation (Rotary machining or Wrapped engraving).": "Dessin 2D : le brut est rond, utilisez-le comme dessin déroulé d'une opération enroulée (Usinage rotatif ou Gravure enroulée)."
+  "2D drawing: the stock is round, use it as the unrolled drawing of a wrapped operation (Rotary machining or Wrapped engraving).": "Dessin 2D : le brut est rond, utilisez-le comme dessin déroulé d'une opération enroulée (Usinage rotatif ou Gravure enroulée).",
+  "wrapped contour: the drawing has an open contour: choose the side On the line to follow it, or close it": "contour enroulé : le dessin a un contour ouvert : choisissez le côté « Sur le trait » pour le suivre, ou fermez-le"
 }

@@ -202,7 +202,10 @@ def contour_moves(wires, radius, tool_radius, side, depth, step_down, safe_z, st
         for z in levels(start, depth, step_down):
             k = (radius + z) / radius  # longueur d'arc réelle au rayon de coupe / longueur déroulée
             real = _scaled(wire, k)
-            if side == "on" or not wire.isClosed():
+            if side != "on" and not wire.isClosed():
+                # un fil ouvert n'a ni intérieur ni extérieur : le suivre sur le trait couperait du côté à garder
+                raise UserError("wrapped contour: the drawing has an open contour: choose the side On the line to follow it, or close it")  # noqa: E501
+            if side == "on":
                 # forme mise à l'échelle (``transformGeometry`` rend un Part.Shape, sans ``discretize``) : ses fils
                 rings = [_polyline(w, 1.0 / k) for w in real.Wires]
             elif radial_walls:
@@ -265,16 +268,27 @@ def pocket_moves(wires, radius, tool_radius, stepover, depth, step_down, safe_z,
             zone = Part.Face(Part.Wire(limit[0])) if len(limit) == 1 else None
 
             def link_ok(a, b, zone=zone, k=k):
-                # liaison à la profondeur seulement à l'intérieur de la zone du centre de l'outil (déjà vidée)
+                # liaison à la profondeur seulement à l'intérieur de la zone du centre de l'outil (déjà vidée) : le
+                # segment entier (trois points ne suffisaient pas près d'un angle rentrant : entaille de 0,09 mm)
                 if zone is None:
                     return False
                 import FreeCAD
 
-                for t in (0.25, 0.5, 0.75):
-                    p = FreeCAD.Vector(a[0] + (b[0] - a[0]) * t, (a[1] + (b[1] - a[1]) * t) * k, 0)
-                    if not zone.isInside(p, 1e-6, True):
-                        return False
-                return math.hypot(b[0] - a[0], (b[1] - a[1]) * k) <= 2.0 * stepover
+                if math.hypot(b[0] - a[0], (b[1] - a[1]) * k) > 2.0 * stepover:
+                    return False
+                pa, pb = FreeCAD.Vector(a[0], a[1] * k, 0), FreeCAD.Vector(b[0], b[1] * k, 0)
+                if (pa - pb).Length < 1e-9:
+                    return zone.isInside(pa, 1e-6, True)
+                if not zone.isInside((pa + pb) * 0.5, 1e-6, True):
+                    return False
+                seg = Part.LineSegment(pa, pb).toShape()
+                # le segment ne sort pas de la zone : il ne coupe aucun de ses bords (les bouts y sont posés)
+                for w in zone.Wires:
+                    for e in w.Edges:
+                        d, pts, _info = e.distToShape(seg)
+                        if d < 1e-6 and any((q[1] - pa).Length > 1e-4 and (q[1] - pb).Length > 1e-4 for q in pts):
+                            return False
+                return True
             moves += _ring_moves(ordered, z, safe_z, link_ok)
             if radial_walls:
                 moves += _ring_moves(_wall_rings(face, -tool_radius, k), z, safe_z, lambda a, b: False)

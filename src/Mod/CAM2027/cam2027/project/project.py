@@ -640,8 +640,9 @@ class Project(object):
         reg = self.registry
         if op.Name in reg:
             reg[op.Name]["warnings"] = [tr_msg(exc)]
+            reg[op.Name]["failure_warning"] = reg[op.Name]["warnings"][0]  # retiré au prochain calcul réussi
             reg[op.Name].pop("layout_msgs", None)
-            reg[op.Name].pop("drawing_fp", None)  # en échec, pas « à recalculer »
+            reg[op.Name].pop("drawing_fp", None)  # sans empreinte : recalculé à l'export
             self._save_registry(reg)
         FreeCAD.Console.PrintWarning("CAM2027: %s: %s\n" % (op.Label, exc))
 
@@ -1592,13 +1593,14 @@ class Project(object):
         raison, si le calcul est refusé), comme ``doc.recompute`` recalcule les autres opérations périmées."""
         if not self.has_job:
             return
+        self.doc.recompute()  # dessin paramétrique modifié : sa forme d'abord, l'empreinte ensuite
         reg = self.registry
         for op in self.wrapped_operations():
             rec = reg.get(op.Name)
-            if rec and rec.get("kind") != "rotary3d" and wrapmod.is_stale(self, rec):
+            if rec and exportmod._is_active(op) and wrapmod.is_stale(self, rec):
                 try:
                     self._generate_wrap(op)
-                except UserError as exc:
+                except Exception as exc:  # référence d'arête disparue... : en échec, nommée par l'export
                     self._wrap_failed(op, exc)
 
     def empty_wrap_issues(self):

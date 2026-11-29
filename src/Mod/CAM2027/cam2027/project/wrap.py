@@ -115,8 +115,8 @@ def to_machine(x, y, z, radius, center, sign):
 
 
 #: écart d'arrondi de A dans le G-code écrit (degrés) compté dans la limite de vitesse de A : le contrôle de l'export
-#: relit les angles arrondis (3 décimales par défaut, 2 au moins)
-A_ROUNDING_DEG = 0.005
+#: relit les angles arrondis (3 décimales par défaut, 2 au moins : 0,005° à chaque bout du segment)
+A_ROUNDING_DEG = 0.01
 
 
 def inverse_feed(rate, length, da_deg, max_a_deg_min=None):
@@ -125,7 +125,7 @@ def inverse_feed(rate, length, da_deg, max_a_deg_min=None):
     inconnue), arrondi des angles compris."""
     f = rate / length
     if max_a_deg_min and da_deg > 1e-12:
-        f = min(f, max_a_deg_min / (da_deg + A_ROUNDING_DEG))
+        f = min(f, 0.999 * max_a_deg_min / (da_deg + A_ROUNDING_DEG))  # 0,999 : F arrondi à la sortie
     return f
 
 
@@ -306,7 +306,9 @@ def store_layout_warnings(rec, warnings):
     """Avertissements de placement du dernier calcul dans l'enregistrement : remplacent ceux du calcul précédent ;
     leur gabarit et leurs paramètres sont gardés (``layout_msgs``) pour les afficher traduits (``warning_text``) :
     le registre ne garde que le texte anglais."""
-    rec["warnings"] = [w for w in rec.get("warnings", []) if not w.startswith(LAYOUT_PREFIXES)] + list(warnings)
+    failure = rec.pop("failure_warning", None)  # raison d'un calcul en échec (``Project._wrap_failed``) : réparé
+    rec["warnings"] = [w for w in rec.get("warnings", [])
+                       if not w.startswith(LAYOUT_PREFIXES) and w != failure] + list(warnings)
     rec["layout_msgs"] = {str(w): [w.template, dict(w.params)] for w in warnings if hasattr(w, "template")}
 
 
@@ -322,16 +324,20 @@ def warning_text(rec, warning):
 
 _FP_MEMO = {}
 
+#: opérations enroulées tirées d'un dessin (la finition 3D rotative suit la pièce du job)
+DRAWING_KINDS = (KIND, "wrap_contour", "wrap_pocket")
+
 
 def _shape_fp(obj):
+    """Empreinte d'une forme : sa description BREP (géométrie exacte de chaque arête et placement), gardée pour la
+    même forme OpenCascade dans la session (le navigateur la relit à chaque rafraîchissement)."""
+    import hashlib
+
     shape = obj.Shape
     key = (obj.Name, shape.hashCode())
     fp = _FP_MEMO.get(key)
     if fp is None:
-        bb = shape.BoundBox
-        fp = (shape.countElement("Edge"), round(shape.Length, 6),
-              tuple(round(v, 6) for v in (bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax)),
-              tuple((round(v.X, 6), round(v.Y, 6), round(v.Z, 6)) for v in shape.Vertexes))
+        fp = hashlib.sha1(shape.exportBrepToString().encode("utf-8")).hexdigest()
         if len(_FP_MEMO) > 512:
             _FP_MEMO.clear()
         _FP_MEMO[key] = fp
@@ -339,9 +345,12 @@ def _shape_fp(obj):
 
 
 def drawing_fingerprint(project, rec):
-    """Empreinte du dessin déroulé (forme et position de chaque objet) et du brut rond d'une opération enroulée :
-    elle change quand le dessin ou le brut changent après le calcul (l'opération est alors à recalculer)."""
+    """Empreinte du dessin déroulé (forme et position de chaque objet), du brut rond (rayon, placement, boîte) et de
+    l'axe A du profil (centre, sens) d'une opération enroulée : elle change quand l'un d'eux change après le calcul
+    (l'opération est alors à recalculer)."""
     import hashlib
+
+    from . import indexing
 
     parts = []
     for name, subs in rec.get("wrap_base") or []:
@@ -349,17 +358,26 @@ def drawing_fingerprint(project, rec):
         shape = getattr(obj, "Shape", None)
         parts.append((name, tuple(subs), None if shape is None or shape.isNull() else _shape_fp(obj)))
     try:
-        bb = project.job.Stock.Shape.BoundBox
-        parts.append(tuple(round(v, 6) for v in (bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax)))
+        stock = project.job.Stock
+        bb = stock.Shape.BoundBox
+        parts.append((stock.TypeId, repr(getattr(stock, "Radius", None)), repr(stock.Placement),
+                      tuple(round(v, 6) for v in (bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax))))
+    except Exception:
+        parts.append(None)
+    try:
+        parts.append(tuple(indexing.check_machine(project.machine)))
     except Exception:
         parts.append(None)
     return hashlib.sha1(repr(parts).encode("utf-8")).hexdigest()
 
 
 def is_stale(project, rec):
-    """Opération enroulée calculée sur un autre dessin ou un autre brut que ceux du document."""
+    """Opération enroulée tirée d'un dessin calculée sur un autre dessin, un autre brut ou un autre axe A que ceux
+    du document ; sans empreinte (projet d'avant l'empreinte, calcul en échec) : à recalculer aussi."""
+    if rec.get("kind") not in DRAWING_KINDS:
+        return False
     fp = rec.get("drawing_fp")
-    return fp is not None and fp != drawing_fingerprint(project, rec)
+    return fp is None or fp != drawing_fingerprint(project, rec)
 
 
 def allow_job_without_model():

@@ -129,19 +129,39 @@ class TestNoModel(_Case):
         self.assertIn("A", res["gcode"])
 
     def test_empty_wrapped_toolpath_blocks_export(self):
-        from cam2027.i18n import UserError
+        """Opération enroulée active sans parcours (son dessin a disparu) : export refusé, l'opération nommée."""
         from cam2027.project.project import ExportBlocked
 
         proj = self.make("K2 empty")
         dr = shape_obj(proj, "Circle", circle(0, 40, 10))
         asm, pre = tool(proj, "3 mm flat end mill")
         op, _rec = proj.add_wrapped_engraving("Engr", asm, pre, [(dr, [])], -0.5, 0.25)
-        proj._wrap_failed(op, UserError("broken"))
+        proj.doc.removeObject(dr.Name)
         proj.doc.recompute()
         with self.assertRaises(ExportBlocked) as ctx:
             export(proj, "empty")
         self.assertTrue(any(lvl == "error" and "Engr" in str(m) for lvl, m in ctx.exception.issues),
                         ctx.exception.issues)
+        self.assertEqual(proj.operation_state(op), "failed")
+
+    def test_failure_reason_cleared_after_repair(self):
+        """Calcul en échec puis réparé : la raison de l'échec n'est plus dans les avertissements."""
+        from cam2027.project import rotary
+
+        proj = self.make("K2 repaired")
+        dr = shape_obj(proj, "Rect", rect(-30, 30, -10, 60))
+        asm, pre = tool(proj, "3 mm flat end mill")
+        op, _rec = rotary.add_operation(proj, "wrap_pocket", "P", asm, pre, base=[(dr, [])], params={"depth": -1.0})
+        reg = proj.registry
+        reg[op.Name]["params"]["depth"] = -30.0
+        proj._save_registry(reg)
+        proj.compute()
+        self.assertEqual(proj.operation_state(op), "failed")
+        reg = proj.registry
+        reg[op.Name]["params"]["depth"] = -1.0
+        proj._save_registry(reg)
+        proj.compute()
+        self.assertEqual(proj.operation_state(op), "computed", proj.registry[op.Name]["warnings"])
 
 
 class TestASpeed(_Case):
@@ -192,6 +212,49 @@ class TestDrawingChanged(_Case):
         self.assertLess(hi, 300.0)
         self.assertEqual(proj.operation_state(op), "computed")
 
+    def test_flipped_arc_and_parametric_drawing(self):
+        """Arc retourné (mêmes bouts, même longueur, même boîte) et cercle paramétrique agrandi sans recalcul du
+        document : l'opération est à recalculer, l'export prend le nouveau dessin."""
+        proj = self.make("K2 arc")
+
+        def frame(sign):
+            arc = Part.Arc(V(-10, 40, 0), V(0, 40 + sign * 1.0, 0), V(10, 40, 0)).toShape()
+            back = Part.makePolygon([V(10, 40, 0), V(10, 60, 0), V(-10, 60, 0), V(-10, 40, 0)])
+            dn = Part.Arc(V(-10, 60, 0), V(0, 60 - sign * 1.0, 0), V(10, 60, 0)).toShape()
+            return Part.Compound([arc, back, dn])
+
+        dr = shape_obj(proj, "Frame", frame(1))
+        asm, pre = tool(proj, "3 mm flat end mill")
+        op, _rec = proj.add_wrapped_engraving("E", asm, pre, [(dr, [])], -0.5, 0.25)
+        dr.Shape = frame(-1)
+        proj.doc.recompute()
+        self.assertEqual(proj.operation_state(op), "stale")
+        export(proj, "arc")
+        cyl = proj.doc.addObject("Part::Circle", "Param")
+        cyl.Radius = 5.0
+        cyl.Placement.Base = V(0, 100, 0)
+        proj.doc.recompute()
+        op2, _rec = proj.add_wrapped_engraving("E2", asm, pre, [(cyl, [])], -0.5, 0.25)
+        for other in proj.wrapped_operations():
+            other.Active = other.Name == op2.Name
+        cyl.Radius = 15.0  # sans recalcul : la forme reste l'ancienne jusqu'au recalcul de l'export
+        lo, hi = a_range(export(proj, "param")["gcode"])
+        self.assertLess(lo, math.degrees(86.0 / 25.0))
+        self.assertGreater(hi, math.degrees(114.0 / 25.0))
+
+    def test_a_direction_changed(self):
+        """Sens de A inversé dans le profil après le calcul : à recalculer (sinon le motif sort en miroir)."""
+        proj = self.make("K2 sign")
+        dr = shape_obj(proj, "Circle", circle(0, 40, 10))
+        asm, pre = tool(proj, "3 mm flat end mill")
+        op, _rec = proj.add_wrapped_engraving("E", asm, pre, [(dr, [])], -0.5, 0.25)
+        m = machine()
+        m.rotary.positive_direction = "left_hand"
+        proj.set_machine(m)
+        self.assertEqual(proj.operation_state(op), "stale")
+        lo, hi = a_range(export(proj, "sign")["gcode"])
+        self.assertLess(hi, 0.0)
+
 
 class TestFailedUpdate(_Case):
     """[10] modification refusée : anciens réglages et ancien parcours gardés, raison claire ; « Calculer » marque
@@ -236,19 +299,25 @@ class TestFailedUpdate(_Case):
 
 
 class TestContourOnOpen(_Case):
-    """[11] contour enroulé sur le trait, ou d'un fil ouvert."""
+    """[11] contour enroulé sur le trait, ou d'un fil ouvert (sur le trait seulement : il n'a pas de côté)."""
 
     def test_on_and_open(self):
+        from cam2027.i18n import UserError
         from cam2027.project import rotary
 
         proj = self.make("K2 on")
         closed = shape_obj(proj, "Rect", rect(-30, 30, -10, 60))
         open_ = shape_obj(proj, "Open", Part.makePolygon([V(-20, 70, 0), V(0, 75, 0), V(10, 90, 0)]))
         asm, pre = tool(proj, "3 mm flat end mill")
-        for dr, params in ((closed, {"side": "on"}), (open_, {"side": "outside", "radial_walls": True})):
+        for dr, params in ((closed, {"side": "on"}), (open_, {"side": "on"})):
             params["depth"] = -1.0
             op, _rec = rotary.add_operation(proj, "wrap_contour", "C", asm, pre, base=[(dr, [])], params=params)
             self.assertGreater(len(op.Gcode), 20)
+        for side in ("outside", "inside"):  # le centre sur le trait couperait du côté à garder : refusé, clair
+            with self.assertRaises(UserError) as ctx:
+                rotary.add_operation(proj, "wrap_contour", "C", asm, pre, base=[(open_, [])],
+                                     params={"side": side, "depth": -1.0, "radial_walls": True})
+            self.assertIn("open contour", str(ctx.exception))
 
     def test_on_follows_line(self):
         from cam2027.project import rotary
@@ -280,6 +349,32 @@ class TestZones(unittest.TestCase):
             self.assertEqual(zone_switches(moves, 100.0), 1, radial)
             first = [m for m in moves if m[0] == "cut"][0]
             self.assertLess(first[2], 100.0)  # A croissant : le rectangle (A 69..137) d'abord
+
+    def test_links_stay_inside(self):
+        """Liaisons à la profondeur entre deux anneaux : le centre de l'outil ne sort jamais de la zone qu'il peut
+        atteindre (sinon la fraise entaille la paroi), angle rentrant compris."""
+        from cam2027.project import rotary
+
+        R, rt = 25.0, 3.0
+        shapes = [Part.makePolygon([V(0, 0, 0), V(40, 0, 0), V(40, 12, 0), V(14, 12, 0), V(14, 40, 0), V(0, 40, 0),
+                                    V(0, 0, 0)]),
+                  Part.makePolygon([V(60, 10, 0), V(90, 10, 0), V(90, 40, 0), V(80, 40, 0), V(80, 20, 0),
+                                    V(70, 20, 0), V(70, 40, 0), V(60, 40, 0), V(60, 10, 0)])]
+        moves = rotary.pocket_moves(shapes, R, rt, 2.4, -1.0, 1.0, 5.0)
+        k = (R - 1.0) / R
+        faces = [rotary._scaled(Part.Face(w), k) for w in shapes]
+        reach = [f.makeOffset2D(-rt + 0.02, 0, False, False, False) for f in faces]
+        reach = [Part.Face(r.Wires[0]) if not r.Faces else r for r in reach]
+        bad = 0
+        for a, b in zip(moves, moves[1:]):
+            if b[0] != "cut" or a[0] == "rapid":
+                continue
+            for i in range(1, 20):
+                t = i / 20.0
+                p = V(a[1] + (b[1] - a[1]) * t, (a[2] + (b[2] - a[2]) * t) * k, 0)
+                if not any(r.isInside(p, 1e-6, True) for r in reach):
+                    bad += 1
+        self.assertEqual(bad, 0)
 
     def test_contour(self):
         from cam2027.project import rotary
