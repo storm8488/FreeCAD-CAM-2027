@@ -28,6 +28,15 @@ _STATE_ICONS = {"inactive": "visibility", "todo": "calculate", "stale": "recalcu
 COL_NAME, COL_STATE, COL_TOOL, COL_TIME, COL_SHOW = range(5)
 
 
+def _compute(proj):
+    """Recalcul après une action du navigateur, derrière la fenêtre de progression et « Arrêter le calcul »
+    (comme les commandes du menu) : sans elle, l'interface restait figée sans moyen d'arrêter."""
+    from .commands import busy
+
+    with busy(tr("Computing the toolpaths..."), stoppable=proj):
+        proj.compute()
+
+
 def _warn(text):
     QtWidgets.QMessageBox.warning(FreeCADGui.getMainWindow(), "Fraiz", text)
 
@@ -897,7 +906,7 @@ class Navigator(QtWidgets.QWidget):
             return
         with undo.transaction(proj.doc, tr("Enable or disable the operation")):
             proj.set_operation_active(op, active)
-            proj.compute()
+            _compute(proj)
         self.refresh()
         self._reselect(op.Name)
 
@@ -928,7 +937,7 @@ class Navigator(QtWidgets.QWidget):
         try:
             with undo.transaction(proj.doc, tr("Move the operation")):
                 proj.move_operation_to(op, index)
-                proj.compute()
+                _compute(proj)
         except Exception as exc:
             _warn(tr_msg(exc))
         self.refresh()
@@ -940,7 +949,7 @@ class Navigator(QtWidgets.QWidget):
             return
         with undo.transaction(proj.doc, tr("Move the operation")):
             proj.move_operation(op, delta)
-            proj.compute()
+            _compute(proj)
         self.refresh()
         self._reselect(op.Name)
 
@@ -951,7 +960,7 @@ class Navigator(QtWidgets.QWidget):
         try:
             with undo.transaction(proj.doc, tr("Duplicate")):
                 new, _rec = proj.duplicate_operation(op)
-                proj.compute()
+                _compute(proj)
         except Exception as exc:
             _warn(tr_msg(exc))
             return
@@ -968,7 +977,7 @@ class Navigator(QtWidgets.QWidget):
         try:
             with undo.transaction(proj.doc, tr("Delete")):
                 proj.remove_operation(op)
-                proj.compute()
+                _compute(proj)
         except Exception as exc:
             _warn(tr_msg(exc))
         self.refresh()

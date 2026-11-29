@@ -3,6 +3,8 @@
 
 - ``n5c6-bulk-invalid`` : « Comparer et modifier », une valeur valide et une illisible, OK : le dialogue reste
   ouvert avec un message, les saisies sont gardées ; une valeur refusée par une opération : idem.
+- ``n5c6-nav-busy`` : actions du navigateur qui recalculent (case Actif, glisser-déposer, Monter, Dupliquer,
+  Supprimer) : chacune passe par la fenêtre de progression avec « Arrêter le calcul » (``commands.busy``).
 """
 
 import tempfile
@@ -68,6 +70,43 @@ def scenario_bulk_invalid(scenario):
         G.pump(0.2)
 
 
+def scenario_nav_busy(scenario):
+    from cam2027.gui import commands
+
+    proj, ops = _build(scenario, ("pocket", "pocket"))
+    p = G.panel()
+    seen = []
+    real = commands.busy
+
+    class spy(real):
+        def __init__(self, message, stoppable=None):
+            seen.append(stoppable is not None and stoppable.doc.Name == proj.doc.Name)
+            real.__init__(self, message, stoppable)
+
+    commands.busy = spy
+    try:
+        actions = (("active off", lambda: p._set_active(ops[0].Name, False)),
+                   ("active on", lambda: p._set_active(ops[0].Name, True)),
+                   ("drag", lambda: p.move_to(ops[0].Name, 1)),
+                   ("up", lambda: (G.panel().tree.setCurrentItem(G.panel().tree.topLevelItem(1)),
+                                   G.panel().move_selected(-1))),
+                   ("duplicate", lambda: (G.panel().tree.setCurrentItem(G.panel().tree.topLevelItem(0)),
+                                          G.panel().duplicate_selected())),
+                   ("delete", lambda: (G.panel().tree.setCurrentItem(G.panel().tree.topLevelItem(0)),
+                                       G.panel().delete_selected())))
+        for label, action in actions:
+            n = len(seen)
+            action()
+            G.pump(0.2)
+            if len(seen) == n or not seen[-1]:
+                G.problem(scenario, "C6 navigator %s: computed without the progress window" % label)
+        G.log("  C6 navigator: %d computations behind the progress window, messages %s" % (len(seen), G.driver.take()))
+    finally:
+        commands.busy = real
+    __import__("FreeCAD").closeDocument(proj.doc.Name)
+    G.pump(0.2)
+
+
 def _run(scenario, fn):
     try:
         fn()
@@ -82,4 +121,5 @@ def scenarios(h, files, tmp):
     G = types.SimpleNamespace(**h)
     return (
         ("n5c6-bulk-invalid", lambda: _run("n5c6-bulk-invalid", lambda: scenario_bulk_invalid("n5c6-bulk-invalid"))),
+        ("n5c6-nav-busy", lambda: _run("n5c6-nav-busy", lambda: scenario_nav_busy("n5c6-nav-busy"))),
     )
