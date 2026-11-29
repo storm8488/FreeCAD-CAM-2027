@@ -349,6 +349,81 @@ def max_engagement(moves):
     return worst
 
 
+def rapid_hits(moves, radius, kind, rt, x0, x1, res=0.25, tol=0.1):
+    """Rapides qui entrent dans la matière restante : carte radiale enlevée au fur et à mesure (coupes et plongées,
+    dans l'ordre), chaque rapide sondé avant (fraise : boule ou plate). Liste de (indice, profondeur)."""
+    import numpy as np
+    from cam2027.project import rotary
+
+    rmap = rotary.RadialMap(x0, x1, 0.0, 2.0 * math.pi, radius, res_x=res)
+
+    def entry(x, theta, rho):
+        """Rayon où la fraise (pointe à ``rho``) entre sur chaque rayon de sa fenêtre (comme ``RadialMap.cut``)."""
+        i0, i1 = np.searchsorted(rmap.xs, [x - rt, x + rt])
+        half = math.asin(min(1.0, rt / max(rho, rt))) + 1e-9
+        t = rmap.ts
+        d = (t - theta + math.pi) % (2.0 * math.pi) - math.pi
+        js = np.flatnonzero(np.abs(d) <= half)
+        if i0 >= i1 or not len(js):
+            return None
+        dx = (rmap.xs[i0:i1] - x)[:, None]
+        dd = d[js][None, :]
+        if kind == "ball":
+            cc = rho + rt
+            b = cc * np.cos(dd)
+            disc = b * b - (cc * cc + dx * dx - rt * rt)
+            r = np.where(disc >= 0, b - np.sqrt(np.maximum(disc, 0.0)), np.inf)
+        else:
+            w = np.sqrt(np.maximum(rt * rt - dx * dx, 0.0))
+            r = np.where((np.abs(dx) <= rt) & (rho * np.abs(np.tan(dd)) <= w), rho / np.cos(dd), np.inf)
+        return (slice(i0, i1), js), r
+
+    hits, prev = [], None
+    for k, m in enumerate(moves):
+        kind_m, x, y, z = m[:4]
+        if prev is not None:
+            px, py, pz = prev
+            n = max(1, int(math.ceil(max(abs(x - px), abs(y - py), abs(z - pz)) / (res / 2.0))))
+            for s in range(1, n + 1):
+                t = float(s) / n
+                qx, qy, qz = px + (x - px) * t, py + (y - py) * t, pz + (z - pz) * t
+                if qz >= 0.0:
+                    continue  # au-dessus du brut
+                e = entry(qx, (qy / radius) % (2.0 * math.pi), radius + qz)
+                if e is None:
+                    continue
+                (si, js), r = e
+                sub = rmap.r[si][:, js]
+                if kind_m == "rapid":
+                    depth = float((sub - r).max())
+                    if depth > tol:
+                        hits.append((k, round(depth, 3)))
+                        break
+                else:
+                    rmap.r[si.start:si.stop, js] = np.minimum(sub, r)
+        prev = (x, y, z)
+    return hits
+
+
+class TestLinksStayInCutMaterial(unittest.TestCase):
+    """Constat 2 : les liaisons sous le plan de sécurité ne traversent que de la matière déjà enlevée (brut enlevé
+    niveau par niveau, dans l'ordre du parcours)."""
+
+    def test_box_roughing_links(self):
+        from cam2027.project import rotary
+
+        model = _model((BOX,))
+        moves, info = rotary.rotary_moves(model, STOCK, rotary.cutter_from_spec(BALL), 3.0, 1.0, 0.5, 5.0,
+                                          step_down=2.0, leave=0.5)
+        self.assertGreater(info["levels"], 4)
+        links = [m for m in moves if m[0] == "rapid" and m[3] < 0.0]
+        self.assertGreater(len(links), 100)  # des liaisons dans le brut (déjà enlevé)
+        self.assertEqual(rapid_hits(moves, STOCK, "ball", 3.0, -34.0, 34.0), [])
+        # contrôle du contrôle : un rapide à 5 mm sous le brut intact est vu
+        self.assertTrue(rapid_hits([("rapid", 0.0, 0.0, 5.0), ("rapid", 0.0, 0.0, -5.0), ("rapid", 0.0, 30.0, -5.0)],
+                                   STOCK, "ball", 3.0, -34.0, 34.0))
+
+
 class TestAfterReview(unittest.TestCase):
     """Relecture Astra : liaisons au travers du brut laissé entre des lignes écartées, niveau d'ébauche sauté sur un
     point seul, dernière ébauche absente avec une surépaisseur, rotation sautée la pointe sur l'axe."""
