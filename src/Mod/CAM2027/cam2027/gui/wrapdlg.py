@@ -13,10 +13,14 @@ from .qt import QtWidgets
 
 def drawing_candidates(proj, selected=()):
     """Dessins proposés : objets sélectionnés à arêtes sans solide, puis vecteurs du document."""
+    from ..project.importers import is_mesh_model
+
     out = []
     for obj in list(selected) + sheetmod.vector_objects(proj.doc):
+        if obj in out or is_mesh_model(obj):  # pièce maillée : ``Shape.Edges`` de la figurine figeait 23 à 35 s
+            continue
         shape = getattr(obj, "Shape", None)
-        if shape is not None and shape.Edges and not shape.Solids and obj not in out:
+        if shape is not None and not shape.isNull() and shape.countElement("Edge") and not shape.countElement("Solid"):
             out.append(obj)
     return out
 

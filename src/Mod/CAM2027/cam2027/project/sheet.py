@@ -22,9 +22,13 @@ VECTOR_TYPES = ("Part::Feature", "Part::FeaturePython")
 
 def vector_objects(doc):
     """Objets du document portant des arêtes sans solide (vecteurs importés), hors faces générées."""
+    from .importers import is_mesh_model
+
     out = []
     for o in doc.Objects:
         if o.Name.endswith(FACE_SUFFIX) or o.Name.startswith("Clone") or o.TypeId not in VECTOR_TYPES:
+            continue
+        if is_mesh_model(o):  # surface d'un maillage importé : une pièce, pas un dessin
             continue
         if o.Name.endswith(("_Preview", "_FlatArea")):  # aperçu d'enroulement, zone de fond plat : pas des dessins
             continue

@@ -489,6 +489,12 @@ def is_mesh_surface(obj):
     return bool(getattr(obj, MESH_SURFACE_PROPERTY, False))
 
 
+def is_mesh_model(obj):
+    """Surface d'un maillage ou son clone dans le job : une pièce 3D, jamais un dessin (ses arêtes ne sont pas à
+    compter : 578 000 faces de la figurine, 0,7 s à les compter, 23 s à les lister)."""
+    return is_mesh_surface(obj) or any(is_mesh_surface(s) for s in getattr(obj, "Objects", None) or [])
+
+
 def mesh_to_solid(doc, mesh_obj, tolerance=0.05):
     """Convertit un maillage fermé en solide Part affiné ; le maillage est masqué (lent sur gros maillages)."""
     import Part
