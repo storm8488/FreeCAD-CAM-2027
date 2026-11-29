@@ -92,5 +92,73 @@ class TestNeighbourBodies(unittest.TestCase):
         self.assertGreater(min(near), 11.5)  # sommet de la calotte B à Z 12 ; à plat à Z 5 : à travers la calotte
 
 
+class _FlatSurface(object):
+    top = 0.0
+
+    def __call__(self, xs, ys):
+        import numpy
+
+        return numpy.zeros(len(xs))
+
+
+class TestProjectionFeeds(unittest.TestCase):
+    """[12] Chaque coupe projetée garde l'avance de sa commande à plat (plongée / coupe)."""
+
+    def _feeds(self, cmds):
+        from cam2027.project import projection
+
+        out = projection.projected_commands(cmds, _FlatSurface(), 0.0, sample=1.0)
+        return [(round(c.Parameters["X"], 3), round(c.Parameters["Y"], 3), round(c.Parameters["Z"], 3),
+                 c.Parameters.get("F")) for c in out if c.Name == "G1"]
+
+    def test_plunge_and_cut_feeds_kept(self):
+        import Path
+
+        cmds = [Path.Command("G0", {"X": 0.0, "Y": 0.0, "Z": 2.0}),
+                Path.Command("G1", {"X": 0.0, "Y": 0.0, "Z": -1.0, "F": 400.0}),
+                Path.Command("G1", {"X": 4.0, "Y": 0.0, "F": 1200.0}),
+                Path.Command("G1", {"Y": 4.0}),  # avance modale
+                Path.Command("G0", {"Z": 2.0}),
+                Path.Command("G0", {"X": 0.0, "Y": 4.0}),
+                Path.Command("G1", {"Z": -1.0, "F": 400.0})]
+        g1 = self._feeds(cmds)
+        plunges = [q for q in g1 if q[0] == 0.0 and q[1] in (0.0, 4.0)]
+        sides = [q for q in g1 if q not in plunges]
+        self.assertTrue(plunges and sides)
+        self.assertEqual({q[3] for q in plunges}, {400.0})
+        self.assertEqual({q[3] for q in sides}, {1200.0})
+
+
+class TestSurfaceHeightsReuse(unittest.TestCase):
+    """[15] Un seul arbre de triangles par ``SurfaceHeights`` (plusieurs appels) : mêmes hauteurs qu'à neuf."""
+
+    def test_same_heights_and_one_tree(self):
+        import numpy
+        from cam2027.project import projection
+
+        dome = Part.makeSphere(10, V(0, 0, 0)).common(Part.makeBox(30, 30, 20, V(-15, -15, 0)))
+        rng = numpy.random.RandomState(3)
+        calls = [rng.uniform(-12, 12, (n, 2)) for n in (50, 7, 30, 1, 64)]
+        reused = projection.SurfaceHeights([dome], deflection=0.05)
+        first = None
+        saved = projection.REUSE_POINTS
+        try:
+            for limit in (10 ** 6, 40):  # sans remise à neuf, puis avec
+                projection.REUSE_POINTS = limit
+                reused = projection.SurfaceHeights([dome], deflection=0.05)
+                for pts in calls:
+                    got = reused(pts[:, 0], pts[:, 1])
+                    ref = projection.SurfaceHeights([dome], deflection=0.05)(pts[:, 0], pts[:, 1])
+                    self.assertEqual(len(got), len(pts))
+                    numpy.testing.assert_array_equal(numpy.isnan(got), numpy.isnan(ref))
+                    ok = ~numpy.isnan(ref)
+                    numpy.testing.assert_allclose(got[ok], ref[ok], atol=1e-9)
+                    if limit == 10 ** 6:
+                        first = reused._bdc if first is None else first
+                        self.assertIs(reused._bdc, first)  # arbre construit une fois
+        finally:
+            projection.REUSE_POINTS = saved
+
+
 if __name__ == "__main__":
     unittest.main()
