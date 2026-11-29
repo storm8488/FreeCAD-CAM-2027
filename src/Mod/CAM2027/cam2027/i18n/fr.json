@@ -2153,5 +2153,8 @@
   "Changes (written in the page, saved by Apply):": "Changements (écrits dans la page, enregistrés par Appliquer) :",
   "Open a GRBL $$ readout": "Ouvrir un relevé GRBL $$",
   "Text files": "Fichiers texte",
-  "Cannot read {path}: {error}": "Impossible de lire {path} : {error}"
+  "Cannot read {path}: {error}": "Impossible de lire {path} : {error}",
+  "Fit the size to the stock": "Ajuster la taille au brut",
+  "Scale the model, proportions kept, so that it fills the stock without sticking out": "Agrandit ou réduit le modèle, proportions gardées, pour qu'il remplisse le brut sans dépasser",
+  "The model cannot fit in the stock.": "Le modèle ne peut pas tenir dans le brut."
 }

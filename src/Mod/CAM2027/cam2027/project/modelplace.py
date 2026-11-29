@@ -502,6 +502,66 @@ def best_fit(box, points, cyl, spec, discard=False, facets=None):
     return best[1]
 
 
+def fit_size(box, points, spec, stock, cyl=None, discard=False, rel=1e-6, facets=None):
+    """Plus grande échelle uniforme (multipliant l'échelle courante, proportions gardées) qui fait tenir le
+    modèle dans le brut, pose et centrage courants, profondeur automatique (dessus affleurant, ou centré sur
+    l'axe d'un brut rond). Agrandit un modèle trop petit comme il réduit un modèle trop grand. ``points`` :
+    sommets du modèle dans le fichier (numpy, n x 3, ou None : boîte seule) ; ``cyl`` : brut rond ou None ;
+    ``discard`` : ce qui est sous le plan zéro ne compte pas (avec ``points`` : les points gardés et le bord
+    coupé, ``facets`` : triangles, comme le texte de dépassement de la page). Retourne ``{"scale", "factor"}`` ou None si rien
+    ne tient (tout rejeté sous le plan zéro)."""
+    import numpy
+
+    pts = numpy.asarray(points, dtype=float).reshape(-1, 3) if points is not None else None
+    base = tuple(float(s) for s in spec.get("scale", (1.0, 1.0, 1.0)))
+    spec = dict(spec, depth=None)
+    spec.pop("size", None)
+
+    def fits(k):
+        trial = dict(spec, scale=tuple(s * k for s in base))
+        m, info = placement_matrix(box, trial, stock)
+        b = info["box"]
+        placed = None
+        if pts is not None:
+            a = m.A
+            rot = numpy.array([[a[0], a[1], a[2]], [a[4], a[5], a[6]], [a[8], a[9], a[10]]])
+            placed = pts.dot(rot.T) + numpy.array((a[3], a[7], a[11]))
+        if discard:
+            if placed is not None:
+                placed = kept_points(placed, facets, info["zero_z"])
+                b = kept_box(placed)
+                if b is None:
+                    return False
+            else:
+                if b.ZMax < info["zero_z"] - 1e-9:
+                    return False
+                b = FreeCAD.BoundBox(b.XMin, b.YMin, max(b.ZMin, info["zero_z"]), b.XMax, b.YMax, b.ZMax)
+        if cyl is None:
+            return sum(overflow(b, stock).values()) <= 1e-6
+        return sum(overflow_round(b, placed, cyl).values()) <= 1e-6
+
+    lo, hi = 1.0, 1.0
+    if fits(1.0):
+        while fits(hi * 2.0):
+            hi *= 2.0
+            if hi > 1e6:
+                return None
+        lo, hi = hi, hi * 2.0
+    else:
+        while not fits(lo / 2.0):
+            lo /= 2.0
+            if lo < 1e-9:
+                return None
+        lo, hi = lo / 2.0, lo
+    while hi / lo > 1.0 + rel:  # bissection géométrique : ``lo`` tient toujours
+        mid = (lo * hi) ** 0.5
+        if fits(mid):
+            lo = mid
+        else:
+            hi = mid
+    return {"scale": tuple(s * lo for s in base), "factor": lo}
+
+
 def overflow_mesh_round(mesh, cyl, tol=1e-6, levels=6):
     """Parties d'un maillage placé hors du brut rond (autour de l'axe ou au-delà d'un bout) : ce qui est montré
     en rouge. Un triangle aux trois sommets dedans est dedans (le cylindre est convexe) ; les autres (un grand
