@@ -2211,5 +2211,6 @@
   "The round stock turns with A while the tool follows the program (X, Y, Z and A together, as on the machine). Same material removal as the 4-axis material check.": "Le brut rond tourne selon A pendant que la fraise suit le programme (X, Y, Z et A ensemble, comme sur la machine). Même enlèvement de matière que le contrôle matière 4 axes.",
   "computing the material...": "calcul de la matière...",
   "{pct} % of the program, {fps} images/s": "{pct} % du programme, {fps} images/s",
-  "×1: about the machine time at 1500 mm/min (rapids 5 times faster)": "×1 : environ le temps machine à 1500 mm/min (rapides 5 fois plus vite)"
+  "×1: about the machine time at 1500 mm/min (rapids 5 times faster)": "×1 : environ le temps machine à 1500 mm/min (rapides 5 fois plus vite)",
+  "Approximation: {op} ({why})": "Approximation : {op} ({why})"
 }

@@ -157,10 +157,11 @@ class RadialStock(object):
 
     # -- mouvements ---------------------------------------------------------------------------------------------
 
-    def sweep_states(self, states, profile, tolerance=0.02):
+    def sweep_states(self, states, profile, tolerance=0.02, resume=False):
         """Balaye une suite d'états machine ``(rapide, (X, dy, h, φ))`` (le premier fixe la position), interpolés
         linéairement comme la machine (X, Y, Z, A ensemble). Retourne le nombre de rapides dans la matière (comptés
-        aussi dans ``rapid_hits``)."""
+        aussi dans ``rapid_hits``). ``resume`` : le premier état est la fin d'un balayage précédent, déjà coupé
+        (suite par tranches : le recouper abaisserait des cellules en plus)."""
         step = min(self.res_x, self.res_t * self.radius) / 2.0
         R = self.radius
         hits = 0
@@ -169,7 +170,7 @@ class RadialStock(object):
         for rapid, s in states:
             if prev is None:
                 prev = s
-                if self.cut(s[0], s[1], s[2], s[3], profile, rapid, tolerance):
+                if not resume and self.cut(s[0], s[1], s[2], s[3], profile, rapid, tolerance):
                     hits += 1
                     self.rapid_hits += 1
                 continue

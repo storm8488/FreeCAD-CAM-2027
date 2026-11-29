@@ -102,7 +102,7 @@ class RotaryScene(object):
         idx = []
         last = (mx - 1) * self.cols
         for j in range(self.cols - 1):
-            idx += [c0, j + 1, j, -1, c1, last + j, last + j + 1, -1]
+            idx += [c0, j, j + 1, -1, c1, last + j + 1, last + j, -1]  # normales vers l'extérieur (-X, +X)
         caps.coordIndex.setValues(0, len(idx), idx)
         stock.addChild(caps)
         self.coords.point.set1Value(c0, xs[0], cy, cz)
@@ -241,6 +241,8 @@ class RotarySimulationPage(Page):
         self.worst = 0.0
         self._closed = False
         self._ticking = False
+        self.requests = 0
+        self._stock_at = None
         body = self.scrolled_body()
         lay = QtWidgets.QVBoxLayout(body)
         lay.setContentsMargins(10, 8, 10, 8)
@@ -283,6 +285,7 @@ class RotarySimulationPage(Page):
         theme.set_role(self.status, "muted")
         lay.addWidget(self.status)
         notes = [tr("Not simulated: {op} ({why})", op=label, why=tr_msg(why)) for label, why in player.skipped]
+        notes += [tr("Approximation: {op} ({why})", op=label, why=tr_msg(why)) for label, why in player.approximations]
         if notes:
             skipped = QtWidgets.QLabel("\n".join(notes))
             skipped.setWordWrap(True)
@@ -308,19 +311,25 @@ class RotarySimulationPage(Page):
                 self.goal = self.shown
         else:
             if self.shown >= self.player.length:  # au bout : relance du début
-                self.goal, self.seeking = 0.0, True
+                self._request(0.0)
             self.playing = True
             self.last = time.perf_counter()
         self.play_button.setText(tr("Pause") if self.playing else tr("Play"))
 
     def go_to_end(self):
-        self.goal, self.seeking = self.player.length, True
+        self._request(self.player.length)
 
     def _slider_moved(self, value):
         if getattr(self, "_setting", False):
             return
-        self.goal = self.player.length * value / float(SLIDER_STEPS)
-        self.seeking = True
+        length = self.player.length
+        self._request(length if value >= SLIDER_STEPS else length * value / float(SLIDER_STEPS))
+
+    def _request(self, goal):
+        """Cible posée par l'utilisateur (barre, fin, relance) ; numérotée : une cible posée pendant un balayage
+        (rendu de main) n'est pas prise pour atteinte par ce balayage."""
+        self.goal, self.seeking = goal, True
+        self.requests += 1
 
     # -- horloge ------------------------------------------------------------------------------------------------
 
@@ -329,6 +338,9 @@ class RotarySimulationPage(Page):
         suit l'abscisse réellement calculée."""
         if self._closed or self._ticking:  # appel venu du rendu de main pendant un balayage
             return
+        if not _alive(self.doc):  # document fermé pendant la simulation
+            self.reject()
+            return
         p = self.player
         now = time.perf_counter()
         dt, self.last = min(now - self.last, 0.25), now
@@ -336,6 +348,7 @@ class RotarySimulationPage(Page):
         if self.playing and not self.seeking and not self.slider.isSliderDown():
             self.goal = p.length if speed is None else min(p.length, self.goal + speed * dt)
         target = p.index_at(self.goal)
+        request = self.requests
         if self.playing or self.seeking:  # en pause : rien ne bouge
             p.seek(target)
             self._ticking = True
@@ -347,6 +360,8 @@ class RotarySimulationPage(Page):
                 self._ticking = False
             if self._closed:
                 return
+            if self.requests != request:  # nouvelle cible pendant le balayage : la prochaine image la suit
+                target = p.count + 1
         else:
             target = min(target, p.done)
         if p.done >= target:
@@ -378,7 +393,9 @@ class RotarySimulationPage(Page):
         label, profile = p.operation(i)
         if self.scene is not None:
             self.scene.place(pose, profile if profile is not None else self._last_profile(i), bool(p.rapid[i]))
-            self.scene.refresh_stock()
+            if self._stock_at != (p.done, p.seeks):
+                self._stock_at = (p.done, p.seeks)
+                self.scene.refresh_stock()
         o = p.op_at(i)
         self.where.setText(tr("Operation {n}/{m}: {op} - command {c}", n=o + 1, m=len(p.ops), op=label,
                               c=p.command_number(i) + 1))
@@ -413,22 +430,38 @@ class RotarySimulationPage(Page):
         self.hidden = []
 
 
+def _alive(doc):
+    """Faux si le document a été fermé (objet FreeCAD détruit)."""
+    if doc is None:
+        return True
+    try:
+        import FreeCAD
+
+        return FreeCAD.listDocuments().get(doc.Name) is doc
+    except Exception:
+        return False
+
+
 def _hide_document(doc):
-    """Masque les objets visibles du document pendant la simulation (pièce, brut, parcours) ; leurs noms."""
-    names = []
-    for obj in getattr(doc, "Objects", []):
-        vo = getattr(obj, "ViewObject", None)
-        if vo is not None and getattr(vo, "Visibility", False):
-            vo.Visibility = False
-            names.append(obj.Name)
-    return names
+    """Masque les objets du document pendant la simulation (pièce, brut, parcours) ; retourne la visibilité de
+    chacun, relevée avant tout changement (un groupe masqué ou montré entraîne ses enfants)."""
+    seen = [(obj.Name, obj.ViewObject.Visibility) for obj in getattr(doc, "Objects", [])
+            if getattr(obj, "ViewObject", None) is not None]
+    for name, visible in seen:
+        if visible:
+            doc.getObject(name).ViewObject.Visibility = False
+    return seen
 
 
-def _restore_document(doc, names):
-    for name in names:
-        obj = doc.getObject(name) if doc is not None else None
-        if obj is not None and obj.ViewObject is not None:
-            obj.ViewObject.Visibility = True
+def _restore_document(doc, seen):
+    """Visibilités d'avant la simulation, dans l'ordre du document, visibles comme masquées ; rien si le document
+    est fermé."""
+    if not seen or not _alive(doc):
+        return
+    for name, visible in seen:
+        obj = doc.getObject(name)
+        if obj is not None and obj.ViewObject is not None and obj.ViewObject.Visibility != visible:
+            obj.ViewObject.Visibility = visible
 
 
 def open_rotary_simulation(proj):
@@ -444,6 +477,9 @@ def open_rotary_simulation(proj):
     if not proj.has_job or not proj.operations():
         _warn(tr("No operation to simulate."))
         return None
+    current = shell.inspector().page
+    if isinstance(current, RotarySimulationPage):  # simulation déjà ouverte : fermée d'abord (objets rendus)
+        shell.inspector().close_page()
     if getattr(proj.job.Stock, "Radius", None) is None:
         _warn(tr("The 4-axis simulation needs a round stock (Stock and fixture)."))
         return None

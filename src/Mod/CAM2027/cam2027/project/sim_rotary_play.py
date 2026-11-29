@@ -72,7 +72,8 @@ class RotaryPlayer(object):
         self.limit = max(1, int(max_bytes // max(per, 1)))  # instantanés gardés au plus
         keep = max(1, min(int(snapshots or 1), self.limit))
         self.marks = sorted({int(k * n // keep) for k in range(keep)})
-        self.work = 0.0  # secondes de balayage cumulées
+        self.work = 0.0  # secondes de balayage cumulées jusqu'à l'état ``done`` (reprises par un instantané)
+        self.seeks = 0  # instantanés repris (la carte a changé sans balayage)
         self.snapshots = {}  # état -> (r, deep, rapides, premier rapide, travail cumulé)
         self._store()
 
@@ -98,10 +99,14 @@ class RotaryPlayer(object):
         self.snapshots[self.done] = (st.r.copy(), st.deep.copy(), st.rapid_hits, st.rapid_hit_at, self.work)
         self._last_snap = self.work
         while len(self.snapshots) > self.limit and len(self.snapshots) > 1:
-            # mémoire pleine : retire l'instantané (jamais le premier) dont l'absence coûte le moins de rebalayage
+            # mémoire pleine : retire l'instantané (ni le premier ni le dernier) dont l'absence coûte le moins de
+            # rebalayage ; deux seulement : le plus ancien après le premier
             keys = sorted(self.snapshots)
+            if len(keys) < 3:
+                del self.snapshots[keys[-1]]
+                continue
             work = [self.snapshots[k][4] for k in keys]
-            gaps = [(work[i + 1] if i + 1 < len(keys) else self.work) - work[i - 1] for i in range(1, len(keys))]
+            gaps = [work[i + 1] - work[i - 1] for i in range(1, len(keys) - 1)]
             del self.snapshots[keys[1 + gaps.index(min(gaps))]]
 
     def seek(self, target):
@@ -112,7 +117,9 @@ class RotaryPlayer(object):
         k = max(m for m in self.snapshots if m <= target)
         if target >= self.done and k <= self.done:
             return
-        r, deep, hits, at, _work = self.snapshots[k]
+        r, deep, hits, at, self.work = self.snapshots[k]
+        self.seeks += 1
+        self._last_snap = self.work
         np.copyto(self.stock.r, r)
         np.copyto(self.stock.deep, deep)
         self.stock.rapid_hits, self.stock.rapid_hit_at = hits, at
@@ -137,11 +144,12 @@ class RotaryPlayer(object):
             m = bisect.bisect_right(self.marks, self.done)
             j = min(target, end, self.marks[m] if m < len(self.marks) else self.count, self.done + self._chunk)
             if profile is not None:
-                a = self.done - 1 if self.done > start else self.done  # le segment qui arrive au premier état
+                resume = self.done > start  # repart du dernier état balayé, sans le recouper
+                a = self.done - 1 if resume else self.done
                 rows = self.P[a:j].tolist()
                 states = list(zip(self.rapid[a:j].tolist(), map(tuple, rows)))
                 t = time.perf_counter()
-                self.stock.sweep_states(states, profile, self.tolerance)
+                self.stock.sweep_states(states, profile, self.tolerance, resume=resume)
                 dt = time.perf_counter() - t
                 self.work += dt
                 if budget is not None:  # tranche d'environ 1/8 du budget
@@ -164,7 +172,7 @@ class RotaryPlayer(object):
 
     def pose(self, d):
         """``((X, dy, h, φ), i)`` : fraise à l'abscisse ``d`` (interpolée entre deux états, comme la machine) ;
-        ``i`` : dernier état atteint."""
+        ``i`` : état vers lequel elle va (commande en cours)."""
         k = self.index_at(d)
         if k <= 0:
             return self._clip(self.P[0]), 0
@@ -172,8 +180,9 @@ class RotaryPlayer(object):
             return self._clip(self.P[-1]), self.count - 1
         d0, d1 = self.distance[k - 1], self.distance[k]
         f = 0.0 if d1 <= d0 else (d - d0) / (d1 - d0)
-        p = self.P[k - 1] + (self.P[k] - self.P[k - 1]) * min(1.0, max(0.0, f))
-        return self._clip(p), k - 1
+        a, b = self._clip(self.P[k - 1]), self._clip(self.P[k])  # mêmes bouts que l'abscisse
+        f = min(1.0, max(0.0, f))
+        return tuple(u + (v - u) * f for u, v in zip(a, b)), k
 
     def _clip(self, p):
         x, dy, h, phi = (float(v) for v in p)

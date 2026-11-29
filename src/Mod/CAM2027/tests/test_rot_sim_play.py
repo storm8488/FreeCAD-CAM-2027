@@ -66,6 +66,22 @@ class TestRotaryPlayer(unittest.TestCase):
         self.assertSameStock(p.stock, _reference(ops))
         self.assertLess(p.stock.r.min(), 9.0)  # la matière est bien enlevée
 
+    def test_chunk_seed_not_cut_twice(self):
+        """Relecture d'Astra : la tranche suivante repart du dernier état sans le recouper (une plongée puis une
+        remontée de fraise plate, recoupées au point de reprise, abaissaient des cellules en plus)."""
+        from cam2027.project import sim, sim_rotary, sim_rotary_play
+
+        flat = sim.ToolProfile("flat", 3.0)
+        path = [(True, (10.0, 0.4, 15.0, 0.0)), (False, (10.0, 0.4, 7.5, 0.0)), (False, (10.0, 0.4, 2.4, 0.0)),
+                (False, (10.0, 0.4, 7.5, 0.0)), (False, (11.3, -0.7, 2.4, 0.2)), (False, (10.0, 0.4, 7.5, 0.0))]
+        ref = sim_rotary.RadialStock(0.0, 20.0, 10.0, res=0.5)
+        ref.sweep_states(path, flat)
+        p = sim_rotary_play.RotaryPlayer(sim_rotary.RadialStock(0.0, 20.0, 10.0, res=0.5),
+                                         [("Plunge", flat, path, None)], (0.0, 0.0), 1)
+        for k in range(1, p.count + 1):
+            p.advance(k)
+        self.assertSameStock(p.stock, ref)
+
     def test_seek_back_uses_snapshots(self):
         """Recul : repart de l'instantané le plus proche puis rebalaye ; même carte qu'une avance directe."""
         import numpy as np
@@ -245,6 +261,36 @@ class TestRotarySimulationPage(unittest.TestCase):
         self.assertFalse(page.playing)
         page.close_simulation()
         self.assertFalse(page.timer.isActive())
+
+    def test_target_set_during_a_sweep(self):
+        """Relecture d'Astra : une cible posée pendant un balayage (rendu de main) n'est pas prise pour atteinte ;
+        en pause, la fraise reste où la matière est calculée."""
+        from cam2027.gui import rotarysim
+        from cam2027.project import sim_rotary_play
+
+        stock, ops = _synthetic()
+        player = sim_rotary_play.RotaryPlayer(stock, ops, (0.0, 0.0), 1)
+        page = rotarysim.RotarySimulationPage(player, view=None)
+        self.addCleanup(page.close_simulation)
+        page.slider.setValue(2)
+        real = player.advance
+
+        def advance(target, budget=None):
+            done = real(target, budget)
+            if not getattr(page, "_moved", False):
+                page._moved = True
+                page.go_to_end()  # clic pendant le balayage
+            return done
+        player.advance = advance
+        page.tick()
+        self.assertTrue(page.seeking)
+        self.assertLess(player.done, player.count)
+        self.assertLessEqual(page.shown, player.distance[max(0, player.done - 1)] + 1e-9)
+        for _ in range(100):
+            page.tick()
+        self.assertEqual(player.done, player.count)
+        self.assertFalse(page.seeking)
+        self.assertEqual(page.shown, player.length)
 
 
 if __name__ == "__main__":

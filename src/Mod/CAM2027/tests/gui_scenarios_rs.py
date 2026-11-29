@@ -154,8 +154,9 @@ def scenario_small(scenario):
         _loop(0.2)
     proj.material_check()  # même pas de grille que la simulation (réglage du projet)
     ref = proj.last_rotary
-    if ref.r.shape == page.player.stock.r.shape and not (np.array_equal(ref.r, page.player.stock.r)
-                                                          and np.array_equal(ref.deep, page.player.stock.deep)):
+    if page.player.done != page.player.count:
+        G.problem(scenario, "go to the end did not finish (%d / %d)" % (page.player.done, page.player.count))
+    elif not (np.array_equal(ref.r, page.player.stock.r) and np.array_equal(ref.deep, page.player.stock.deep)):
         G.problem(scenario, "final map differs from the 4-axis material check")
     page.slider.setValue(page.slider.maximum() // 4)  # recul
     G.pump(1.0)
