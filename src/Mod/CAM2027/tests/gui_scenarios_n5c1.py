@@ -106,7 +106,9 @@ def scenario_red_round_fast(scenario, files, tmp):
         G.problem(scenario, "C1 red: the import page did not reach the Position step")
     elif seen["update"] > C1_RED_SECONDS or any(c > C1_RED_SECONDS for c in seen["calls"]):
         G.problem(scenario, "C1 red: red overflow too slow (%.2f s, limit %.1f s)" % (seen["update"], C1_RED_SECONDS))
-    if not seen.get("red"):
+    if not seen.get("calls"):
+        G.problem(scenario, "C1 red: the red overflow was not computed")
+    if not seen.get("red", 0) > 0:
         G.problem(scenario, "C1 red: the corners outside the round stock are not shown in red")
     FreeCAD.closeDocument(proj.doc.Name)
     G.pump(0.3)

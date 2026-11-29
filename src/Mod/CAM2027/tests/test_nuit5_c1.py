@@ -94,7 +94,22 @@ class TestRoundOverflowRed(unittest.TestCase):
         mesh = _grid(120.0, 10.0)
         red = self.mp.overflow_mesh_round(mesh, self.cyl, cap=2000)
         self.assertLess(red.CountFacets, 2000 * 4)
-        self.assertAlmostEqual(red.Area, 11400.0, delta=0.05 * 11400.0)
+        # ceux qui traversent la paroi restent rouges entiers : un peu trop de rouge, jamais du rouge caché
+        self.assertGreaterEqual(red.Area, 11400.0 - 1e-6)
+        self.assertLess(red.Area, 11400.0 * 1.15)
+
+    def test_cap_hides_nothing(self):
+        """Relecture Astra : au plafond, de fines bandes à cheval sur la paroi dont le centre est dedans
+        disparaissaient du rouge."""
+        import Mesh
+
+        cyl = {"base": V(0, 0, 0), "axis": V(0, 0, 1), "radius": 10.0, "length": 100.0}
+        strips = []
+        for k in range(200):
+            z0, z1 = k * 0.5, k * 0.5 + 0.5
+            strips.append([V(8, 0, z0), V(10.8, 0, z0), V(10.8, 0, z1)])
+        red = self.mp.overflow_mesh_round(Mesh.Mesh(strips), cyl, cap=10)
+        self.assertGreater(red.CountFacets, 0)
 
 
 class TestPreviewIndices(unittest.TestCase):
@@ -167,6 +182,35 @@ class TestEverythingBelowZero(unittest.TestCase):
         path = os.path.join(self.tmp, "box_below.step")
         Part.makeBox(20, 20, 10, V(0, 0, -10)).exportStep(path)
         self._check_nothing_left(self._import(path))
+
+    def test_open_stl_top_face_on_the_plane(self):
+        """Maillage ouvert de Z -10 à 0 : la coupe garde le dessus (dans le plan), rien au-dessus."""
+        import Mesh
+
+        pts, tris = Part.makeBox(20, 20, 10, V(0, 0, -10)).tessellate(0.1)
+        path = os.path.join(self.tmp, "open_below.stl")
+        Mesh.Mesh([[pts[a], pts[b], pts[c]] for a, b, c in tris][2:]).write(path)
+        self._check_nothing_left(self._import(path))
+
+    def test_unrelated_mesh_kept(self):
+        """Relecture Astra : un maillage « Panel » du projet était supprimé avec « Panel_solid » vidé."""
+        import Mesh
+
+        panel = self.doc.addObject("Mesh::Feature", "Panel")
+        panel.Mesh = Mesh.createBox(5, 5, 5)
+        pts, tris = Part.makeBox(20, 20, 10, V(0, 0, -10)).tessellate(0.1)
+        path = os.path.join(self.tmp, "Panel_solid.stl")
+        Mesh.Mesh([[pts[a], pts[b], pts[c]] for a, b, c in tris][2:]).write(path)
+        self._import(path)
+        self.assertIsNotNone(self.doc.getObject("Panel"))
+
+    def test_part_of_an_assembly_below(self):
+        """Relecture Astra : une pièce sous le plan, une autre au-dessus : pas « tout le modèle »."""
+        path = os.path.join(self.tmp, "two.step")
+        Part.makeCompound([Part.makeBox(10, 10, 10, V(0, 0, -10)), Part.makeBox(10, 10, 10, V(20, 0, 0))]).exportStep(path)
+        res = self._import(path)
+        self.assertFalse(any("below the zero plane" in str(w) for w in res.warnings), [str(w) for w in res.warnings])
+        self.assertTrue(any(not o.Shape.isNull() for o in res.objects if o.isDerivedFrom("Part::Feature")))
 
     def test_half_above_is_kept(self):
         path = os.path.join(self.tmp, "box_half.step")
@@ -257,8 +301,14 @@ class TestSurfaceSavedOnce(unittest.TestCase):
         proj.create_job([surface], stock={"kind": "box", "length": 30.0, "width": 30.0, "height": 15.0,
                                           "origin": [-15.0, -15.0, -1.0]})
         clone = proj.surface_models()[0]
+        clone.Placement = FreeCAD.Placement(V(5, 0, 0), FreeCAD.Rotation())  # clone déplacé (relecture Astra)
+        proj.doc.recompute()
+        placement = clone.Placement
         faces, area = clone.Shape.countElement("Face"), clone.Shape.Area
         self.assertGreater(faces, 0)
+        from cam2027.project import importers
+
+        side_b = importers.surface_clone(surface).Name  # clone d'un autre job, comme la face B
         path = os.path.join(self.tmp, "c1save.FCStd")
         proj.save(path)
         names = [i.filename for i in zipfile.ZipFile(path).infolist()]
@@ -271,6 +321,9 @@ class TestSurfaceSavedOnce(unittest.TestCase):
         self.assertEqual(clone.Shape.countElement("Face"), faces)
         self.assertAlmostEqual(clone.Shape.Area, area, places=6)
         self.assertNotIn("Touched", clone.State)
+        self.assertTrue(clone.Placement.isSame(placement, 1e-9), (clone.Placement, placement))
+        other = again.doc.getObject(side_b)
+        self.assertEqual(other.Shape.countElement("Face"), faces)  # autre job (face B) : remis aussi
         again.save()  # toujours une seule copie après un nouvel enregistrement
         names = [i.filename for i in zipfile.ZipFile(path).infolist()]
         self.assertFalse([n for n in names if n.startswith(clone.Name + ".")], names)

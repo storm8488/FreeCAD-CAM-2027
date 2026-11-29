@@ -115,10 +115,12 @@ class Project(object):
         return proj
 
     def light_surface_clones(self):
-        """Clones de surfaces de maillage du job : forme non enregistrée, remise si elle manque
-        (``importers.light_surface_clone``)."""
-        for clone in self.surface_models():
-            importers.light_surface_clone(clone)
+        """Clones de surfaces de maillage de tous les jobs (face B d'un projet double face comprise) : forme non
+        enregistrée, remise si elle manque (``importers.light_surface_clone``)."""
+        for o in self.doc.Objects:
+            if getattr(o, "PathResource", None) == "Model" and any(
+                    importers.is_mesh_surface(s) for s in getattr(o, "Objects", None) or []):
+                importers.light_surface_clone(o)
 
     def install_patches(self):
         """Correctifs Fraiz des stratégies FreeCAD du projet (``operations.strategy_module``, chacun posé une fois).

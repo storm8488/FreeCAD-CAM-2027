@@ -588,8 +588,8 @@ def overflow_mesh_round(mesh, cyl, tol=1e-6, levels=6, cap=200000):
     en rouge. Un triangle aux trois sommets dedans est dedans (le cylindre est convexe) ; un triangle sûrement
     dehors (au-delà d'un même bout, ou loin de l'axe sur toute sa surface) est gardé entier ; seuls ceux qui
     traversent la paroi sont découpés en quatre, jusqu'à ``levels`` fois (côtés < rayon / 40), puis gardés si
-    leur centre est dehors. [C1] Au-delà de ``cap`` triangles, le découpage s'arrête (le centre décide) : vu
-    avant, 1,8 million de triangles rouges et 24 s d'interface figée sur la figurine."""
+    leur centre est dehors. [C1] Au-delà de ``cap`` triangles, le découpage s'arrête et ceux qui traversent
+    restent rouges entiers (vu avant : 1,8 million de triangles rouges et 24 s d'interface figée, figurine)."""
     import Mesh
     import numpy
 
@@ -621,8 +621,10 @@ def overflow_mesh_round(mesh, cyl, tol=1e-6, levels=6, cap=200000):
         if not len(tris):
             break
         longest = numpy.max(numpy.linalg.norm(tris - numpy.roll(tris, 1, axis=1), axis=2), axis=1)
-        last = level == levels or sum(len(k) for k in keep) + 4 * len(tris) > cap
-        small = numpy.ones(len(tris), dtype=bool) if last else longest <= limit
+        if level < levels and sum(len(k) for k in keep) + 4 * len(tris) > cap:
+            keep.append(tris)  # plafond : ceux qui traversent la paroi restent rouges entiers (rien de caché)
+            break
+        small = numpy.ones(len(tris), dtype=bool) if level == levels else longest <= limit
         done = tris[small]
         keep.append(done[where(done.mean(axis=1))[0]])  # assez petit : le centre décide
         tris = tris[~small]
