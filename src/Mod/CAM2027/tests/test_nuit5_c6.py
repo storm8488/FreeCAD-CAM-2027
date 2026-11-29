@@ -47,5 +47,26 @@ class BomTest(unittest.TestCase):
         self.assertEqual(_read_json(path), {"data": []})
 
 
+class BulkParseTest(unittest.TestCase):
+    """Constat 43 : un nombre suivi de lettres, ou un entier à décimales, est refusé au lieu d'être tronqué."""
+
+    def test_rejected(self):
+        from cam2027.project.bulkedit import parse
+        for kind, text in (("int", "2.7"), ("float", "0.5abc"), ("float", "3 mm"), ("percent", "50abc"),
+                           ("int", "3x")):
+            with self.assertRaises(ValueError, msg="%s %r" % (kind, text)):
+                parse(kind, text)
+
+    def test_accepted(self):
+        from cam2027.project.bulkedit import parse
+        self.assertEqual(parse("int", "3"), 3)
+        self.assertEqual(parse("int", "3.0"), 3)
+        self.assertIsInstance(parse("int", "3.0"), int)
+        self.assertEqual(parse("float", "0,5"), 0.5)
+        self.assertEqual(parse("float", "-1e-2"), -0.01)
+        self.assertEqual(parse("percent", "40 %"), 40)
+        self.assertEqual(parse("length", "3 mm"), 3.0)
+
+
 if __name__ == "__main__":
     unittest.main()

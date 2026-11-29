@@ -84,14 +84,17 @@ def parse(kind, text, choices=()):
     if kind == "angle":
         return units.to_deg(text)
     if kind == "percent":
-        value = units.to_float(text.replace("%", "").strip())
+        value = units.to_float(text.replace("%", "").strip(), strict=True)
         if not 0 <= value <= 100:
             raise ValueError(text)
         return int(round(value))
     if kind == "float":
-        return units.to_float(text)
+        return units.to_float(text, strict=True)
     if kind == "int":
-        return int(units.to_float(text))
+        value = units.to_float(text, strict=True)
+        if abs(value - round(value)) > 1e-9:
+            raise ValueError(text)
+        return int(round(value))
     return text
 
 

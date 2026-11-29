@@ -82,12 +82,12 @@ def to_deg(value):
     return _parse(value, _ANGLE_FACTORS, "angle")
 
 
-def to_float(value):
-    """Nombre sans unité (dents, coefficients)."""
+def to_float(value, strict=False):
+    """Nombre sans unité (dents, coefficients) ; ``strict`` : ValueError si des lettres suivent le nombre."""
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return float(value)
     m = _NUMBER.match(str(value))
-    if not m:
+    if not m or (strict and m.group(2)):
         raise ValueError("nombre illisible %r" % (value,))
     return float(m.group(1).replace(",", "."))
 
