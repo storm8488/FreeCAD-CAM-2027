@@ -1207,7 +1207,8 @@ class ToolLibraryWindow(QtWidgets.QDialog):
         fits = tool is not None and (self.field is None or not _is_alive(self.field) or self.field.fits(tool))
         self.choose_button.setEnabled(bool(fits and tool.presets))
         if tool is not None and self.is_picking() and not fits:
-            self.message.setText(tr("This tool does not suit the strategy of the operation."))
+            why = getattr(self.field, "reject_reason", None)
+            self.message.setText((why and why(tool)) or tr("This tool does not suit the strategy of the operation."))
         elif tool is not None and not tool.presets:
             self.message.setText(tr("This tool has no cutting preset: add one in the Cutting data tab."))
         else:

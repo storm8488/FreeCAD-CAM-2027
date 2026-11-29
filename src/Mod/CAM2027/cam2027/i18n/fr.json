@@ -2166,5 +2166,7 @@
   "two-sided: side B was turned over about the centre of an older stock": "recto-verso : la face B a été retournée autour du centre d'un ancien brut",
   "two-sided: the dowel holes are no longer on the flip axis (stock changed): add the dowel pins again": "recto-verso : les trous de goujons ne sont plus sur l'axe de retournement (brut changé) : ajoutez de nouveau les goujons",
   "{what}: the final depth ({f} mm) is above the start depth ({s} mm)": "{what} : la profondeur finale ({f} mm) est au-dessus de la profondeur de départ ({s} mm)",
-  "{file}: the whole model is below the zero plane, nothing was kept (uncheck “Discard what is below the zero plane”)": "{file} : tout le modèle est sous le plan zéro, rien n'a été gardé (décochez « Rejeter ce qui est sous le plan zéro »)"
+  "{file}: the whole model is below the zero plane, nothing was kept (uncheck “Discard what is below the zero plane”)": "{file} : tout le modèle est sous le plan zéro, rien n'a été gardé (décochez « Rejeter ce qui est sous le plan zéro »)",
+  "rotary finishing needs a flat, ball, bull nose or V end mill": "la finition rotative exige une fraise plate, boule, torique ou conique (V)",
+  "Wrapped contour and pocket compensate a constant tool radius at each depth: they need a flat, ball or bull nose end mill. For a V-bit, use Rotary 3D finishing or Wrapped engraving.": "Le contour et la poche enroulés compensent un rayon d'outil constant à chaque profondeur : ils exigent une fraise plate, boule ou torique. Pour une fraise conique (V), utilisez la finition 3D rotative ou la gravure enroulée."
 }

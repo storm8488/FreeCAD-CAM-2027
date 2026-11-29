@@ -13,6 +13,9 @@ from .wrapdlg import drawing_candidates
 
 #: stratégie -> genre d'outil proposé par défaut (stratégie CAM2027 la plus proche)
 TOOL_KIND = {"wrap_contour": "pocket", "wrap_pocket": "pocket", "rotary3d": "surface3d"}
+#: contour et poche enroulés : pourquoi pas de fraise conique (rayon compensé à chaque profondeur)
+WRAP_TOOL_NOTE = ("Wrapped contour and pocket compensate a constant tool radius at each depth: they need a flat, "
+                  "ball or bull nose end mill. For a V-bit, use Rotary 3D finishing or Wrapped engraving.")
 
 
 class RotaryDialog(QtWidgets.QDialog):
@@ -42,8 +45,8 @@ class RotaryDialog(QtWidgets.QDialog):
         form.addRow(tr("Unrolled drawing"), self.drawing)
         from .toolpicker import ToolField
 
-        self.asm = ToolField(proj, TOOL_KIND[kind],
-                             accept=lambda t: t.tool_type in ("endmill", "ballend", "bullnose"))
+        self.asm = ToolField(proj, TOOL_KIND[kind], accept=self._tool_fits)
+        self.asm.reject_reason = self._tool_reason
         self.preset = QtWidgets.QComboBox()
         self.asm.changed.connect(self._fill_presets)
         if rec:
@@ -56,6 +59,10 @@ class RotaryDialog(QtWidgets.QDialog):
             for w in (self.kind, self.drawing, self.asm, self.preset):
                 w.setEnabled(False)  # stratégie, outil et dessin : recréer l'opération pour les changer
         form.addRow(tr("Tool"), self.asm)
+        self.tool_note = QtWidgets.QLabel(tr(WRAP_TOOL_NOTE))
+        self.tool_note.setWordWrap(True)
+        theme.set_role(self.tool_note, "muted")
+        form.addRow(self.tool_note)
         form.addRow(tr("Cutting preset"), self.preset)
         p = dict(rotary.defaults(kind), **(rec["params"] if rec else {}))
         self.depth = self._spin(0.01, 100.0, -p.get("depth", -1.0))
@@ -134,7 +141,8 @@ class RotaryDialog(QtWidgets.QDialog):
         self.rows["step_down"][0].setText(tr("Roughing step down (mm, 0 = finishing only)") if kind == "rotary3d"
                                           else tr("Step down (mm)"))
         self.drawing.setVisible(kind != "rotary3d")
-        if self.op is None and not self.asm.user_chose:
+        self.tool_note.setVisible(kind != "rotary3d")
+        if self.op is None:  # outil choisi gardé s'il convient à la nouvelle stratégie (fraise V : finition 3D)
             self.asm.set_kind(TOOL_KIND[kind])
             self._fill_presets()
         if not self.name.text().strip() or self.name.text() in [tr(l) for l in rotary.KINDS.values()]:
@@ -153,6 +161,18 @@ class RotaryDialog(QtWidgets.QDialog):
             text, ok = tr_msg(exc), False
         self.info.setText(text)
         self.buttons.button(QtWidgets.QDialogButtonBox.Ok).setEnabled(ok)
+
+    def _tool_fits(self, tool):
+        """Fraises pour le contour et la poche enroulés ; la finition 3D accepte aussi les fraises coniques."""
+        if self.current_kind() == "rotary3d":
+            return tool.tool_type in rotary.WRAP_TOOLS + rotary.CONE_TOOLS
+        return tool.tool_type in rotary.WRAP_TOOLS
+
+    def _tool_reason(self, tool):
+        """Pourquoi la bibliothèque refuse ``tool`` pour cette stratégie (None : raison générale)."""
+        if self.current_kind() != "rotary3d" and tool.tool_type in rotary.CONE_TOOLS:
+            return tr(WRAP_TOOL_NOTE)
+        return None
 
     def _flat_tool(self):
         if self.asm.currentData() is None:

@@ -37,6 +37,10 @@ KINDS = {
     "rotary3d": "Rotary 3D finishing (continuous A axis)",
 }
 SIDES = ("outside", "inside", "on")
+#: outils du contour et de la poche enroulés (rayon compensé à chaque profondeur : une fraise de rayon constant)
+WRAP_TOOLS = ("endmill", "ballend", "bullnose")
+#: fraises coniques (V, gravure, chanfrein) : la finition 3D rotative les accepte (cône d'OpenCamLib)
+CONE_TOOLS = ("vbit", "engrave", "chamfer")
 #: écart de discrétisation des contours déroulés (mm)
 DEFLECTION = 0.01
 #: longueur maximale d'un morceau de passe de paroi radiale (le contact est recalculé à chaque point, mm)
@@ -557,7 +561,7 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
 
 
 def make_cutter(tool):
-    """Fraise OpenCamLib depuis un outil de la bibliothèque (plate, boule, torique) ; (fraise, rayon)."""
+    """Fraise OpenCamLib depuis un outil de la bibliothèque (plate, boule, torique, conique) ; (fraise, rayon)."""
     from .scallop import make_cutter as ball_or_bull, ocl_module
 
     g = tool.geometry
@@ -568,7 +572,14 @@ def make_cutter(tool):
         return ball_or_bull(g.diameter, g.corner_radius, length), g.diameter / 2.0
     if tool.tool_type in ("endmill",):
         return ocl_module().CylCutter(g.diameter, length), g.diameter / 2.0
-    raise UserError("rotary finishing needs a flat, ball or bull nose end mill")
+    if tool.tool_type in CONE_TOOLS and g.tip_included_angle_deg:
+        ocl = ocl_module()
+        half = math.radians(g.tip_included_angle_deg / 2.0)
+        tip = g.tip_diameter or 0.0
+        if tip > 1e-6:  # pointe plate : cylindre du bout, cône, puis corps
+            return ocl.CylConeCutter(tip, g.diameter, half), g.diameter / 2.0
+        return ocl.ConeCutter(g.diameter, half, length), g.diameter / 2.0
+    raise UserError("rotary finishing needs a flat, ball, bull nose or V end mill")
 
 
 # -- carte de hauteur radiale (contrôle des tests) ---------------------------------------------------------------
@@ -741,7 +752,7 @@ def add_operation(project, kind, name, assembly_id, preset_id, base=None, params
     asm, tool, holder = project.library.resolve_assembly(assembly_id)
     if kind == "rotary3d":
         make_cutter(tool)
-    elif tool.tool_type not in ("endmill", "ballend", "bullnose"):
+    elif tool.tool_type not in WRAP_TOOLS:
         raise UserError("wrapped contour and pocket need an end mill (flat, ball or bull nose)")
     preset = tool.preset(preset_id)
     values = preset.resolve(tool)

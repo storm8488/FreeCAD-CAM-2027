@@ -102,6 +102,7 @@ class ToolField(QtWidgets.QWidget):
         self.proj = proj
         self.kind = kind
         self.accept = accept  # filtre propre au dialogue (fraise plate, V-bit...) ; sinon la stratégie
+        self.reject_reason = None  # (outil) -> texte : pourquoi ``accept`` le refuse (None : raison générale)
         self._asm_id = None
         self.user_chose = False  # outil choisi par l'utilisateur : gardé quand la stratégie change
         self.on_chosen = None
