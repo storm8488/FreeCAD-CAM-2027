@@ -1,0 +1,173 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+"""Contrôle matière 4 axes : trois faux positifs vus sur la figurine (diagnostic du 29/11).
+
+- entaille fantôme : la pièce n'est pas pleine depuis l'axe (bouts de la figurine) ; la fraise qui passe entre
+  l'axe et la pièce n'entaille rien ;
+- rapides fantômes : une position pointe sur l'axe (Z0) coupe aussi ;
+- reste exagéré : au pied d'une paroi raide, le reste se mesure à la tolérance latérale près."""
+
+import math
+import unittest
+
+import FreeCAD
+import numpy as np
+
+from cam2027.project import sim, sim_rotary
+from tests.test_rot_sim_a import SequentialStock
+
+
+def _half_tube():
+    """Tube r 6..9 le long de X (0..20) sans son dessus (z > 4,5) : la fraise peut descendre jusqu'à l'axe par
+    le haut sans toucher la pièce."""
+    import Part
+
+    v = FreeCAD.Vector
+    tube = Part.makeCylinder(9.0, 20.0, v(0, 0, 0), v(1, 0, 0)).cut(Part.makeCylinder(6.0, 20.0, v(0, 0, 0), v(1, 0, 0)))
+    return tube.cut(Part.makeBox(30.0, 30.0, 10.0, v(-5, -15, 4.5)))
+
+
+class TestPartFloor(unittest.TestCase):
+    def test_floor_of_the_outer_solid_interval(self):
+        import numpy as np
+
+        st = sim_rotary.RadialStock(0.0, 20.0, 10.0, res=0.5)
+        part, floor = st.part_radius([_half_tube()], (0.0, 0.0), with_floor=True)
+        j = int(np.argmin(np.abs(st.ts - math.pi)))  # dessous : paroi entière
+        self.assertAlmostEqual(float(np.nanmedian(part[:, j])), 9.0, delta=0.02)
+        self.assertAlmostEqual(float(np.nanmedian(floor[:, j])), 6.0, delta=0.02)
+        self.assertTrue(np.isnan(part[:, 0]).all() and np.isnan(floor[:, 0]).all())  # dessus : rien
+        full = sim_rotary.RadialStock(0.0, 20.0, 10.0, res=0.5)
+        import Part
+
+        rod = Part.makeCylinder(8.0, 20.0, FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(1, 0, 0))
+        p2, f2 = full.part_radius([rod], (0.0, 0.0), with_floor=True)
+        self.assertTrue(np.isfinite(p2).all())
+        self.assertTrue((f2 == 0.0).all())  # pleine jusqu'à l'axe
+        self.assertTrue(np.array_equal(p2, full.part_radius([rod], (0.0, 0.0))))
+
+
+class TestPhantomGouge(unittest.TestCase):
+    def _check(self, cls, states):
+        st = cls(0.0, 20.0, 10.0, res=0.5)
+        part, floor = st.part_radius([_half_tube()], (0.0, 0.0), with_floor=True)
+        st.set_part(part, floor)
+        st.sweep_states(states, sim.ToolProfile("ball", 2.0))
+        return st, st.compare(part)
+
+    def test_tool_between_the_axis_and_the_part(self):
+        """Boule Ø2 pointe sur l'axe, sous le dessus ouvert du tube : elle passe dans le vide sous la paroi (rayons
+        à 60..82° de sa verticale) : pas d'entaille (avant : ~9 mm, toute l'épaisseur depuis l'axe)."""
+        states = [(False, (2.0, 0.0, 0.01, -0.3)), (False, (18.0, 0.0, 0.01, -0.3)), (False, (18.0, 0.0, 0.01, 0.3)),
+                  (False, (2.0, 0.0, 0.01, 0.3))]
+        for cls in (sim_rotary.RadialStock, SequentialStock):
+            st, rep = self._check(cls, states)
+            self.assertLess(float(st.deep[:, 20].min()), 3.0, cls)  # la fraise passe bien sous la paroi
+            self.assertLessEqual(rep["gouge_max"], 0.02, cls)
+
+    def test_tool_in_the_wall(self):
+        """Témoin : la même boule, pointe à 7 dans la paroi du dessous : entaille de 2 mm."""
+        states = [(False, (2.0, 0.0, 7.0, math.pi)), (False, (18.0, 0.0, 7.0, math.pi))]
+        for cls in (sim_rotary.RadialStock, SequentialStock):
+            _st, rep = self._check(cls, states)
+            self.assertAlmostEqual(rep["gouge_max"], 2.0, delta=0.05)
+
+    def test_floor_between_the_ball_and_its_cylinder(self):
+        """Figurine (bout X −45,8) : boule Ø6 pointe sur l'axe, rayons à 60..70° de sa verticale ; la paroi
+        intérieure de la pièce (3,2) est hors de la boule mais sous la sortie du cylindre de la fraise (3/sin) :
+        pas d'entaille (la sortie du rayon est celle de la boule, pas du cylindre)."""
+        import Part
+
+        v = FreeCAD.Vector
+        tube = Part.makeCylinder(9.0, 20.0, v(0, 0, 0), v(1, 0, 0)).cut(Part.makeCylinder(3.2, 20.0, v(0, 0, 0),
+                                                                                         v(1, 0, 0)))
+        s, c = 30.0 * math.sin(math.pi / 3), 30.0 * math.cos(math.pi / 3)
+        wedge = Part.Face(Part.makePolygon([v(-5, 0, 0), v(-5, s, c), v(-5, s, 40), v(-5, -s, 40), v(-5, -s, c),
+                                            v(-5, 0, 0)])).extrude(v(30, 0, 0))
+        part_shape = tube.cut(wedge)  # sans le secteur |θ| < 60° autour du dessus
+        for dy in (0.0, 0.5):
+            states = [(False, (2.0, dy, 0.0, 0.0)), (False, (18.0, dy, 0.0, 0.0))]
+            for cls in (sim_rotary.RadialStock, SequentialStock):
+                st = cls(0.0, 20.0, 10.0, res=0.5)
+                part, floor = st.part_radius([part_shape], (0.0, 0.0), with_floor=True)
+                j = int(np.argmin(np.abs(st.ts - math.radians(62.0))))
+                self.assertAlmostEqual(float(np.nanmedian(floor[:, j])), 3.2, delta=0.02)
+                st.set_part(part, floor)
+                st.sweep_states(states, sim.ToolProfile("ball", 6.0))
+                self.assertLess(float(np.median(st.deep[:, j])), 0.1, cls)  # elle passe bien sous la paroi
+                rep = st.compare(part)
+                if dy == 0.0:
+                    self.assertLessEqual(rep["gouge_max"], 0.02, cls)
+                else:  # décalée de 0,5 vers la paroi : la boule y mord par-dessous de quelques dixièmes, pas
+                    # de toute l'épaisseur (5,8)
+                    self.assertGreater(rep["gouge_max"], 0.2, cls)
+                    self.assertLess(rep["gouge_max"], 1.0, cls)
+
+    def test_same_maps_with_a_floor(self):
+        """Moteur par paquets et référence séquentielle : mêmes cartes et mêmes entailles avec un plancher."""
+        import numpy as np
+        from tests.test_rot_sim_a import R, _lines
+
+        ref, new = SequentialStock(0.0, 30.0, R, res=0.4), sim_rotary.RadialStock(0.0, 30.0, R, res=0.4)
+        X, T = np.meshgrid(new.xs, new.ts, indexing="ij")
+        floor = np.where(np.cos(T) > 0.0, R - 4.5 + np.sin(X), 0.0)
+        part = np.where(np.cos(T) > 0.0, R - 1.0 + 0.5 * np.sin(X / 2.0), R - 2.0)
+        for st in (ref, new):
+            st.set_part(part, floor)
+            st.sweep_states(_lines(5), sim.ToolProfile("ball", 3.0))
+        self.assertLess(float(np.abs(ref.r - new.r).max()), 1e-9)
+        self.assertTrue((new.deep_part > new.deep + 1e-6).any())  # le plancher compte
+        self.assertTrue((new.under > 0.1).any())  # fraise sous le dessus, sans ressortir
+        a, b = ref.compare(part), new.compare(part)
+        self.assertGreater(b["gouge_cells"], 0)
+        self.assertTrue((ref.gouge_mask() == new.gouge_mask()).all())
+        self.assertAlmostEqual(a["gouge_max"], b["gouge_max"], places=6)
+
+
+class TestRapidFromTheAxis(unittest.TestCase):
+    def test_retract_from_a_tip_on_the_axis(self):
+        """Niveau d'ébauche à h = 1 sur un tour, descente en G1 jusqu'à la pointe sur l'axe (Z0), dégagement G0 :
+        pas de rapide dans la matière (avant : la position Z0 était ignorée)."""
+        ball = sim.ToolProfile("ball", 6.0)
+        two = 2.0 * math.pi
+        states = [(True, (10.0, 0.0, 15.0, 0.0)), (False, (10.0, 0.0, 1.0, 0.0)), (False, (10.0, 0.0, 1.0, two)),
+                  (False, (10.0, 0.0, 0.02, two)), (False, (10.25, 0.0, 0.0, two)), (True, (10.25, 0.0, 3.0, two))]
+        for cls in (sim_rotary.RadialStock, SequentialStock):
+            st = cls(0.0, 20.0, 10.0, res=0.5)
+            self.assertEqual(st.sweep_states(states, ball), 0, cls)
+            self.assertEqual(st.rapid_hits, 0, cls)
+            self.assertLess(float(st.r.min()), 0.3, cls)  # le fond à l'axe est enlevé
+
+    def test_rapid_in_fresh_stock_still_counted(self):
+        ball = sim.ToolProfile("ball", 6.0)
+        for cls in (sim_rotary.RadialStock, SequentialStock):
+            st = cls(0.0, 20.0, 10.0, res=0.5)
+            st.sweep_states([(True, (-10.0, 0.0, 0.5, 0.0)), (True, (15.0, 0.0, 0.5, 0.0))], ball)
+            self.assertEqual(st.rapid_hits, 1, cls)
+            st = cls(0.0, 20.0, 10.0, res=0.5)
+            st.sweep_states([(True, (-10.0, 0.0, 0.0, 0.0)), (True, (15.0, 0.0, 0.0, 0.0))], ball)
+            self.assertEqual(st.rapid_hits, 1, cls)  # pointe sur l'axe : vérifiée aussi
+
+
+class TestLeftoverAtWalls(unittest.TestCase):
+    def test_lamella_at_the_foot_of_a_steep_wall(self):
+        """Paroi radiale (pièce 9 sur θ 0..90°, 5 ailleurs), 0,3 mm de reste partout et une lamelle d'une cellule
+        au pied de la paroi restée à la hauteur du mur : reste ≈ 0,3 (avant : 4, la hauteur du mur)."""
+        import numpy as np
+
+        st = sim_rotary.RadialStock(0.0, 20.0, 10.0, res=0.5)
+        X, T = np.meshgrid(st.xs, st.ts, indexing="ij")
+        part = np.where(T < math.pi / 2, 9.0, 5.0)
+        st.r = part + 0.3
+        st.deep = part.copy()
+        j = int(np.searchsorted(st.ts, math.pi / 2))  # première colonne au pied de la paroi
+        st.r[:, j] = 9.0
+        rep = st.compare(part)
+        self.assertAlmostEqual(rep["leftover_max"], 0.3, delta=1e-6)
+        self.assertAlmostEqual(rep["leftover_mean"], 0.3, delta=0.01)
+        self.assertEqual(rep["gouge_max"], 0.0)
+        far = st.compare(part, lateral=0.0)  # sans tolérance latérale : la lamelle compte
+        self.assertAlmostEqual(far["leftover_max"], 4.0, delta=1e-6)
+
+
+if __name__ == "__main__":
+    unittest.main()

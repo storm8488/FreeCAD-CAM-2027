@@ -19,8 +19,9 @@ class SequentialStock(sim_rotary.RadialStock):
 
         rt = profile.radius
         R = self.radius
-        if h >= R or h <= 1e-6:
+        if h >= R or h <= -1e-9:  # pointe sur l'axe (Z0) comprise
             return False
+        h = max(h, 0.0)
         i0, i1 = np.searchsorted(self.xs, [X - rt, X + rt])
         if i0 >= i1:
             return False
@@ -60,6 +61,27 @@ class SequentialStock(sim_rotary.RadialStock):
                 self.rapid_hit_at = (X, dy, h, phi)
         deep = self.deep[i0:i1][:, cols]
         self.deep[i0:i1, cols] = np.where(valid, np.minimum(deep, smin), deep)
+        if self.floor is not None:  # intervalle plein extérieur de la pièce [plancher, dessus]
+            fl, top = self.floor[i0:i1][:, cols], self.part_top[i0:i1][:, cols]
+            dp, un = self.deep_part[i0:i1][:, cols], self.under[i0:i1][:, cols]
+            exit_ = np.where(np.isfinite(sb), sb, np.inf)
+            if profile.kind != "flat":  # sortie exacte : dichotomie entre s_min (dedans) et sb (sortie du cylindre)
+                def inside(s):
+                    q = np.sqrt(dx * dx + (s * sd - dy) ** 2)
+                    return (q <= rt + 1e-9) & (s * safe_cd - h >= profile.lift(np.minimum(q, rt)) - 1e-12)
+
+                a, b = smin.copy(), np.where(np.isfinite(sb), sb, smin)
+                for _ in range(sim_rotary.BISECT):
+                    m = (a + b) / 2.0
+                    im = inside(m)
+                    a, b = np.where(im, m, a), np.where(im, b, m)
+                need = (sb > fl) & (fl > 0.0) & np.isfinite(sb) & ~inside(np.where(np.isfinite(sb), sb, 0.0))
+                exit_ = np.where(need, a, exit_)
+            noted = valid & (lo < sub_r) & (exit_ > fl)  # comme le moteur par paquets : sous la surface du moment
+            above = (fl <= 0.0) | (exit_ >= top - 1e-9)
+            low = np.maximum(smin, fl)
+            self.deep_part[i0:i1, cols] = np.where(noted & above, np.minimum(dp, low), dp)
+            self.under[i0:i1, cols] = np.where(noted & ~above, np.maximum(un, exit_ - low), un)
         lower = valid & connected & (smin < sub_r)
         if lower.any():
             self.r[i0:i1, cols] = np.where(lower, smin, sub_r)

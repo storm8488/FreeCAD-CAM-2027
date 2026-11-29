@@ -14,11 +14,21 @@ et dichotomie (profils ``sim.ToolProfile``). Deux cartes :
 
 - ``r`` : surface de la matière restante, abaissée à ``s_min`` quand la fraise ressort au-delà de la matière
   (sinon la coupe ferait un trou sous la surface : la carte garde la surface, le reste peut être surestimé) ;
-- ``deep`` : rayon le plus bas jamais atteint par la fraise sur chaque rayon : **entaille** = rayon de la pièce
-  − ``deep`` (la matière sous la surface de la pièce le long d'un rayon appartient à la pièce).
+- ``deep`` : rayon le plus bas jamais atteint par la fraise sur chaque rayon ;
+- avec la pièce donnée avant le balayage (``set_part`` : intervalle plein extérieur ``[plancher, dessus]`` de
+  chaque rayon), le rayon coupe la fraise (convexe) sur un seul intervalle ``[s_min, s_sortie]`` (sortie exacte,
+  pas celle du cylindre, pour un bout non plat) : une position qui ressort au-dessus du dessus (ou pièce pleine
+  jusqu'à l'axe) y est entrée par le dessus, son plus bas point dans la pièce est ``max(s_min, plancher)``
+  (``deep_part``, minimum) ; une position qui ressort plus bas, sous la pièce ou dedans, en enlève
+  ``s_sortie − max(s_min, plancher)`` (``under``, maximum) ; une fraise entre l'axe et la pièce (bouts d'une
+  figurine) n'enlève rien. Chaque position ne laisse que son intervalle : la pièce est donnée avant le balayage
+  (la garder hors du balayage demanderait la réunion des intervalles de chaque rayon).
+  **Entaille** = max(dessus − ``deep_part``, ``under``) ; sans pièce donnée : dessus − ``deep`` (pièce pleine
+  depuis l'axe).
 
-Le rayon de la pièce par cellule vient de sa triangulation (section par le demi-plan de chaque angle). Limites :
-pièce vue de l'axe (pas de contre-dépouille sur un même rayon), pas de collision du porte-outil ni des brides.
+Le rayon de la pièce et le plancher par cellule viennent de sa triangulation (section par le demi-plan de chaque
+angle : traversées la plus et la deuxième plus éloignées de l'axe). Limites : seul l'intervalle plein extérieur
+compte (un creux plus bas sur le même rayon est pris pour du vide), pas de collision du porte-outil ni des brides.
 """
 
 import math
@@ -79,8 +89,18 @@ class RadialStock(object):
         self.full_turn = abs((t1 - t0) - 2.0 * math.pi) < 1e-9
         self.r = np.full((nx, nt), self.radius)
         self.deep = np.full((nx, nt), np.inf)
+        self.floor = self.part_top = self.deep_part = self.under = None
         self.rapid_hits = 0
         self.rapid_hit_at = None
+
+    def set_part(self, part, floor):
+        """Intervalle plein extérieur de la pièce par cellule (``part_radius(..., with_floor=True)`` ; plancher NaN
+        ou 0 : pleine jusqu'à l'axe), avant le balayage : ``deep_part`` et ``under`` sont notés à partir de là."""
+        np = _np()
+        self.floor = np.where(np.isfinite(floor), floor, 0.0).astype(float)
+        self.part_top = np.asarray(part, dtype=float)
+        self.deep_part = np.full(self.r.shape, np.inf)
+        self.under = np.zeros(self.r.shape)
 
     @property
     def cells(self):
@@ -103,7 +123,8 @@ class RadialStock(object):
         nx, nt = self.r.shape
         i0 = np.searchsorted(self.xs, X - rt)
         i1 = np.searchsorted(self.xs, X + rt)
-        keep = (h < R) & (h > 1e-6) & (i0 < i1)
+        keep = (h < R) & (h > -1e-9) & (i0 < i1)  # pointe sur l'axe (Z0) comprise
+        h = np.maximum(h, 0.0)
         if keep.any():  # au-dessus de la matière de toute la bande de X : rien à couper
             rowmax = self.r.max(axis=1)
             w = int((i1 - i0)[keep].max())
@@ -137,15 +158,16 @@ class RadialStock(object):
 
     def _cells(self, win, a, b, profile):
         """Entrées des positions ``a..b`` de la fenêtre ``win`` : une par position et par cellule dont le rayon
-        coupe la fraise sur ``[s_min, s_sortie]`` ; ``(position, cellule, s_sortie, s_min)``. Seulement celles dont
-        le bas ``lo`` est sous la surface du moment : les autres ne changent rien (``deep`` n'est plus noté
-        au-dessus de la surface). Ne modifie pas les cartes."""
+        coupe la fraise sur ``[s_min, s_sortie]`` ; ``(position, cellule, s_sortie, s_min, s_pièce)``, ``s_pièce`` :
+        plus bas point dans l'intervalle plein extérieur de la pièce (inf : aucun ; ``s_min`` sans plancher).
+        Seulement celles dont le bas ``lo`` est sous la surface du moment : les autres ne changent rien (``deep``
+        n'est plus noté au-dessus de la surface). Ne modifie pas les cartes."""
         np = _np()
         p, X, dy, h, phi, i0, K, C, cnt, dlo, dhi = (v[a:b] for v in win)
         rt = profile.radius
         nt = self.r.shape[1]
         two_pi = 2.0 * math.pi
-        none = (np.zeros(0, dtype=np.int64),) * 2 + (np.zeros(0),) * 2
+        none = (np.zeros(0, dtype=np.int64),) * 2 + (np.zeros(0),) * 4
         tot = int(cnt.sum())
         if not tot:
             return none
@@ -191,15 +213,33 @@ class RadialStock(object):
         else:
             smin, found = self._first_inside(profile, dx, sd, safe_cd, Y, H, sa, sb, lo)
             pe, cell, sb, smin = pe[found], cell[found], sb[found], smin[found]
+            dx, sd, safe_cd, Y, H = dx[found], sd[found], safe_cd[found], Y[found], H[found]
             if not len(pe):
                 return none
-        return p[pe], cell, sb, smin
+        if self.floor is None:
+            return p[pe], cell, sb, smin, smin, np.zeros(len(pe))
+        # la fraise (convexe) coupe le rayon sur [s_min, s_sortie], la pièce sur [plancher, dessus] : par le dessus
+        # (s_sortie au-dessus du dessus, ou pièce pleine jusqu'à l'axe), son plus bas point dans la pièce est
+        # max(s_min, plancher) ; sinon (sous la pièce ou dedans), elle en enlève s_sortie - max(s_min, plancher).
+        # ``sb`` (sortie du cylindre) majore la sortie d'un bout non plat : sortie exacte où il faut
+        fl, top = self.floor.reshape(-1)[cell], self.part_top.reshape(-1)[cell]
+        exit_ = sb.copy()
+        # (au-dessus du dessus dès s_min : rien dans la pièce, sortie inutile)
+        k = np.nonzero((sb > fl) & (fl > 0.0) & (smin < top) & np.isfinite(sb))[0]
+        if profile.kind != "flat" and len(k):
+            exit_[k] = self._last_inside(profile, smin[k], sb[k], dx[k], sd[k], safe_cd[k], Y[k], H[k])
+        above = (fl <= 0.0) | (exit_ >= top - 1e-9)
+        low = np.maximum(smin, fl)
+        sp = np.where((exit_ > fl) & above, low, np.inf)
+        pen = np.where((exit_ > fl) & ~above, np.maximum(exit_ - low, 0.0), 0.0)
+        return p[pe], cell, sb, smin, sp, pen
 
-    def _apply(self, pe, cell, sb, smin, rapid, tolerance, record):
+    def _apply(self, pe, cell, sb, smin, sp, pen, rapid, tolerance, record):
         """Applique les entrées (dans l'ordre des positions ``pe``) aux cartes, puis passe à ``record`` les
         positions de rapide (``rapid`` : par position) qui enlèvent de la matière, dans l'ordre.
 
-        ``deep`` : minimum des ``s_min``. ``r`` dépend de l'ordre (la surface ne descend que si la fraise ressort
+        ``deep`` : minimum des ``s_min`` ; ``deep_part`` : des ``s_pièce`` (``sp``) ; ``under`` : maximum des
+        ``pen``. ``r`` dépend de l'ordre (la surface ne descend que si la fraise ressort
         au-delà de la surface du moment) : la surface vue par chaque entrée est le minimum des ``s_min`` des entrées
         qui la précèdent sur la cellule et qui ont abaissé la surface, cherchée par point fixe (exact : l'ensemble
         des entrées qui abaissent ne fait que grandir jusqu'à celui du balayage une position après l'autre). Au-delà
@@ -240,16 +280,47 @@ class RadialStock(object):
             mid = (int(pe.min()) + int(pe.max()) + 1) // 2
             if mid > pe.min():
                 head = pe < mid
-                self._apply(pe[head], cell[head], sb[head], smin[head], rapid, tolerance, record)
+                self._apply(pe[head], cell[head], sb[head], smin[head], sp[head], pen[head], rapid, tolerance,
+                            record)
                 tail = ~head
-                self._apply(pe[tail], cell[tail], sb[tail], smin[tail], rapid, tolerance, record)
+                self._apply(pe[tail], cell[tail], sb[tail], smin[tail], sp[tail], pen[tail], rapid, tolerance,
+                            record)
                 return
             # une seule position : chaque cellule n'y a qu'une entrée, le premier tour est exact
         hit = rapid[pe_s] & conn & (smin_s < seen - tolerance)
         if hit.any():  # avant les cartes : un arrêt entre les deux ne perd pas le rapide
             record(np.unique(pe_s[hit]))
         dflat[cells] = np.minimum(dflat[cells], np.minimum.reduceat(smin_s, starts))
+        if self.floor is not None:  # dans l'intervalle plein extérieur de la pièce seulement
+            pflat, uflat = self.deep_part.reshape(-1), self.under.reshape(-1)
+            pflat[cells] = np.minimum(pflat[cells], np.minimum.reduceat(sp[order], starts))
+            uflat[cells] = np.maximum(uflat[cells], np.maximum.reduceat(pen[order], starts))
         rflat[cells] = np.minimum(rflat[cells], np.minimum.reduceat(np.where(conn, smin_s, np.inf), starts))
+
+    @staticmethod
+    def _inside(profile, s, dx, sd, cd, dy, h):
+        """Point ``s`` du rayon dans la fraise (solide convexe, profil ``profile``)."""
+        np = _np()
+        rt = profile.radius
+        q = np.sqrt(dx * dx + (s * sd - dy) ** 2)
+        return (q <= rt + 1e-9) & (s * cd - h >= profile.lift(np.minimum(q, rt)) - 1e-12)
+
+    @staticmethod
+    def _last_inside(profile, smin, sb, dx, sd, cd, dy, h):
+        """Dernier point du rayon dans la fraise (solide convexe : dedans sur [s_min, sortie]) : ``sb`` (sortie du
+        cylindre) s'il y est, sinon dichotomie entre ``s_min`` et ``sb``."""
+        np = _np()
+        out = sb.copy()
+        k = np.nonzero(~RadialStock._inside(profile, sb, dx, sd, cd, dy, h))[0]
+        a, b = smin[k], sb[k]
+        dx, sd, cd, dy, h = dx[k], sd[k], cd[k], dy[k], h[k]
+        for _ in range(BISECT):
+            m = (a + b) / 2.0
+            im = RadialStock._inside(profile, m, dx, sd, cd, dy, h)
+            a = np.where(im, m, a)
+            b = np.where(im, b, m)
+        out[k] = a
+        return out
 
     @staticmethod
     def _first_inside(profile, dx, sd, cd, dy, h, sa, sb, lo):
@@ -262,8 +333,7 @@ class RadialStock(object):
         hi = np.maximum(hi, lo)
 
         def inside(s, dx, sd, cd, dy, h):
-            q = np.sqrt(dx * dx + (s * sd - dy) ** 2)
-            return (q <= rt + 1e-9) & (s * cd - h >= profile.lift(np.minimum(q, rt)) - 1e-12)
+            return RadialStock._inside(profile, s, dx, sd, cd, dy, h)
 
         f = np.linspace(0.0, 1.0, SAMPLES)
         S = lo[:, None] + (hi - lo)[:, None] * f
@@ -338,8 +408,8 @@ class RadialStock(object):
                 wave = pieces[w0:w0 + WORKERS]
                 got = [self._cells(win, wave[0][0], wave[0][1], profile)] if len(wave) == 1 else \
                     self._parallel(win, wave, profile)
-                pe, cell, sb, smin = (np.concatenate([g[i] for g in got]) for i in range(4))
-                self._apply(pe, cell, sb, smin, rapid[seg], tolerance, record)
+                pe, cell, sb, smin, sp, pen = (np.concatenate([g[i] for g in got]) for i in range(6))
+                self._apply(pe, cell, sb, smin, sp, pen, rapid[seg], tolerance, record)
         return self.rapid_hits - hits0
 
     def _parallel(self, win, wave, profile):
@@ -369,15 +439,18 @@ class RadialStock(object):
 
     # -- comparaison avec la pièce ------------------------------------------------------------------------------
 
-    def part_radius(self, shapes, center, deflection=0.005):
+    def part_radius(self, shapes, center, deflection=0.005, with_floor=False):
         """Rayon de la pièce sur chaque cellule (NaN hors de la pièce) : section de sa triangulation par le
-        demi-plan de chaque angle."""
+        demi-plan de chaque angle. ``with_floor`` : ``(rayon, plancher)``, plancher = rayon intérieur de
+        l'intervalle plein extérieur (deuxième traversée en partant de l'extérieur ; 0 si une seule : pleine
+        jusqu'à l'axe ; NaN hors de la pièce)."""
         np = _np()
         A, B, C = sim._triangles(shapes, deflection)
         cy, cz = center
         out = np.full(self.r.shape, np.nan)
+        floor = np.full(self.r.shape, np.nan)
         if not len(A):
-            return out
+            return (out, floor) if with_floor else out
         X = np.stack([A[:, 0], B[:, 0], C[:, 0]], axis=1)
         Y = np.stack([A[:, 1], B[:, 1], C[:, 1]], axis=1) - cy
         Z = np.stack([A[:, 2], B[:, 2], C[:, 2]], axis=1) - cz
@@ -416,13 +489,20 @@ class RadialStock(object):
             zz = z1[seg] + (z2[seg] - z1[seg]) * (self.xs[idx] - x1[seg]) / span
             col = np.full(nx, -np.inf)
             np.maximum.at(col, idx, zz)
+            if with_floor:  # deuxième traversée (distincte : une arête commune à deux triangles compte une fois)
+                second = np.full(nx, -np.inf)
+                np.maximum.at(second, idx, np.where((zz > 0.0) & (zz < col[idx] - 1e-6), zz, -np.inf))
+                floor[:, j] = np.where(np.isfinite(col), np.where(np.isfinite(second), second, 0.0), np.nan)
             col[~np.isfinite(col)] = np.nan
             out[:, j] = np.fmax(out[:, j], col)
-        return out
+        return (out, floor) if with_floor else out
 
     def compare(self, part, tolerance=0.02, lateral=sim.WALL_TOLERANCE):
         """Entaille et reste (comme ``sim.compare``) ; ``gouge_at`` / ``leftover_at`` en (X, θ, rayon de la
-        pièce). L'entaille se mesure contre le rayon le plus bas de la pièce à ``lateral`` mm près (parois)."""
+        pièce). À ``lateral`` mm près (parois) : l'entaille se mesure contre le rayon le plus bas de la pièce, le
+        reste contre le plus haut (une lamelle au pied d'une paroi raide ne vaut pas la hauteur de la paroi).
+        Avec la pièce donnée avant le balayage (``set_part``) : entaille contre ``deep_part``, et ``under`` ; sinon
+        contre ``deep`` (pièce pleine depuis l'axe)."""
         np = _np()
         on_part = np.isfinite(part)
         report = {"part_cells": int(on_part.sum()), "gouge_max": 0.0, "gouge_cells": 0, "gouge_at": None,
@@ -430,30 +510,39 @@ class RadialStock(object):
         if not on_part.any():
             return report
         low = np.where(on_part, part, np.inf)
+        high = np.where(on_part, part, -np.inf)
         ki = int(math.ceil(lateral / self.res_x - 1e-9))
         kj = int(math.ceil(lateral / (self.res_t * self.radius) - 1e-9))
-        base = low.copy()
+        base_low, base_high = low.copy(), high.copy()
+
+        def shift(base, di, dj, fill):
+            shifted = np.roll(np.roll(base, di, axis=0), dj, axis=1)
+            if di > 0:
+                shifted[:di] = fill
+            elif di < 0:
+                shifted[di:] = fill
+            if not self.full_turn:
+                if dj > 0:
+                    shifted[:, :dj] = fill
+                elif dj < 0:
+                    shifted[:, dj:] = fill
+            return shifted
+
         for di in range(-ki, ki + 1):
             for dj in range(-kj, kj + 1):
                 if di or dj:
-                    shifted = np.roll(np.roll(base, di, axis=0), dj, axis=1)
-                    if di > 0:
-                        shifted[:di] = np.inf
-                    elif di < 0:
-                        shifted[di:] = np.inf
-                    if not self.full_turn:
-                        if dj > 0:
-                            shifted[:, :dj] = np.inf
-                        elif dj < 0:
-                            shifted[:, dj:] = np.inf
-                    low = np.minimum(low, shifted)
-        gouge = np.where(on_part & np.isfinite(low), low - self.deep, -np.inf)
+                    low = np.minimum(low, shift(base_low, di, dj, np.inf))
+                    high = np.maximum(high, shift(base_high, di, dj, -np.inf))
+        deep = self.deep if self.deep_part is None else self.deep_part
+        gouge = np.where(on_part & np.isfinite(low), low - deep, -np.inf)
+        if self.under is not None:  # fraise sous la pièce ou dedans : matière de la pièce enlevée sur le rayon
+            gouge = np.where(on_part, np.maximum(gouge, self.under), -np.inf)
         gmax = float(np.max(gouge))
         if gmax > tolerance:
             i, j = np.unravel_index(int(np.argmax(gouge)), gouge.shape)
             report.update(gouge_max=gmax, gouge_cells=int((gouge > tolerance).sum()),
                           gouge_at=(float(self.xs[i]), float(self.ts[j]), float(low[i, j])))
-        diff = np.where(on_part, self.r - part, np.nan)
+        diff = np.where(on_part, self.r - high, np.nan)
         left = np.where(on_part, diff, -np.inf)
         i, j = np.unravel_index(int(np.argmax(left)), left.shape)
         report.update(leftover_max=max(0.0, float(left[i, j])), leftover_mean=float(np.nanmean(np.maximum(diff, 0.0))),
@@ -601,13 +690,14 @@ def material_check(project, resolution=None, tolerance=0.02):
     np = _np()
     resolution = resolution or sim.DEFAULT_RESOLUTION
     stock, (cy, cz), sign = rotary_stock(project, resolution)
+    shapes = [o.Shape for o in project.job.Model.Group if getattr(o, "Shape", None) is not None]
+    part, floor = stock.part_radius(shapes, (cy, cz), with_floor=True)  # pièce avant le balayage
+    stock.set_part(part, floor)
     simulated, skipped, approximations = [], [], []
     for label, profile, states, _index in operation_states(project, (cy, cz), sign, skipped, approximations):
         if profile is not None:
             stock.sweep_states(states, profile, tolerance)
             simulated.append(label)
-    shapes = [o.Shape for o in project.job.Model.Group if getattr(o, "Shape", None) is not None]
-    part = stock.part_radius(shapes, (cy, cz))
     report = stock.compare(part, tolerance)
     for key in ("gouge_at", "leftover_at"):  # (X, θ, rayon) -> point du repère pièce
         if report[key]:
