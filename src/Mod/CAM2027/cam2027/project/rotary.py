@@ -345,8 +345,29 @@ def gcode_lines(moves, radius, center, sign, feed, plunge_feed):
     return lines
 
 
+#: points au-delà desquels l'aperçu 3D est allégé : son affichage est un seul appel de la vue 3D de FreeCAD, 1 s
+#: pour les 190 000 points de la finition de la figurine, 9 s avec l'ébauche (passe radiale 2 mm)
+MAX_PREVIEW_POINTS = 150000
+
+
+def thin_preview(polylines, limit=None):
+    """Aperçu allégé à ``limit`` points environ : un point sur ``k`` de chaque trait, ses deux bouts gardés (le
+    parcours lui-même, son G-code et le contrôle matière ne changent pas). Inchangé sous la limite."""
+    limit = MAX_PREVIEW_POINTS if limit is None else limit
+    total = sum(len(p) for p in polylines)
+    if total <= limit:
+        return polylines
+    k = -(-total // limit)
+    return [p[:-1:k] + [p[-1]] if len(p) > 2 else p for p in polylines]
+
+
 def preview(moves, radius, center):
-    """Trajet de la pointe sur la pièce (repère pièce) pour l'aperçu 3D ; décalages Y compris."""
+    """Trajet de la pointe sur la pièce (repère pièce) pour l'aperçu 3D ; décalages Y compris ; allégé au-delà de
+    ``MAX_PREVIEW_POINTS`` points (``thin_preview``)."""
+    return thin_preview(_preview(moves, radius, center))
+
+
+def _preview(moves, radius, center):
     if not has_y_offset(moves):
         return wrapmod.preview_polylines(moves, radius, center)
     import FreeCAD

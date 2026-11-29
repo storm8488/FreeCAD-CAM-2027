@@ -812,6 +812,13 @@ class Simulate(_Base):
         if not proj.has_job or not proj.operations():
             _warn(tr("No operation to simulate."))
             return
+        uses_a = a_axis_operations(proj)
+        if uses_a:
+            # le simulateur de FreeCAD ignore A et se fige sur un parcours G93 de 180 000 lignes (finition 3D
+            # rotative de la figurine) : le contrôle matière de Fraiz, lui, enlève la matière autour de l'axe A
+            _info(tr("The FreeCAD simulator does not handle the A axis ({ops}): Fraiz runs its material check instead, which removes the material around the A axis.",  # noqa: E501
+                     ops=", ".join(uses_a)))
+            return MaterialCheck().Activated()
         for module in ("Path.Main.Gui.SimulatorGL", "Path.Main.Gui.Simulator"):  # l'atelier CAM peut être absent
             try:
                 __import__(module)
@@ -833,6 +840,19 @@ class Simulate(_Base):
                 _info(tr("Not simulated (the FreeCAD simulator ignores the A axis): {ops}", ops=", ".join(excluded)))
             return
         FreeCADGui.runCommand(name)
+
+
+def a_axis_operations(proj):
+    """Libellés des opérations du job qui utilisent l'axe A (4e axe continu, positionnement, opération indexée)."""
+    from ..project import indexing, wrap
+
+    reg = proj.registry
+    out = []
+    for op in proj.operations():
+        rec = reg.get(proj.base_operation(op).Name, {})
+        if wrap.is_wrap_op(op) or indexing.is_index_op(op) or rec.get("index_deg") not in (None, 0, 0.0):
+            out.append(op.Label)
+    return out
 
 
 _simulation = None  # garde le simulateur en vie (sinon le ramasse-miettes ferme sa fenêtre)
