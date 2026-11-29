@@ -20,6 +20,7 @@ from .qt import QtCore, QtGui, QtWidgets
 from ..i18n import tr, tr_msg
 from ..tools import bridge
 from ..project import undo
+from ..project import wrap as wrapmod
 from . import state, theme, welcome
 
 _STATE_ICONS = {"inactive": "visibility", "todo": "calculate", "stale": "recalculate", "failed": "error",
@@ -685,7 +686,7 @@ class Navigator(QtWidgets.QWidget):
             item.setIcon(COL_SHOW, theme.icon("visibility") if shown else theme.icon("visibility-off"))
             item.setToolTip(COL_SHOW, tr("Toolpath shown") if shown else tr("Toolpath hidden (still exported if included)"))
             item.setData(COL_SHOW, QtCore.Qt.UserRole, shown)
-            tips = list(rec.get("warnings", []))
+            tips = [wrapmod.warning_text(rec, w) for w in rec.get("warnings", [])]
             if rec.get("ignored_params"):
                 tips.append(tr("ignored parameters") + ": " + ", ".join(rec["ignored_params"]))
             item.setIcon(COL_STATE, theme.icon(_STATE_ICONS[op_state]))

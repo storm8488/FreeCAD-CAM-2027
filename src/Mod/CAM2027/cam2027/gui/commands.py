@@ -235,10 +235,23 @@ class ImportModel(_Base):
         shown = [o.Label for o in res.objects if o.TypeId.startswith(("Part::", "Mesh::"))]  # pas les repères du STEP
         lines = [tr("Imported: {objects}", objects=", ".join(shown) or "-")]
         if res.kind == "vector" and not adopted:
-            lines.append(tr("2D drawing: next, Stock and fixture > Sheet under the 2D drawing."))
+            if _round_stock(proj):  # brut rond déjà posé : le dessin sert à une opération enroulée, pas de panneau
+                lines.append(tr("2D drawing: the stock is round, use it as the unrolled drawing of a wrapped operation (Rotary machining or Wrapped engraving)."))  # noqa: E501
+            else:
+                lines.append(tr("2D drawing: next, Stock and fixture > Sheet under the 2D drawing."))
         lines += [tr_msg(w) for w in res.warnings]
         if res.warnings or res.kind == "vector":
             _info("\n".join(lines))
+
+
+def _round_stock(proj):
+    """Le job du projet a un brut rond (barre sur l'axe A)."""
+    from ..project import wrap
+
+    try:
+        return proj.has_job and wrap.radius_of_stock(proj.job) > 0
+    except Exception:
+        return False
 
 
 def import_relief_dialog(proj, path=""):
@@ -430,7 +443,9 @@ def open_wrap_dialog(proj, op=None, rotary=False):
             return result
         rec = proj.registry.get(result.Name, {})
         if rec.get("warnings"):
-            _info("\n".join(tr_msg(w) for w in rec["warnings"]))
+            from ..project import wrap
+
+            _info("\n".join(wrap.warning_text(rec, w) for w in rec["warnings"]))
         _after_change()
         return result
 
