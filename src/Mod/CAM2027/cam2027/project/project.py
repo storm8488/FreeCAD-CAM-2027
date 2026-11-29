@@ -111,7 +111,14 @@ class Project(object):
             raise UserError("project written by a newer version (data_version {version})", version=info.DataVersion)
         proj = cls(doc, info)
         proj.install_patches()
+        proj.light_surface_clones()  # [C1] rouvert : forme des clones de surface (non enregistrée) remise
         return proj
+
+    def light_surface_clones(self):
+        """Clones de surfaces de maillage du job : forme non enregistrée, remise si elle manque
+        (``importers.light_surface_clone``)."""
+        for clone in self.surface_models():
+            importers.light_surface_clone(clone)
 
     def install_patches(self):
         """Correctifs Fraiz des stratégies FreeCAD du projet (``operations.strategy_module``, chacun posé une fois).
@@ -394,6 +401,7 @@ class Project(object):
                                 post=repr(post))
             job.PostProcessor = post
         job.PostProcessorArgs = post_args if post_args is not None else (self.machine.post_processor_args or "")
+        self.light_surface_clones()
         self.doc.recompute()
         return job
 

@@ -426,6 +426,7 @@ def surface_clone(src):
     clone.Shape = Part.getShape(src, noElementMap=True)
     clone.Proxy.props_changed_clear()
     clone.purgeTouched()
+    light_surface_clone(clone)
     if FreeCAD.GuiUp:
         import FreeCADGui
 
@@ -434,6 +435,34 @@ def surface_clone(src):
         # l'opération prend toute la pièce
         FreeCADGui.Selection.clearSelection()
     return clone
+
+
+def light_surface_clone(clone):
+    """[C1] Forme du clone d'une surface de maillage non enregistrée (``Transient``) : le projet gardait deux fois
+    les faces (``<nom>_surface.Shape.brp`` et ``Clone.Shape.brp``, 491 Mo chacune pour la figurine, plusieurs
+    minutes par enregistrement). Rouvert, le clone reçoit de nouveau la forme de la surface (partagée, sans
+    copie ni recalcul) ; le document ne passe pas pour modifié. Retourne True si la forme a été remise."""
+    import Part
+
+    if "Transient" not in clone.getPropertyStatus("Shape"):
+        clone.setPropertyStatus("Shape", "Transient")
+    src = (getattr(clone, "Objects", None) or [None])[0]
+    if src is None or not clone.Shape.isNull() or src.Shape.isNull():
+        return False
+    gdoc = None
+    if FreeCAD.GuiUp:
+        import FreeCADGui
+
+        gdoc = FreeCADGui.getDocument(clone.Document.Name)
+    modified = gdoc.Modified if gdoc is not None else None
+    clone.Shape = Part.getShape(src, noElementMap=True)
+    proxy = getattr(clone, "Proxy", None)
+    if hasattr(proxy, "props_changed_clear"):
+        proxy.props_changed_clear()
+    clone.purgeTouched()
+    if gdoc is not None:
+        gdoc.Modified = modified
+    return True
 
 
 def is_mesh_surface(obj):
