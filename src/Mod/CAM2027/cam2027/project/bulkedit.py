@@ -100,6 +100,8 @@ def parse(kind, text, choices=()):
 
 def apply(project, ops, changes):
     """Écrit ``changes`` = ``{paramètre: valeur}`` sur chaque opération ; retourne ``{opération: [ignorés]}``."""
+    for op in ops:  # tout vérifier avant d'écrire : une valeur refusée par l'une n'en modifie aucune
+        project.check_operation(op, dict(changes))
     ignored = {}
     for op in ops:
         rest = project.update_operation(op, dict(changes))

@@ -1213,6 +1213,22 @@ class Project(object):
         Filetage : un nouveau ``ThreadName`` est résolu en diamètres/pas comme à la création.
         """
         reg = self.registry
+        rec, params = self._checked_params(reg, op, params)
+        ignored = opsmod.set_params(op, params)
+        if rec is not None:
+            merged = dict(rec.get("params", {}))
+            merged.update({k: v for k, v in params.items() if k not in ignored})
+            rec["params"] = _jsonable(merged)
+            rec["ignored_params"] = ignored
+            rec["label"] = op.Label
+            self._save_registry(reg)
+        return ignored
+
+    def check_operation(self, op, params):
+        """ValueError si ``update_operation(op, params)`` refuserait une valeur ; rien n'est écrit."""
+        self._checked_params(self.registry, op, params)
+
+    def _checked_params(self, reg, op, params):
         rec = reg.get(op.Name)
         params = dict(params or {})
         if rec and rec.get("kind") == "threadmill":
@@ -1229,15 +1245,7 @@ class Project(object):
                 tool = None
             opsmod.check_params(rec.get("kind"), params, op, self.stock_bounds() if self.has_job else None,
                                 tool.geometry.diameter if tool is not None else None)
-        ignored = opsmod.set_params(op, params)
-        if rec is not None:
-            merged = dict(rec.get("params", {}))
-            merged.update({k: v for k, v in params.items() if k not in ignored})
-            rec["params"] = _jsonable(merged)
-            rec["ignored_params"] = ignored
-            rec["label"] = op.Label
-            self._save_registry(reg)
-        return ignored
+        return rec, params
 
     def change_operation_tool(self, op, assembly_id, preset_id):
         """Change l'assemblage et/ou le préréglage d'une opération existante.

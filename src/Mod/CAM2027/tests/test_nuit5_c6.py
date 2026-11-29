@@ -68,5 +68,40 @@ class BulkParseTest(unittest.TestCase):
         self.assertEqual(parse("length", "3 mm"), 3.0)
 
 
+class BulkApplyTest(unittest.TestCase):
+    """Constat 39 : une valeur refusée par une des opérations n'en modifie aucune."""
+
+    def test_refused_value_writes_nothing(self):
+        import FreeCAD
+        from cam2027.project import bulkedit
+        from cam2027.project.project import Project
+        from cam2027.tools.library import starter_library
+        from tests.test_nuit_s3 import machine, make_two_pocket_part, planar_face_at
+
+        tmp = tempfile.mkdtemp(prefix="cam2027-c6-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        step = os.path.join(tmp, "two_pockets.step")
+        make_two_pocket_part(step)
+        FreeCAD.ConfigSet("SuppressRecomputeRequiredDialog", "True")
+        lib = starter_library()
+        proj = Project.create("C6 bulk", lib, machine())
+        self.addCleanup(proj.close)
+        part = proj.import_model(step, label="Plate").objects[0]
+        proj.create_job([part], stock={"kind": "box_margins", "xy": 2.0, "z_top": 1.0, "z_bottom": 0.0})
+        clone = proj.job.Model.Group[0]
+        endmill = lib.search("6 mm flat end mill")[0]
+        asm = lib.assemblies_for_tool(endmill.id)[0]
+        pid = endmill.presets[0].id
+        floor = planar_face_at(clone, 6.0, 600.0)
+        ops = [proj.add_operation("pocket", "Pocket", asm.id, pid, base=[(clone, [floor])])[0],
+               proj.add_operation("adaptive", "Adaptive", asm.id, pid, base=[(clone, [floor])])[0]]
+        before = [(float(o.ClearanceHeight.getValueAs("mm")), float(o.StepOver)) for o in ops]
+        reg_before = json.dumps(proj.registry, sort_keys=True, default=str)
+        with self.assertRaises(ValueError):
+            bulkedit.apply(proj, ops, {"StepOver": 0, "ClearanceHeight": 40.0})
+        self.assertEqual([(float(o.ClearanceHeight.getValueAs("mm")), float(o.StepOver)) for o in ops], before)
+        self.assertEqual(json.dumps(proj.registry, sort_keys=True, default=str), reg_before)
+
+
 if __name__ == "__main__":
     unittest.main()
