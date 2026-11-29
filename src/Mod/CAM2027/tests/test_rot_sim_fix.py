@@ -68,7 +68,51 @@ class TestTouchingSolids(unittest.TestCase):
             self.assertTrue(np.array_equal(part, st.part_radius(shapes, (0.0, 0.0))))
 
 
+class TestFloorCrossings(unittest.TestCase):
+    """2e relecture d'Astra : traversées confondues et interfaces en série."""
+
+    def floor(self, rows):
+        idx = np.array([i for i, z, f in rows], dtype=np.int64)
+        zz = np.array([z for i, z, f in rows], dtype=float)
+        facing = np.array([f for i, z, f in rows], dtype=bool)
+        return sim_rotary.RadialStock._floor_of(4, idx, zz, facing)
+
+    def test_crossing_rules(self):
+        E, S = True, False  # entrée (face tournée vers l'extérieur), sortie
+        got = self.floor([
+            (0, 9.0, E), (0, 3.0, S), (0, 3.0, S),  # arête commune au fond : une sortie
+            (1, 10.0, E)] + [(1, z, f) for z in range(4, 10) for f in (E, S)] + [(1, 3.0, S)] + [  # 6 interfaces
+            (2, 9.0, S), (2, 6.0, E), (2, 2.0, S), (2, 1.0, E)] + [  # triangulation retournée
+            (3, 9.0, E), (3, 7.0, E), (3, 6.0, S), (3, 3.0, S)])  # deux solides qui se chevauchent
+        self.assertEqual(got.tolist(), [3.0, 3.0, 6.0, 3.0])
+        self.assertEqual(self.floor([(0, 9.0, E), (0, 5.0, S), (0, 4.0, S)]).tolist()[0], 0.0)  # incohérent
+        self.assertEqual(self.floor([(0, 9.0, E)]).tolist()[0], 0.0)  # pleine jusqu'à l'axe
+
+    def test_box_and_stacked_boxes(self):
+        import Part
+
+        v = FreeCAD.Vector
+        boxes = [Part.makeBox(3.0, 2.0, 1.0, v(0, -1, z)) for z in range(3, 10)]
+        for shapes in ([Part.makeBox(3.0, 2.0, 6.0, v(0, -1, 3))], [Part.makeCompound(boxes)]):
+            st = sim_rotary.RadialStock(0.0, 3.0, 12.0, res=0.25, t0=-0.05, t1=0.05, res_t=0.01)
+            part, floor = st.part_radius(shapes, (0.0, 0.0), with_floor=True)
+            self.assertTrue(np.isfinite(part).all())
+            self.assertAlmostEqual(float(floor.min()), 3.0, delta=0.01)
+            self.assertAlmostEqual(float(floor.max()), 3.0, delta=0.01)
+
+
 class TestExactExit(unittest.TestCase):
+    def test_cone_exit_is_not_below_the_true_exit(self):
+        """2e relecture d'Astra : cône Ø5 pointu (demi-angle atan 0,5), pointe sur l'axe, dy 1, rayon à
+        (sin, cos) = (0,6 ; 0,8) : la fraise occupe [1, 5] ; la sortie calculée n'est pas sous 5 (sinon un brut de
+        rayon 4,99998 ne descendrait pas)."""
+        cone = sim.ToolProfile("cone", 5.0, tip_diameter=0.0, included_angle_deg=math.degrees(2 * math.atan(0.5)))
+        one = np.ones(1)
+        sb = one * (1.0 + 2.5) / 0.6
+        out = sim_rotary.RadialStock._last_inside(cone, one, sb, 0 * one, 0.6 * one, 0.8 * one, one, 0 * one)
+        self.assertGreaterEqual(float(out[0]), 5.0 - 1e-9)
+        self.assertLess(float(out[0]), 5.0 + 1e-3)
+
     def test_surface_not_lowered_through_material_above_the_ball(self):
         """Relecture d'Astra : boule Ø18 pointe sur l'axe ; le rayon à 60° de sa verticale sort de la boule à 9,
         la sortie du cylindre (10,4) est au-delà du brut (10) : la matière 9..10 reste, la surface ne descend pas

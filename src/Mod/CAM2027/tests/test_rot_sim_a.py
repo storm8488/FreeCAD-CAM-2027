@@ -66,9 +66,9 @@ class SequentialStock(sim_rotary.RadialStock):
             if profile.kind == "ball":  # sortie par la sphère (centre à h + rt sur l'axe de la fraise)
                 c = h + rt
                 p = sd * dy + safe_cd * c
-                a = np.clip(p + np.sqrt(np.maximum(p * p - (dy * dy + c * c + dx * dx - rt * rt), 0.0)), smin,
+                b = np.clip(p + np.sqrt(np.maximum(p * p - (dy * dy + c * c + dx * dx - rt * rt), 0.0)), smin,
                             np.where(fin, sb, smin))
-            sb = np.where(fin & ~inside(np.where(fin, sb, 0.0)), a, sb)
+            sb = np.where(fin & ~inside(np.where(fin, sb, 0.0)), b, sb)  # (dichotomie : borne haute)
         sub_r = self.r[i0:i1][:, cols]
         connected = sb >= sub_r - 1e-6
         hit = False

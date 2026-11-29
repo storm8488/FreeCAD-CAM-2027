@@ -51,9 +51,6 @@ WORKERS = max(1, min(4, (os.cpu_count() or 1) // 2))
 WAIT_S = 0.05
 #: tours du point fixe de la carte ``r`` avant de couper un paquet en deux
 FIXED_POINT = 16
-#: interfaces (faces de solides qui se touchent) passées au plus en cherchant le plancher d'un rayon
-FLOOR_STEPS = 6
-
 
 _POOL = []
 
@@ -309,8 +306,8 @@ class RadialStock(object):
 
     @staticmethod
     def _last_inside(profile, smin, sb, dx, sd, cd, dy, h):
-        """Dernier point du rayon dans la fraise (solide convexe : dedans sur [s_min, sortie]) : ``sb`` (sortie du
-        cylindre) s'il y est, sinon dichotomie entre ``s_min`` et ``sb``."""
+        """Sortie du rayon de la fraise (solide convexe : dedans sur [s_min, sortie]) : ``sb`` (sortie du cylindre)
+        s'il y est, sinon par la sphère (boule) ou par dichotomie entre ``s_min`` et ``sb`` (borne haute)."""
         np = _np()
         out = sb.copy()
         k = np.nonzero(~RadialStock._inside(profile, sb, dx, sd, cd, dy, h))[0]
@@ -328,7 +325,7 @@ class RadialStock(object):
             im = RadialStock._inside(profile, m, dx, sd, cd, dy, h)
             a = np.where(im, m, a)
             b = np.where(im, b, m)
-        out[k] = a
+        out[k] = b  # borne haute : la surface descend dès que la fraise peut l'atteindre (« ressort » à 1e-6 près)
         return out
 
     @staticmethod
@@ -476,6 +473,7 @@ class RadialStock(object):
         X = np.stack([A[:, 0], B[:, 0], C[:, 0]], axis=1)
         Y = np.stack([A[:, 1], B[:, 1], C[:, 1]], axis=1) - cy
         Z = np.stack([A[:, 2], B[:, 2], C[:, 2]], axis=1) - cz
+        normal = np.cross(B - A, C - A) if with_floor else None  # sens des faces (triangulation orientée)
         nx = len(self.xs)
         for j, t in enumerate(self.ts.tolist()):
             c, s = math.cos(t), math.sin(t)
@@ -511,27 +509,50 @@ class RadialStock(object):
             zz = z1[seg] + (z2[seg] - z1[seg]) * (self.xs[idx] - x1[seg]) / span
             col = np.full(nx, -np.inf)
             np.maximum.at(col, idx, zz)
-            if with_floor:  # traversée suivante en descendant ; un nombre pair de traversées au même rayon (faces
-                # de deux solides qui se touchent) ne borne pas de vide : on passe à la suivante
-                cand = col.copy()
-                second = np.full(nx, -np.inf)
-                todo = np.isfinite(col)
-                for _ in range(FLOOR_STEPS):
-                    nxt = np.full(nx, -np.inf)
-                    np.maximum.at(nxt, idx, np.where((zz > 0.0) & (zz < cand[idx] - 1e-6), zz, -np.inf))
-                    same = np.zeros(nx, dtype=np.int64)
-                    np.add.at(same, idx, np.abs(zz - nxt[idx]) <= 1e-6)
-                    stop = todo & ~(np.isfinite(nxt) & (same % 2 == 0))
-                    second[stop] = nxt[stop]
-                    todo &= ~stop
-                    cand = nxt
-                    if not todo.any():
-                        break
-                # (au-delà de ``FLOOR_STEPS`` interfaces : pleine jusqu'à l'axe, comme avant le plancher)
-                floor[:, j] = np.where(np.isfinite(col), np.where(np.isfinite(second), second, 0.0), np.nan)
+            if with_floor:
+                facing = (normal[keep][good] @ np.array([0.0, s, c]) > 0.0)[seg]
+                floor[:, j] = np.where(np.isfinite(col), self._floor_of(nx, idx, zz, facing), np.nan)
             col[~np.isfinite(col)] = np.nan
             out[:, j] = np.fmax(out[:, j], col)
         return (out, floor) if with_floor else out
+
+    @staticmethod
+    def _floor_of(nx, idx, zz, facing):
+        """Plancher de chaque ligne ``idx`` (0..nx-1) d'après ses traversées (rayon ``zz``, face tournée vers
+        l'extérieur du rayon : ``facing``) : en descendant depuis l'extérieur, on entre dans un solide par une face
+        tournée vers l'extérieur, on en sort par l'autre ; plancher = rayon où l'on n'est plus dans aucun solide.
+        Traversées confondues (à 1e-6 près) : celles de même sens comptent une fois (arête commune à deux
+        triangles), une entrée et une sortie s'annulent (faces de deux solides qui se touchent). Pas de sortie, ou
+        sens incohérents : 0 (pleine jusqu'à l'axe)."""
+        np = _np()
+        out = np.zeros(nx)
+        pos = zz > 0.0
+        idx, zz, facing = idx[pos], zz[pos], facing[pos]
+        if not len(zz):
+            return out
+        order = np.lexsort((-zz, idx))
+        idx, zz, facing = idx[order], zz[order], facing[order]
+        new = np.ones(len(zz), dtype=bool)
+        new[1:] = (idx[1:] != idx[:-1]) | (zz[:-1] - zz[1:] > 1e-6)
+        starts = np.nonzero(new)[0]
+        net = (np.maximum.reduceat(facing.astype(np.int64), starts)
+               - np.maximum.reduceat((~facing).astype(np.int64), starts))
+        cidx, cz = idx[starts], zz[starts]
+        keep = net != 0
+        cidx, cz, net = cidx[keep], cz[keep], net[keep]
+        if not len(net):
+            return out
+        first = np.ones(len(net), dtype=bool)
+        first[1:] = cidx[1:] != cidx[:-1]
+        group = np.cumsum(first) - 1
+        net = net * net[first][group]  # triangulation retournée : la première traversée est une entrée
+        run = np.cumsum(net)
+        depth = run - (run - net)[first][group]  # solides traversés, ligne par ligne
+        bad = np.zeros(nx, dtype=bool)
+        np.logical_or.at(bad, cidx, depth < 0)
+        cand = np.full(nx, -np.inf)
+        np.maximum.at(cand, cidx, np.where((depth == 0) & ~first, cz, -np.inf))
+        return np.where(np.isfinite(cand) & ~bad, cand, 0.0)
 
     def compare(self, part, tolerance=0.02, lateral=sim.WALL_TOLERANCE):
         """Entaille et reste (comme ``sim.compare``) ; ``gouge_at`` / ``leftover_at`` en (X, θ, rayon de la
