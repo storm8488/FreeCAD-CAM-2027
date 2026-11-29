@@ -2248,6 +2248,12 @@ def op_path_stats(obj):
     return stats
 
 
+def has_op_path_stats(obj):
+    """Vrai si ``op_path_stats(obj)`` est déjà connu (sans relire ni copier le parcours)."""
+    hit = path_cache(obj).get("stats")
+    return hit is not None and hit[0] == _feed_key(obj)
+
+
 def warm_op_path_stats(obj, chunk=STATS_CHUNK):
     """``op_path_stats(obj)`` par tranches : générateur qui rend la main après chaque tranche de ``chunk``
     commandes (le panneau Projet lit ainsi pendant que l'interface est libre les parcours de l'autre face d'un

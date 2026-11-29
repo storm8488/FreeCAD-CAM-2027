@@ -72,11 +72,13 @@ class TestWarmOpPathStats(unittest.TestCase):
 
     def test_warm_then_hit(self):
         opsmod._PATH_STATS.clear()
+        self.assertFalse(opsmod.has_op_path_stats(self.op))
         steps = sum(1 for _ in opsmod.warm_op_path_stats(self.op, chunk=500))
         self.assertGreater(steps, 1)  # rendu la main entre les tranches
         cached = opsmod.path_cache(self.op)["stats"][1]
         self.assertEqual(cached, _reference_stats(self.op.Path))
         self.assertIs(opsmod.op_path_stats(self.op), cached)
+        self.assertTrue(opsmod.has_op_path_stats(self.op))
         self.assertEqual(list(opsmod.warm_op_path_stats(self.op)), [])  # déjà lu : rien à faire
 
     def test_path_changed_between_slices_is_not_kept(self):
