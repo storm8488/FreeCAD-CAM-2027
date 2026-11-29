@@ -392,6 +392,9 @@ class RotaryModel(object):
         keep = (ty.min(axis=1) <= reach) & (ty.max(axis=1) >= -reach) & (tz.max(axis=1) > 0.0)
         if not keep.any():  # aucune facette sous la fraise : OpenCamLib planterait sur une surface vide (T3)
             return np.full(len(xs), np.nan)
+        if type(cutter).__name__ == "BallCutter":
+            keep &= _above_floor(self.v[:, 0], yr, zr, self.f, keep, tz.max(axis=1), np.asarray(xs, dtype=float),
+                                 float(cutter.getRadius()))
         stl = ocl.STLSurf()
         X = self.v[:, 0]
         for a, b, d in self.f[keep].tolist():
@@ -406,6 +409,52 @@ class RotaryModel(object):
         z = np.array([p.z for p in bdc.getCLPoints()], dtype=float)
         z[z <= -1.0e6 + 1.0] = np.nan
         return z
+
+
+def _above_floor(X, yr, zr, f, keep, tri_zmax, xs, R):
+    """Facettes gardées qui peuvent porter la boule (rayon ``R``) en au moins un point de ``xs`` : résultat
+    d'OpenCamLib inchangé, surface STL plus petite (finition 3D rotative : la reconstruire facette par facette
+    à chaque angle coûtait autant que le calcul).
+
+    La pointe posée sur une facette est sous le point de contact, donc sous le haut de la facette ; un sommet à
+    une distance d < R de l'axe de la fraise la porte au moins à ``z + sqrt(R² - d²) - R``. Une facette dont le
+    haut est sous ce plancher en tous les points de sa fenêtre (son étendue en X, élargie de R) ne touche
+    jamais la boule la première : elle est écartée."""
+    np = _np()
+    n = len(xs)
+    verts = np.unique(f[keep])
+    vx, vy, vz = X[verts], yr[verts], zr[verts]
+    near = np.abs(vy) < R
+    vx, vy, vz = vx[near], vy[near], vz[near]
+    floor = np.full(n + 1, -np.inf)  # case n : borne des fenêtres qui vont jusqu'au bout
+    if len(vx):
+        half = np.sqrt(R * R - vy * vy)
+        lo = np.searchsorted(xs, vx - half, "left")
+        hi = np.searchsorted(xs, vx + half, "right")
+        counts = hi - lo
+        m = int(counts.sum())
+        if m:
+            k = np.repeat(np.arange(len(vx)), counts)
+            smp = np.repeat(lo, counts) + (np.arange(m) - np.repeat(np.cumsum(counts) - counts, counts))
+            d2 = (xs[smp] - vx[k]) ** 2 + vy[k] ** 2
+            z = vz[k] + np.sqrt(np.clip(R * R - d2, 0.0, None)) - R
+            order = np.argsort(smp, kind="stable")
+            ss, zs = smp[order], z[order]
+            starts = np.flatnonzero(np.r_[True, ss[1:] != ss[:-1]])
+            floor[ss[starts]] = np.maximum.reduceat(zs, starts)
+    out = np.ones(len(f), dtype=bool)
+    idx = np.flatnonzero(keep)
+    fx = X[f[idx]]
+    lo = np.searchsorted(xs, fx.min(axis=1) - R, "left")
+    hi = np.searchsorted(xs, fx.max(axis=1) + R, "right")
+    some = hi > lo
+    # plancher le plus bas de chaque fenêtre [lo, hi) : minimum par tranches (``reduceat`` sur les bornes)
+    lowest = np.full(len(idx), -np.inf)
+    if some.any():
+        bounds = np.stack([lo[some], hi[some]], axis=1).ravel()
+        lowest[some] = np.minimum.reduceat(floor, bounds)[::2]
+    out[idx] = ~some | (tri_zmax[idx] >= lowest - 1e-9)
+    return out
 
 
 #: pente (dz / déplacement) au-delà de laquelle deux points voisins d'une passe sont reliés par une marche

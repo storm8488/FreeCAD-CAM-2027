@@ -436,5 +436,51 @@ class TestFlipGrid(unittest.TestCase):
                     self.assertAlmostEqual(zb.xs[ib], 2 * center[0] - za.xs[i], places=9, msg=W)
 
 
+
+class TestRotaryHeightsCull(unittest.TestCase):
+    """[25] finition 3D rotative : facettes qui ne portent jamais la boule écartées avant OpenCamLib, mêmes
+    hauteurs (mesure : 1,3 à 1,6 fois plus rapide sur la sphère maillée et la figurine de l'audit)."""
+
+    def test_same_heights(self):
+        import Mesh
+        import Part
+        from cam2027.project import rotary
+        from cam2027.project.scallop import make_cutter
+
+        np = __import__("numpy")
+        shape = Part.makeCylinder(12, 60, FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(1, 0, 0)).fuse(
+            Part.makeSphere(6, FreeCAD.Vector(20, 0, 11))).cut(Part.makeBox(8, 30, 6, FreeCAD.Vector(35, -15, 8)))
+        model = rotary.RotaryModel([shape], (0.0, 0.0), deflection=0.05)
+        sphere = rotary.RotaryModel.__new__(rotary.RotaryModel)
+        m = Mesh.createSphere(15.0, 80)
+        pts, facets = m.Topology
+        sphere.v = np.array([(p.x, p.y, p.z) for p in pts])
+        sphere.f = np.array(facets, dtype=np.int64)
+        sphere.y, sphere.z = sphere.v[:, 1], sphere.v[:, 2]
+        cutter = make_cutter(6.0, 3.0, 24.0)
+        real = rotary._above_floor
+        culled = []
+
+        def spy(*args):
+            out = real(*args)
+            culled.append(int((~out[args[4]]).sum()))
+            return out
+
+        for mdl in (model, sphere):
+            xs = np.linspace(mdl.v[:, 0].min(), mdl.v[:, 0].max(), 161)
+            for theta in (0.0, 0.7, 2.1, 3.9, 5.5):
+                try:
+                    rotary._above_floor = spy
+                    got = mdl.heights(theta, xs, cutter, 3.5)
+                    rotary._above_floor = lambda X, yr, zr, f, keep, *a: np.ones(len(f), dtype=bool)
+                    ref = mdl.heights(theta, xs, cutter, 3.5)
+                finally:
+                    rotary._above_floor = real
+                self.assertTrue(np.array_equal(np.isnan(got), np.isnan(ref)))
+                both = ~np.isnan(ref)
+                self.assertLess(float(np.abs(got[both] - ref[both]).max()), 1e-9, theta)
+        self.assertGreater(sum(culled), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
