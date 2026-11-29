@@ -1085,7 +1085,6 @@
   "through hole": "débouchant",
   "Probe the origin": "Palper l'origine",
   "Probing program (G38.2) that sets the work offset from a corner, a hole or the top surface": "Programme de palpage (G38.2) qui fixe l'origine pièce depuis un coin, un trou ou la surface du dessus",
-  "Bring the probe above the part (near the corner, or inside the hole) before running the program. Each contact sets one axis of the work offset; the spindle is stopped.": "Amenez le palpeur au-dessus de la pièce (près du coin, ou dans le trou) avant de lancer le programme. Chaque contact fixe un axe de l'origine pièce ; la broche est arrêtée.",
   "Probe tip diameter": "Diamètre de la bille du palpeur",
   "Touch plate thickness": "Épaisseur de la plaque de touche",
   "Probing feed": "Avance de palpage",
@@ -2156,5 +2155,6 @@
   "Cannot read {path}: {error}": "Impossible de lire {path} : {error}",
   "Fit the size to the stock": "Ajuster la taille au brut",
   "Scale the model, proportions kept, so that it fills the stock without sticking out": "Agrandit ou réduit le modèle, proportions gardées, pour qu'il remplisse le brut sans dépasser",
-  "The model cannot fit in the stock.": "Le modèle ne peut pas tenir dans le brut."
+  "The model cannot fit in the stock.": "Le modèle ne peut pas tenir dans le brut.",
+  "Bring the probe above the part before running the program: for a corner, about 10 mm inside both edges (within 5 mm); for a hole, inside the hole close to its centre. Each contact sets one axis of the work offset; the spindle is stopped.": "Amenez le palpeur au-dessus de la pièce avant de lancer le programme : pour un coin, à environ 10 mm des deux bords (à 5 mm près) ; pour un trou, dans le trou près de son centre. Chaque contact fixe un axe de l'origine pièce ; la broche est arrêtée."
 }

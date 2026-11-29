@@ -79,7 +79,7 @@ class TestProbeReopen(_PartCase):
         # le programme exporté reste en millimètres (G21 du postprocesseur) et palpe toujours
         text, analysis, issues = proj.preview_gcode()
         self.assertIn("G21", text)
-        self.assertEqual(text.count("G38.2"), 3 + 1 + 2 + 2)
+        self.assertEqual(text.count("G38.2"), 3 + 1 + 4 + 2)  # trou : deux passes (nuit 5, C4)
         self.assertFalse([m for lvl, m in issues if lvl == "error"])
 
 

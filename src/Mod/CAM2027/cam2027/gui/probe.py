@@ -27,7 +27,7 @@ class ProbeDialog(QtWidgets.QDialog):
         self.setWindowTitle(tr("Probe the origin"))
         self.setMinimumWidth(560)
         form = QtWidgets.QFormLayout(self)
-        hint = QtWidgets.QLabel(tr("Bring the probe above the part (near the corner, or inside the hole) before running the program. Each contact sets one axis of the work offset; the spindle is stopped."))
+        hint = QtWidgets.QLabel(tr("Bring the probe above the part before running the program: for a corner, about 10 mm inside both edges (within 5 mm); for a hole, inside the hole close to its centre. Each contact sets one axis of the work offset; the spindle is stopped."))
         hint.setWordWrap(True)
         theme.set_role(hint, "muted")
         form.addRow(hint)

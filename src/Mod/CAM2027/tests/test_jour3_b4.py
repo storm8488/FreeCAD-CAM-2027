@@ -608,7 +608,7 @@ def run_probe(lines, start, boxes, tip):
                 if axis in words:
                     origin[k] = m[k] - words[axis]
             continue
-        if g not in ("G0", "G38.2"):
+        if g not in ("G0", "G38.2", "G38.3"):
             continue
         target = list(m)
         for k, axis in enumerate("XYZ"):
@@ -634,6 +634,9 @@ def run_probe(lines, start, boxes, tip):
                 if (face - m[k]) * d >= -1e-9:
                     hits.append(face)
         reach = [h for h in hits if (h - target[k]) * d <= 1e-9]
+        if not reach and g == "G38.3":  # palpage sans alarme : course complète
+            m = target
+            continue
         if not reach:
             raise AssertionError("probe alarm (no contact): %s" % line)
         m[k] = min(reach, key=lambda h: abs(h - m[k]))

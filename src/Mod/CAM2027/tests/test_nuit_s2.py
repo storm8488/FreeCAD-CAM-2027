@@ -521,11 +521,12 @@ class TestHoles(unittest.TestCase):
 
 PROBE = {"present": True, "tip_diameter_mm": 2.0, "plate_thickness_mm": 0.0, "feed_mm_min": 100.0, "travel_mm": 25.0}
 
-CORNER_FL = ["(Fraiz probe origin: corner front-left)", "M5", "G21", "G90", "G54", "G91",
+CORNER_FL = ["(Fraiz probe origin: corner front-left, start 4 to 15 mm inside both edges)", "M5", "G21", "G90",
+             "G54", "G91",
              "G38.2 Z-25 F100", "G10 L20 P1 Z0", "G0 Z2",
-             "G0 X-16", "G0 Z-5", "G38.2 X11 F100", "G10 L20 P1 X-1", "G0 X-5", "G0 Z5",
+             "G0 X-16", "G38.3 Z-5 F100", "G38.2 X11 F100", "G10 L20 P1 X-1", "G0 X-5", "G0 Z5",
              "G90", "G0 X10", "G91",
-             "G0 Y-16", "G0 Z-5", "G38.2 Y11 F100", "G10 L20 P1 Y-1", "G0 Y-5", "G0 Z5",
+             "G0 Y-16", "G38.3 Z-5 F100", "G38.2 Y11 F100", "G10 L20 P1 Y-1", "G0 Y-5", "G0 Z5",
              "G90", "G0 X0 Y0"]
 
 
@@ -561,8 +562,8 @@ class TestProbe(unittest.TestCase):
         self.assertIn("G10 L20 P2 X1", back_right)
         self.assertIn("G10 L20 P2 Y1", back_right)
         hole = probe.probe_gcode(m, "hole", hole_diameter=8.0, offset_mode="G92")
-        self.assertEqual(hole[5:], ["G91", "G38.2 X9 F100", "G92 X3", "G90", "G0 X0",
-                                    "G91", "G38.2 Y9 F100", "G92 Y3", "G90", "G0 X0 Y0"])
+        once = ["G91", "G38.2 X9 F100", "G92 X3", "G90", "G0 X0", "G91", "G38.2 Y9 F100", "G92 Y3", "G90"]
+        self.assertEqual(hole[5:], once + ["G0 Y0"] + once + ["G0 X0 Y0"])  # deux passes (nuit 5, C4)
         plate = machine(probe=dict(PROBE, plate_thickness_mm=19.6))
         self.assertIn("G10 L20 P1 Z19.6", probe.probe_gcode(plate, "z"))
         with self.assertRaises(UserError):
