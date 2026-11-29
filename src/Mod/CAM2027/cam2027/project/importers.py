@@ -390,6 +390,10 @@ def surface_clone(src):
     clone.Shape = Part.getShape(src, noElementMap=True)
     clone.Proxy.props_changed_clear()
     clone.purgeTouched()
+    if FreeCAD.GuiUp:
+        from draftutils import gui_utils
+
+        gui_utils.select(clone)  # comme ``Draft.clone`` : « Ajouter une opération » part de la sélection
     return clone
 
 

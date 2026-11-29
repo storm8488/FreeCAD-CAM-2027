@@ -53,19 +53,22 @@ class TestSurfaceCloneWithoutCopy(unittest.TestCase):
         self.doc.recompute()
         return clone
 
-    @staticmethod
-    def _same(a, b):
-        return (len(a.Shape.Faces), round(a.Shape.Area, 6), str(a.Shape.BoundBox), a.Placement.isSame(b.Placement, 1e-9))
+    def _assert_same(self, ours, upstream):
+        self.assertEqual(len(ours.Shape.Faces), len(upstream.Shape.Faces))
+        self.assertAlmostEqual(ours.Shape.Area, upstream.Shape.Area, places=6)
+        self.assertEqual(str(ours.Shape.BoundBox), str(upstream.Shape.BoundBox))
+        self.assertTrue(ours.Placement.isSame(upstream.Placement, 1e-9), (ours.Placement, upstream.Placement))
+        self.assertTrue(ours.Shape.Placement.isSame(upstream.Shape.Placement, 1e-9))
 
     def test_same_shape_as_the_recomputed_draft_clone(self):
-        self.src.Placement.Base = FreeCAD.Vector(3, -2, 1)
+        self.src.Placement = FreeCAD.Placement(FreeCAD.Vector(3, -2, 1), FreeCAD.Rotation(FreeCAD.Vector(0, 0, 1), 30))
         self.doc.recompute()
         ours, upstream = self.importers.surface_clone(self.src), self._upstream_clone()
-        self.assertEqual(self._same(ours, upstream), self._same(upstream, ours))
+        self._assert_same(ours, upstream)
         # la surface change ensuite (pièce déplacée dans le brut) : le clone suit comme celui de Draft
         self.src.Shape = self.shape.transformGeometry(FreeCAD.Matrix(1, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1))
         self.doc.recompute()
-        self.assertEqual(self._same(ours, upstream), self._same(upstream, ours))
+        self._assert_same(ours, upstream)
 
 
 if __name__ == "__main__":
