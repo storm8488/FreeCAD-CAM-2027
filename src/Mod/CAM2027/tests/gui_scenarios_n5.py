@@ -448,6 +448,72 @@ def scenario_import_rotary_fit(scenario, files, tmp):
     G.pump(0.3)
 
 
+def scenario_import_free_angle(scenario, files, tmp):
+    """[F1 nuit 5] Brut boîte 200 x 200 x 60 ; modèle : bloc 40 x 40 x 50 au-dessus de Z 0 et plaque 300 x 300
+    sous Z 0. Pouces : changer d'unité ne crée pas de taille « saisie » (arrondi à 4 décimales) et les textes sont
+    en pouces ; angle libre de 30° : aucun bouton de quart de tour coché, aperçu tourné ; « rejeter sous le
+    zéro » : seul le bloc gardé compte, il tient dans le brut ; importé tourné de 30°."""
+    import math
+
+    import Part
+
+    _t2().window_size()
+    proj = G.new_project(scenario, "Free angle")
+    if proj is None:
+        return
+    proj.create_job([], stock={"kind": "box", "length": 200.0, "width": 200.0, "height": 60.0,
+                               "origin": [-100.0, -100.0, -60.0]})
+    path = os.path.join(tmp, "free-angle.step")
+    Part.makeCompound([Part.makeBox(40, 40, 50, FreeCAD.Vector(-20, -20, 0)),
+                       Part.makeBox(300, 300, 4, FreeCAD.Vector(-150, -150, -5))]).exportStep(path)
+    seen = {}
+
+    def drive(page):
+        page.unit_in.setChecked(True)
+        G.pump(0.2)
+        seen["inch_pending"] = page._pending_size()
+        seen["inch_text"] = page.transform_info.text()
+        page.angle_spin.setValue(30.0)
+        G.pump(0.2)
+        seen["angle"] = (page.rotate_z, page.rot_group.checkedButton() is None, round(page._last[1]["box"].XLength, 2))
+        page.primary_button.click()  # Position
+        G.pump(0.3)
+        seen["scale"] = page.scale
+        seen["full"] = page.overflow_label.text()
+        page.discard_check.setChecked(True)
+        G.pump(0.3)
+        seen["kept"] = page.overflow_label.text()
+        shot(scenario, "import-free-angle", page)
+        return True
+
+    _import_page_in_stock(scenario, path, drive)
+    G.log("  free angle: %s" % seen)
+    if seen.get("inch_pending") is not False:
+        G.problem(scenario, "free angle: switching to inches made a pending size (rounding): %r" % seen.get("inch_pending"))
+    if seen.get("scale") != (1.0, 1.0, 1.0):
+        G.problem(scenario, "free angle: scale changed by the inch rounding: %s" % (seen.get("scale"),))
+    if "2.1654 in" not in seen.get("inch_text", "").replace(",", "."):
+        G.problem(scenario, "free angle: sizes not shown in inches (4 decimals): %r" % seen.get("inch_text"))
+    width = round(300 * (math.cos(math.radians(30)) + math.sin(math.radians(30))), 2)
+    if seen.get("angle") != (30.0, True, width):
+        G.problem(scenario, "free angle: 30 degrees not applied (rotation, buttons, width %s): %s" % (width, seen.get("angle")))
+    if seen.get("full") == G.tr("The model fits in the stock."):
+        G.problem(scenario, "free angle: the 300 mm plate is reported as fitting")
+    if seen.get("kept") != G.tr("The model fits in the stock."):
+        G.problem(scenario, "free angle: with the plate discarded, overflow still counts it: %r" % seen.get("kept"))
+    proj = G.project()
+    models = list(proj.job.Model.Group) if proj is not None and proj.has_job else []
+    if len(models) != 1:
+        G.problem(scenario, "free angle: imported part not in the job")
+    else:
+        bb = models[0].Shape.BoundBox
+        want = 40 * (math.cos(math.radians(30)) + math.sin(math.radians(30)))
+        if abs(bb.XLength - want) > 1e-3 or abs(bb.ZMax) > 1e-3 or bb.ZMin < -50 - 1e-3:
+            G.problem(scenario, "free angle: imported part not turned by 30 degrees or not cut: %s" % bb)
+    FreeCAD.closeDocument(proj.doc.Name)
+    G.pump(0.3)
+
+
 def scenario_import_both_sides(scenario, files, tmp):
     """Projet double face (« Dimensions du brut ») : la page Position propose « Créer les deux côtés », cochée ;
     Importer place la pièce et crée la face B (pièce retournée autour de X) en une étape d'annulation."""
@@ -816,4 +882,5 @@ def scenarios(h, files, tmp):
         ("n5-import-both-sides", lambda: _run("n5-import-both-sides", lambda: scenario_import_both_sides("n5-import-both-sides", files, tmp))),
         ("n5-journey", lambda: _run("n5-journey", lambda: scenario_journey("n5-journey", files, tmp))),
         ("n5-import-big-mesh", lambda: _run("n5-import-big-mesh", lambda: scenario_import_big_mesh("n5-import-big-mesh", files, tmp))),
+        ("n5-import-free-angle", lambda: _run("n5-import-free-angle", lambda: scenario_import_free_angle("n5-import-free-angle", files, tmp))),
     )
