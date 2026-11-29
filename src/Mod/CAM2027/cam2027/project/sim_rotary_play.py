@@ -66,8 +66,18 @@ class RotaryPlayer(object):
         else:
             self.distance = np.zeros(0)
         self.length = float(self.distance[-1]) if n else 0.0
+        # coût estimé du balayage de chaque état (positions de coupe du segment qui y arrive, comme
+        # ``sweep_states`` ; 0 au-dessus du brut) : une tranche se choisit en coût, pas en nombre d'états (une
+        # tranche agrandie sur des rapides au-dessus du brut durait des secondes dans la matière)
+        cuts = np.ones(n)
+        if n:
+            pas = min(stock.res_x, stock.res_t * R) / 2.0
+            span = np.max(np.abs(np.diff(self.P, axis=0)) * np.array([1.0, 1.0, 1.0, R]), axis=1)
+            low = np.minimum(self.P[:-1, 2], self.P[1:, 2]) < R
+            cuts[1:] = np.where(low, np.maximum(1.0, np.ceil(span / pas)), 0.0) + 1.0
+        self.cost = np.concatenate([[0.0], np.cumsum(cuts)])
+        self._rate = 1000.0  # positions de coupe balayées par seconde (mesuré)
         self.done = 0  # états déjà balayés : 0 .. done - 1
-        self._chunk = 1  # tranche adaptée au budget dès la première mesure
         per = stock.r.nbytes + stock.deep.nbytes
         self.limit = max(1, int(max_bytes // max(per, 1)))  # instantanés gardés au plus
         keep = max(1, min(int(snapshots or 1), self.limit))
@@ -136,13 +146,17 @@ class RotaryPlayer(object):
         moins une tranche). Retourne ``done``."""
         import bisect
 
+        np = _np()
         target = max(0, min(int(target), self.count))
         stop_at = None if budget is None else time.perf_counter() + budget
         while self.done < target:
             o = self.op_at(self.done)
             _label, profile, start, end = self.ops[o]
             m = bisect.bisect_right(self.marks, self.done)
-            j = min(target, end, self.marks[m] if m < len(self.marks) else self.count, self.done + self._chunk)
+            j = min(target, end, self.marks[m] if m < len(self.marks) else self.count)
+            if budget is not None:  # tranche d'environ 1/4 du budget au rythme mesuré, un état au moins
+                limit = self.cost[self.done] + max(1.0, self._rate * budget / 4.0)
+                j = max(self.done + 1, min(j, int(np.searchsorted(self.cost, limit, "right")) - 1))
             if profile is not None:
                 resume = self.done > start  # repart du dernier état balayé, sans le recouper
                 a = self.done - 1 if resume else self.done
@@ -152,9 +166,9 @@ class RotaryPlayer(object):
                 self.stock.sweep_states(states, profile, self.tolerance, resume=resume)
                 dt = time.perf_counter() - t
                 self.work += dt
-                if budget is not None:  # tranche d'environ 1/8 du budget
-                    want = max(budget / 8.0, 0.002)
-                    self._chunk = int(max(1, min(4096, self._chunk * want / max(dt, 1e-5))))
+                if dt > 0.002:  # rythme lissé (une tranche trop courte mesure surtout le surcoût)
+                    rate = (self.cost[j] - self.cost[self.done]) / dt
+                    self._rate = max(50.0, 0.7 * self._rate + 0.3 * rate)
             self.done = j
             due = self.done in self.marks or self.work - self._last_snap >= SNAPSHOT_SECONDS
             if due and self.done not in self.snapshots:
