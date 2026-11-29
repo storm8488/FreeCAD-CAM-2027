@@ -142,5 +142,109 @@ class TestMeshSurfaceInChunks(unittest.TestCase):
         self.assertTrue(chunked.BoundBox.isInside(one.BoundBox.Center))
 
 
+class TestFreeAngle(unittest.TestCase):
+    """[F1 nuit 5] Rotation à angle libre autour de Z et dépassement compté sur ce qui est gardé."""
+
+    def setUp(self):
+        self.part = Part.makeBox(58, 49, 120)
+        self.box = self.part.BoundBox
+        self.pts = _points(self.part)
+
+    def test_free_angle_box_from_the_points(self):
+        """Disque de rayon 20 tourné de 45° : 40 de large (les coins de sa boîte donnaient 56,6)."""
+        import math
+
+        import numpy
+
+        a = numpy.linspace(0, 2 * math.pi, 361)
+        pts = numpy.stack([20 * numpy.cos(a), 20 * numpy.sin(a), numpy.zeros_like(a)], axis=1)
+        pts = numpy.concatenate([pts, pts + (0, 0, 10)])
+        box = FreeCAD.BoundBox(-20, -20, 0, 20, 20, 10)
+        stock = {"xmin": -100, "xmax": 100, "ymin": -100, "ymax": 100, "zmin": -50, "zmax": 0}
+        _m, info = modelplace.placement_matrix(box, {"rotate_z": 45, "points": pts}, stock)
+        self.assertAlmostEqual(info["box"].XLength, 40.0, places=3)
+        self.assertAlmostEqual(info["box"].ZMax, 0.0, places=9)
+        _m, info = modelplace.placement_matrix(box, {"rotate_z": 45}, stock)  # sans les points : les coins
+        self.assertAlmostEqual(info["box"].XLength, 40 * 2 ** 0.5, places=6)
+        _m, info = modelplace.placement_matrix(box, {"rotate_z": 90, "points": pts}, stock)  # quart : la boîte
+        self.assertAlmostEqual(info["box"].XLength, 40.0, places=9)
+
+    def test_fit_keeps_a_free_angle_that_fits(self):
+        cyl_z = _cyl(V(0, 0, -130), FreeCAD.Rotation(), 40.0, 130.0)
+        spec = {"orientation": "top", "rotate_z": 30.0, "points": self.pts,
+                "stock_bounds": modelplace.round_stock_bounds(cyl_z), "axis_z": None}
+        fit = modelplace.best_fit(self.box, self.pts, cyl_z, spec)
+        self.assertEqual((fit["orientation"], fit["rotate_z"], fit["overflow"]), ("top", 30.0, 0.0))
+
+    def test_fit_leaves_a_free_angle_that_does_not_fit(self):
+        cyl_x = _cyl(V(-70, 0, 0), FreeCAD.Rotation(V(0, 1, 0), 90), 40.0, 140.0)
+        spec = {"orientation": "top", "rotate_z": 30.0, "points": self.pts,
+                "stock_bounds": modelplace.round_stock_bounds(cyl_x), "axis_z": modelplace.axis_z(cyl_x)}
+        fit = modelplace.best_fit(self.box, self.pts, cyl_x, spec)
+        self.assertEqual(fit["overflow"], 0.0)
+        self.assertIn(fit["rotate_z"], modelplace.ROTATIONS_Z)
+
+    def test_carry_scale_free_angle(self):
+        self.assertEqual(modelplace.carry_scale((0.5, 1, 1), ("top", 30.0), ("left", 0)), (1.0, 1.0, 0.5))
+        self.assertEqual(modelplace.carry_scale((0.5, 1, 1), ("top", 0), ("top", 30.0)), (0.5, 1.0, 1.0))
+
+    def test_carry_scale_at_45_degrees(self):
+        """Relecture : à -135°, X et Y finaux sont aussi près de X du fichier ; l'échelle (0,5 ; 1 ; 1) revenait
+        (1 ; 1 ; 1)."""
+        self.assertEqual(modelplace.carry_scale((0.5, 1, 1), ("top", -135.0), ("top", -135.0)), (0.5, 1.0, 1.0))
+        self.assertEqual(sorted(modelplace.carry_scale((0.5, 1, 1), ("top", 45.0), ("top", 0))), [0.5, 1.0, 1.0])
+
+    def test_best_fit_free_angle_without_points_in_spec(self):
+        """Relecture : ``best_fit`` prend ses ``points`` pour un angle libre même absents de ``spec``."""
+        bar = Part.makeBox(100, 10, 10, V(-50, -5, -5))
+        bar.rotate(V(0, 0, 0), V(0, 0, 1), 45)  # barre dessinée à 45° dans le fichier, redressée à -45°
+        pts = _points(bar)
+        cyl_x = _cyl(V(-51, 0, 0), FreeCAD.Rotation(V(0, 1, 0), 90), 8.0, 102.0)
+        spec = {"rotate_z": -45.0, "stock_bounds": modelplace.round_stock_bounds(cyl_x), "axis_z": 0.0}
+        fit = modelplace.best_fit(bar.BoundBox, pts, cyl_x, spec)
+        self.assertEqual((fit["rotate_z"], fit["overflow"]), (-45.0, 0.0))
+
+    def test_kept_points_include_the_cut_edge(self):
+        """Triangle pointe en haut (Z 10), base à Z -10 sur 100 de large, coupé à Z 0 : 50 de large gardés."""
+        import numpy
+
+        pts = numpy.array([(0, 0, 10), (-50, 0, -10), (50, 0, -10)], dtype=float)
+        kept = modelplace.kept_points(pts, numpy.array([(0, 1, 2)]), 0.0)
+        box = modelplace.kept_box(kept)
+        self.assertAlmostEqual(box.XLength, 50.0, places=9)
+        self.assertAlmostEqual(box.ZMin, 0.0, places=9)
+        self.assertEqual(len(modelplace.kept_points(pts, None, 0.0)), 1)  # sans triangles : sommets seuls
+        self.assertIsNone(modelplace.kept_box(modelplace.kept_points(pts, None, 20.0)))
+
+    def test_overflow_counts_only_what_is_kept(self):
+        """Bloc 40 x 40 au-dessus de Z 0 et plaque 300 x 300 dessous, brut 200 x 200 : la plaque rejetée ne
+        dépasse plus (« Dépasse du brut » la comptait : X/Y ± 50)."""
+        import numpy
+
+        block, plate = Part.makeBox(40, 40, 50, V(-20, -20, 0)), Part.makeBox(300, 300, 4, V(-150, -150, -5))
+        pts = numpy.concatenate([_points(block), _points(plate)])
+        stock = {"xmin": -100, "xmax": 100, "ymin": -100, "ymax": 100, "zmin": -60, "zmax": 0}
+        m, info = modelplace.placement_matrix(Part.makeCompound([block, plate]).BoundBox, {}, stock)
+        a = m.A
+        rot = numpy.array([[a[0], a[1], a[2]], [a[4], a[5], a[6]], [a[8], a[9], a[10]]])
+        placed = pts.dot(rot.T) + numpy.array((a[3], a[7], a[11]))
+        self.assertEqual(modelplace.overflow(info["box"], stock)["x+"], 50.0)
+        kept = modelplace.kept_box(modelplace.kept_points(placed, None, info["zero_z"]))
+        self.assertEqual({k: v for k, v in modelplace.overflow(kept, stock).items() if v}, {})
+
+    def test_best_fit_discard_ignores_the_discarded_part_along_the_axis(self):
+        """Brut du 4e axe : une plaque longue sous le plan zéro, rejetée, ne compte plus aux bouts de l'axe."""
+        import numpy
+
+        cyl_x = _cyl(V(-70, 0, 0), FreeCAD.Rotation(V(0, 1, 0), 90), 40.0, 140.0)
+        block, plate = Part.makeBox(100, 20, 20, V(-50, -10, 0)), Part.makeBox(400, 20, 2, V(-200, -10, -3))
+        pts = numpy.concatenate([_points(block), _points(plate)])
+        box = Part.makeCompound([block, plate]).BoundBox
+        spec = {"orientation": "top", "rotate_z": 0, "stock_bounds": modelplace.round_stock_bounds(cyl_x),
+                "axis_z": modelplace.axis_z(cyl_x), "depth": 50.0}  # bloc centré sur l'axe
+        fit = modelplace.best_fit(box, pts, cyl_x, spec, discard=True)
+        self.assertEqual((fit["orientation"], fit["rotate_z"], fit["overflow"]), ("top", 0, 0.0))
+
+
 if __name__ == "__main__":
     unittest.main()

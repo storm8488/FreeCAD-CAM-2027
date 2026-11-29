@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 """[B] Page « Importer un modèle 3D » quand le brut existe : deux étapes dans le panneau contextuel.
 
-1. **Transformer** : orientation initiale (la face du modèle qui regarde vers le haut), rotation autour de Z,
+1. **Transformer** : orientation initiale (la face du modèle qui regarde vers le haut), rotation autour de Z
+   (quarts de tour ou angle libre),
    taille X / Y / Z (proportions gardées, Appliquer), unités, centrage dans le brut.
 2. **Position** : profondeur du plan zéro sous le dessus du brut (curseur + valeur), rejet de ce qui est sous le
    plan zéro, dépassements du brut montrés en rouge ; Retour / Importer / Annuler.
@@ -172,6 +173,7 @@ class ImportPage(Page):
         if self.round is not None:
             self.stock = modelplace.round_stock_bounds(self.round)
         self._points = None  # sommets du maillage d'aperçu (numpy), lus une fois
+        self._facets = None  # ses triangles (numpy), pour le bord coupé par le plan zéro
         self.orientation = "top"
         self.rotate_z = 0
         self.scale = (1.0, 1.0, 1.0)
@@ -179,6 +181,7 @@ class ImportPage(Page):
         self.flush = False  # brut rond d'axe X : « au ras du dessus » demandé au lieu du centrage sur l'axe
         self.step = 0
         self._busy = False
+        self._typed = False  # une taille a été saisie dans les champs depuis la dernière taille appliquée
         self.preview = None
         self._over_timer = QtCore.QTimer(self)
         self._over_timer.setSingleShot(True)
@@ -257,6 +260,19 @@ class ImportPage(Page):
         row.addStretch(1)
         self.rot_buttons[0].setChecked(True)
         lay.addLayout(row)
+        # angle libre (degrés) : les boutons ci-dessus en sont les raccourcis
+        angle_row = QtWidgets.QHBoxLayout()
+        angle_row.addWidget(QtWidgets.QLabel(tr("Angle")))
+        self.angle_spin = QtWidgets.QDoubleSpinBox()
+        self.angle_spin.setRange(-180.0, 180.0)
+        self.angle_spin.setDecimals(2)
+        self.angle_spin.setSuffix("°")
+        self.angle_spin.setKeyboardTracking(False)
+        self.angle_spin.setToolTip(tr("Any angle about Z, in degrees"))
+        self.angle_spin.valueChanged.connect(self._angle_edited)
+        angle_row.addWidget(self.angle_spin)
+        angle_row.addStretch(1)
+        lay.addLayout(angle_row)
         # brut rond : les orientations sont des quarts de tour ; ce bouton essaie les 24 et garde celle qui tient
         self.fit_button = QtWidgets.QPushButton(tr("Fit in the round stock"))
         self.fit_button.setToolTip(tr("Turn the model so that it fits best in the cylinder (its long side along the cylinder axis)"))
@@ -372,37 +388,56 @@ class ImportPage(Page):
     def _factor(self):
         return INCH if self.unit_in.isChecked() else 1.0
 
+    def _free_angle(self):
+        return abs(self.rotate_z / 90.0 - round(self.rotate_z / 90.0)) > 1e-9
+
+    def _vertices(self):
+        """Sommets du maillage d'aperçu (numpy), lus une fois."""
+        import numpy
+
+        if self._points is None:
+            self._points = numpy.array([(v.x, v.y, v.z) for v in self.mesh.Topology[0]], dtype=float).reshape(-1, 3)
+        return self._points
+
+    def _triangles(self):
+        import numpy
+
+        if self._facets is None:
+            self._facets = numpy.array(self.mesh.Topology[1], dtype=int).reshape(-1, 3)
+        return self._facets
+
     def _oriented(self):
-        return modelplace.oriented_box(self.box, self.orientation, self.rotate_z)
+        return modelplace.oriented_box(self.box, self.orientation, self.rotate_z,
+                                       self._vertices() if self._free_angle() else None)
 
     def spec(self):
-        """Réglages courants (ceux de ``modelplace.placement_matrix``) ; ``discard_below`` à part."""
+        """Réglages courants (ceux de ``modelplace.placement_matrix``) ; ``discard_below`` à part. Angle libre :
+        les sommets du modèle donnent les boîtes exactes (aperçu, taille et import identiques)."""
         return {"orientation": self.orientation, "rotate_z": self.rotate_z, "scale": self.scale,
                 "center": self.center_check.isChecked(), "depth": self.depth, "source_box": self.box,
-                "stock_bounds": self.stock, "axis_z": None if self.flush else modelplace.axis_z(self.round)}
+                "stock_bounds": self.stock, "axis_z": None if self.flush else modelplace.axis_z(self.round),
+                "points": self._vertices() if self._free_angle() else None}
 
     def fit_round(self, quiet=False):
         """Brut rond : pose (orientation, rotation autour de Z) qui fait le mieux tenir le modèle ; une pose qui
         tient déjà est gardée telle quelle."""
-        import numpy
         from .commands import _info
 
         if self.round is None:
             return None
         if self._pending_size() and not self.apply_size():  # taille saisie sans « Appliquer » : prise en compte
             return None
-        if self._points is None:
-            self._points = numpy.array([(v.x, v.y, v.z) for v in self.mesh.Topology[0]], dtype=float).reshape(-1, 3)
-        fit = modelplace.best_fit(self.box, self._points, self.round, self.spec(),
-                                  discard=self.discard_check.isChecked())
-        for b in list(self.orient_buttons.values()) + list(self.rot_buttons.values()):
+        discard = self.discard_check.isChecked()
+        fit = modelplace.best_fit(self.box, self._vertices(), self.round, self.spec(), discard=discard,
+                                  facets=self._triangles() if discard else None)
+        for b in self.orient_buttons.values():
             b.blockSignals(True)  # un seul rafraîchissement, après
         try:
             self.orient_buttons[fit["orientation"]].setChecked(True)
-            self.rot_buttons[fit["rotate_z"]].setChecked(True)
         finally:
-            for b in list(self.orient_buttons.values()) + list(self.rot_buttons.values()):
+            for b in self.orient_buttons.values():
                 b.blockSignals(False)
+        self._show_rotation(fit["rotate_z"])
         self.orientation, self.rotate_z, self.scale = fit["orientation"], fit["rotate_z"], fit["scale"]
         if fit["depth"] is None:
             self.depth, self.flush = None, False
@@ -430,7 +465,32 @@ class ImportPage(Page):
 
     def _set_rotation(self, angle):
         self.rotate_z = angle
+        self._show_rotation(angle)
         self._refresh()
+
+    def _angle_edited(self, value):
+        quarter = [a for a in modelplace.ROTATIONS_Z if abs(a - value) < 1e-9]
+        self._set_rotation(quarter[0] if quarter else float(value))
+
+    def _show_rotation(self, angle):
+        """Champ d'angle et bouton du quart de tour (aucun si l'angle est libre), sans signal."""
+        if not hasattr(self, "angle_spin"):  # page en construction
+            return
+        widgets = [self.angle_spin] + list(self.rot_buttons.values())
+        for w in widgets:
+            w.blockSignals(True)
+        try:
+            self.angle_spin.setValue(float(angle))
+            button = self.rot_buttons.get(angle)
+            if button is not None:
+                button.setChecked(True)
+            elif self.rot_group.checkedButton() is not None:
+                self.rot_group.setExclusive(False)  # sinon le bouton coché ne se décoche pas
+                self.rot_group.checkedButton().setChecked(False)
+                self.rot_group.setExclusive(True)
+        finally:
+            for w in widgets:
+                w.blockSignals(False)
 
     def _applied_sizes(self):
         o = self._oriented()
@@ -451,6 +511,7 @@ class ImportPage(Page):
     def _size_edited(self, axis, value):
         if self._busy:
             return
+        self._typed = True
         if self.keep_ratio.isChecked():
             self._show_sizes(modelplace.proportional_size(self._oriented_scaled_box(), axis, value * self._factor()))
         self.apply_size_button.setEnabled(self._pending_size())
@@ -464,8 +525,15 @@ class ImportPage(Page):
         f = self._factor()
         return tuple(s.value() * f for s in self.size_spins)
 
+    def _differs(self, factor):
+        """Une taille a été saisie (champs affichés dans l'unité ``factor``) et diffère de la taille appliquée.
+        Seule une saisie compte : l'arrondi de l'affichage n'en est pas une (100 mm affichés 3,9370 in donnaient
+        99,9998 mm, appliqués à « Position »)."""
+        return self._typed and any(abs(s.value() * factor - a) > 1e-6 * max(1.0, a)
+                                   for s, a in zip(self.size_spins, self._applied_sizes()))
+
     def _pending_size(self):
-        return any(abs(a - b) > 1e-6 * max(1.0, b) for a, b in zip(self._wanted_sizes(), self._applied_sizes()))
+        return self._differs(self._factor())
 
     def apply_size(self):
         """« Appliquer » : la taille saisie devient l'échelle du modèle (aperçu mis à jour)."""
@@ -482,9 +550,10 @@ class ImportPage(Page):
     def _units_changed(self, previous):
         """``previous`` : facteur de l'unité quittée (les champs l'affichent encore)."""
         typed = tuple(s.value() * previous for s in self.size_spins)
-        pending = any(abs(a - b) > 1e-6 * max(1.0, b) for a, b in zip(typed, self._applied_sizes()))
-        self._show_sizes(typed if pending else self._applied_sizes())
-        self._show_depth()
+        pending = self._differs(previous)
+        if pending:
+            self._show_sizes(typed)
+        self._refresh(sizes=not pending)  # textes dans la nouvelle unité ; une taille saisie reste saisie
 
     def _show_depth(self):
         _m, info = self.placement()
@@ -518,32 +587,44 @@ class ImportPage(Page):
         self.flush = True  # au ras du dessus, même sur un brut rond d'axe X ; suit la taille et l'orientation
         self._refresh()
 
-    def _refresh(self):
-        """Valeurs affichées et aperçu après chaque changement."""
+    def _refresh(self, sizes=True):
+        """Valeurs affichées et aperçu après chaque changement ; ``sizes`` : les champs de taille reprennent la
+        taille appliquée."""
         if not hasattr(self, "overflow_label"):
             return
-        self._show_sizes(self._applied_sizes())
-        self.apply_size_button.setEnabled(False)
+        if sizes:
+            self._show_sizes(self._applied_sizes())
+            self._typed = False
+        self.apply_size_button.setEnabled(not sizes and self._pending_size())
         self._show_depth()
         m, info = self.placement()
         box = info["box"]
-        unit = tr("mm")
+        f = self._factor()  # textes dans l'unité choisie, arrondis dans cette unité
+        unit = "in" if f != 1.0 else tr("mm")
+        n = lambda v: _n(v / f, 4 if f != 1.0 else 2)  # noqa: E731
         self.transform_info.setText(tr("Model in the file: {x} × {y} × {z} {unit}; placed: {px} × {py} × {pz} {unit}",
-                                       x=_n(self.box.XLength), y=_n(self.box.YLength), z=_n(self.box.ZLength),
-                                       px=_n(box.XLength), py=_n(box.YLength), pz=_n(box.ZLength), unit=unit))
+                                       x=n(self.box.XLength), y=n(self.box.YLength), z=n(self.box.ZLength),
+                                       px=n(box.XLength), py=n(box.YLength), pz=n(box.ZLength), unit=unit))
         st = self.stock
         self.position_info.setText(tr("Stock {x} × {y} × {z} {unit}, top at Z {top}. Model from Z {zmin} to Z {zmax}, zero plane at Z {zero}.",
-                                      x=_n(st["length"]), y=_n(st["width"]), z=_n(st["height"]), top=_n(st["zmax"]),
-                                      zmin=_n(box.ZMin), zmax=_n(box.ZMax), zero=_n(info["zero_z"]), unit=unit))
+                                      x=n(st["length"]), y=n(st["width"]), z=n(st["height"]), top=n(st["zmax"]),
+                                      zmin=n(box.ZMin), zmax=n(box.ZMax), zero=n(info["zero_z"]), unit=unit))
         discard = self.discard_check.isChecked()
-        if discard:
-            box = FreeCAD.BoundBox(box.XMin, box.YMin, max(box.ZMin, info["zero_z"]), box.XMax, box.YMax, box.ZMax)
-        if self.round is not None:
-            over = modelplace.overflow_round(box, self._placed_points(m, info["zero_z"] if discard else None), self.round)
+        points = None
+        if discard:  # seulement ce qui est gardé : sommets au-dessus du plan zéro et bord coupé
+            points = modelplace.kept_points(self._placed_points(m), self._triangles(), info["zero_z"])
+            box = modelplace.kept_box(points)
+        if box is None:
+            over = {}
+        elif self.round is not None:
+            over = modelplace.overflow_round(box, points if discard else self._placed_points(m), self.round)
         else:
             over = modelplace.overflow(box, st)
-        sides = [("%s %s" % (k.upper(), _n(v))) for k, v in over.items() if v]
-        if sides:
+        sides = [("%s %s" % (k.upper(), n(v))) for k, v in over.items() if v]
+        if box is None:
+            self.overflow_label.setText(tr("Nothing is kept above the zero plane."))
+            theme.set_role(self.overflow_label, "warning")
+        elif sides:
             self.overflow_label.setText(tr("Sticks out of the stock ({unit}): {sides}", unit=unit, sides=", ".join(sides)))
             theme.set_role(self.overflow_label, "warning")
         else:
@@ -559,11 +640,9 @@ class ImportPage(Page):
         """Sommets du maillage placés par la matrice ``m`` (numpy) ; ``keep_z`` : ceux au-dessus du plan."""
         import numpy
 
-        if self._points is None:
-            self._points = numpy.array([(v.x, v.y, v.z) for v in self.mesh.Topology[0]], dtype=float).reshape(-1, 3)
         a = m.A
         rot = numpy.array([[a[0], a[1], a[2]], [a[4], a[5], a[6]], [a[8], a[9], a[10]]])
-        pts = self._points.dot(rot.T) + numpy.array((a[3], a[7], a[11]))
+        pts = self._vertices().dot(rot.T) + numpy.array((a[3], a[7], a[11]))
         if keep_z is not None:
             pts = pts[pts[:, 2] >= keep_z - 1e-9]
         return pts
@@ -667,11 +746,12 @@ class ImportPage(Page):
         super(ImportPage, self).done(code)
 
 
-def _n(value):
-    """Nombre court pour les textes (mm, deux décimales au plus ; virgule décimale en français, N5)."""
+def _n(value, digits=2):
+    """Nombre court pour les textes (``digits`` décimales au plus : 2 en mm, 4 en pouces ; virgule décimale en
+    français, N5)."""
     from ..i18n import language
 
-    text = ("%.2f" % value).rstrip("0").rstrip(".")
+    text = ("%.*f" % (digits, value)).rstrip("0").rstrip(".")
     text = "0" if text in ("-0", "") else text
     return text.replace(".", ",") if language() == "fr" else text
 

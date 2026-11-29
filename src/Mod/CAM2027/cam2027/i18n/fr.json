@@ -2139,5 +2139,7 @@
   "side A leaves no stock for side B": "la face A ne laisse aucun brut pour la face B",
   "Fit in the round stock": "Ajuster dans le brut rond",
   "Turn the model so that it fits best in the cylinder (its long side along the cylinder axis)": "Tourne le modèle pour qu'il tienne au mieux dans le cylindre (son grand côté le long de l'axe du cylindre)",
-  "No orientation fits completely: {over} mm still stick out. Reduce the model size.": "Aucune orientation ne tient entièrement : {over} mm dépassent encore. Réduisez la taille du modèle."
+  "No orientation fits completely: {over} mm still stick out. Reduce the model size.": "Aucune orientation ne tient entièrement : {over} mm dépassent encore. Réduisez la taille du modèle.",
+  "Any angle about Z, in degrees": "Angle quelconque autour de Z, en degrés",
+  "Nothing is kept above the zero plane.": "Rien n'est gardé au-dessus du plan zéro."
 }

@@ -8,13 +8,14 @@ Ce module fait le calcul, sans interface : une matrice ``M`` appliquée aux coor
     M = T · S · Rz · Ro
 
 - ``Ro`` : orientation initiale, la face du modèle qui regarde vers +Z (« top » = telle quelle) ;
-- ``Rz`` : rotation autour de Z (multiples de 90°) ; les deux rotations tournent autour de l'origine du fichier ;
+- ``Rz`` : rotation autour de Z (quarts de tour, ou angle libre en degrés) ; les deux rotations tournent autour de l'origine du fichier ;
 - ``S`` : échelle sur X / Y / Z (finaux), autour de l'origine ;
 - ``T`` : translation. Le **plan zéro** du modèle est son plan Z = 0 après rotation et échelle, ramené dans la
   hauteur du modèle (un modèle tout au-dessus de son Z = 0 a son plan zéro sur sa face du dessous). Il est posé à
   ``profondeur`` sous le dessus du brut ; en XY le modèle est centré sur le brut, ou garde ses coordonnées.
 
-Les rotations sont des quarts de tour : la boîte englobante tournée est exacte (coins de la boîte d'origine).
+Pour les quarts de tour, la boîte englobante tournée est exacte (coins de la boîte d'origine) ; pour un angle libre
+autour de Z, elle est prise sur les sommets du modèle (``spec["points"]``) : les coins l'agrandissaient.
 """
 
 import FreeCAD
@@ -71,9 +72,59 @@ def transform_box(box, matrix):
     return out
 
 
-def oriented_box(box, orientation="top", rotate_z=0.0):
-    """Boîte du modèle après l'orientation et la rotation (avant l'échelle)."""
-    return transform_box(box, rotation_matrix(orientation, rotate_z))
+def is_quarter(matrix, tol=1e-9):
+    """Vrai si la partie rotation de ``matrix`` ne contient que des 0 et des ±1 (quarts de tour, sans échelle)."""
+    a = matrix.A
+    return all(min(abs(a[4 * i + j]), abs(abs(a[4 * i + j]) - 1.0)) < tol for i in range(3) for j in range(3))
+
+
+def points_box(points, matrix):
+    """Boîte englobante des points (numpy, n x 3) transformés par ``matrix``."""
+    import numpy
+
+    a = matrix.A
+    rot = numpy.array([[a[0], a[1], a[2]], [a[4], a[5], a[6]], [a[8], a[9], a[10]]])
+    p = numpy.asarray(points, dtype=float).reshape(-1, 3).dot(rot.T) + numpy.array((a[3], a[7], a[11]))
+    lo, hi = p.min(axis=0), p.max(axis=0)
+    return FreeCAD.BoundBox(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2])
+
+
+def kept_points(points, facets, z):
+    """Points du maillage gardés par « rejeter ce qui est sous le plan ``z`` » (numpy) : les sommets au-dessus du
+    plan et les points où les arêtes le traversent (le bord coupé ; sans eux, un modèle plus large sous le plan
+    était annoncé trop petit). ``facets`` : indices des triangles (numpy, m x 3), ou None (sommets seuls)."""
+    import numpy
+
+    p = numpy.asarray(points, dtype=float).reshape(-1, 3)
+    out = [p[p[:, 2] >= z - 1e-9]]
+    if facets is not None and len(facets):
+        f = numpy.asarray(facets, dtype=int).reshape(-1, 3)
+        for i, j in ((0, 1), (1, 2), (2, 0)):
+            a, b = p[f[:, i]], p[f[:, j]]
+            da, db = a[:, 2] - z, b[:, 2] - z
+            cross = (da * db) < 0
+            if cross.any():
+                a, b, da, db = a[cross], b[cross], da[cross], db[cross]
+                t = (da / (da - db))[:, None]
+                out.append(a + (b - a) * t)
+    return numpy.concatenate(out)
+
+
+def kept_box(points):
+    """Boîte englobante de points (numpy) ; None s'il n'y en a pas."""
+    if not len(points):
+        return None
+    lo, hi = points.min(axis=0), points.max(axis=0)
+    return FreeCAD.BoundBox(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2])
+
+
+def oriented_box(box, orientation="top", rotate_z=0.0, points=None):
+    """Boîte du modèle après l'orientation et la rotation (avant l'échelle) ; ``points`` : sommets du modèle,
+    pour un angle libre."""
+    rot = rotation_matrix(orientation, rotate_z)
+    if points is not None and not is_quarter(rot):
+        return points_box(points, rot)
+    return transform_box(box, rot)
 
 
 def scale_for_size(oriented, size):
@@ -115,12 +166,18 @@ def placement_matrix(box, spec, stock):
 
     ``box`` : boîte du modèle dans le fichier ; ``stock`` : dict de ``stock_bounds`` (xmin… zmax) ;
     ``spec`` : ``orientation``, ``rotate_z``, ``scale`` (sx, sy, sz) ou ``size`` (x, y, z), ``center`` (XY sur le
-    centre du brut), ``depth`` (plan zéro sous le dessus du brut ; None = dessus affleurant).
+    centre du brut), ``depth`` (plan zéro sous le dessus du brut ; None = dessus affleurant), ``points`` (sommets
+    du modèle dans le fichier, numpy : boîtes exactes pour un angle libre autour de Z).
     Retourne ``(M, info)`` ; ``info`` : ``box`` (boîte finale), ``zero_z`` (Z du plan zéro dans le projet),
     ``scale``, ``depth``."""
     stock = spec.get("stock_bounds") or stock  # [N5] bornes exactes vues par la page (brut rond)
     rot = rotation_matrix(spec.get("orientation", "top"), spec.get("rotate_z", 0.0))
-    oriented = transform_box(box, rot)
+    points = spec.get("points")
+    if points is None or is_quarter(rot):
+        box_of = lambda mat: transform_box(box, mat)  # noqa: E731
+    else:
+        box_of = lambda mat: points_box(points, mat)  # noqa: E731
+    oriented = box_of(rot)
     if spec.get("size") is not None:
         scale = scale_for_size(oriented, spec["size"])
     else:
@@ -130,7 +187,7 @@ def placement_matrix(box, spec, stock):
     smat = FreeCAD.Matrix()
     smat.scale(*scale)
     sr = smat.multiply(rot)
-    scaled = transform_box(box, sr)
+    scaled = box_of(sr)
     zero = zero_plane(scaled)
     depth = spec.get("depth")
     if depth is None and spec.get("axis_z") is not None:
@@ -149,7 +206,7 @@ def placement_matrix(box, spec, stock):
     tmat = FreeCAD.Matrix()
     tmat.move(V(dx, dy, dz))
     m = tmat.multiply(sr)
-    final = transform_box(box, m)
+    final = box_of(m)
     return m, {"box": final, "zero_z": stock["zmax"] - depth, "scale": scale, "depth": depth}
 
 
@@ -370,31 +427,41 @@ def carry_scale(scale, before, after):
     """Échelle (sur les axes finaux) d'une pose ``before`` = (orientation, rotation Z) reportée sur la pose
     ``after`` : chaque axe du fichier garde son facteur (sans cela, une pièce réduite sur un seul axe était
     déformée quand on la tournait)."""
-    a, b = rotation_matrix(*before).A, rotation_matrix(*after).A
+    if tuple(before) == tuple(after):
+        return tuple(scale)
+
+    def near(m):
+        """Axe du fichier le plus proche de chaque axe final (le seul non nul pour un quart de tour), chacun pris
+        une fois : à 45°, X et Y finaux sont à égale distance de X du fichier."""
+        out, free = [], [0, 1, 2]
+        for i in range(3):
+            j = max(free, key=lambda k: abs(m[4 * i + k]))
+            free.remove(j)
+            out.append(j)
+        return out
+
+    a, b = near(rotation_matrix(*before).A), near(rotation_matrix(*after).A)
     source = [1.0, 1.0, 1.0]
     for i in range(3):
-        for j in range(3):
-            if a[4 * i + j]:
-                source[j] = scale[i]
-    out = [1.0, 1.0, 1.0]
-    for i in range(3):
-        for j in range(3):
-            if b[4 * i + j]:
-                out[i] = source[j]
-    return tuple(out)
+        source[a[i]] = scale[i]
+    return tuple(source[b[i]] for i in range(3))
 
 
-def best_fit(box, points, cyl, spec, discard=False):
+def best_fit(box, points, cyl, spec, discard=False, facets=None):
     """Pose (orientation initiale, rotation autour de Z) qui fait le mieux tenir le modèle dans le brut rond
     ``cyl`` : dict ``orientation``, ``rotate_z``, ``scale`` (reportée sur la pose), ``depth`` (gardée si la pose
     courante tient déjà, sinon None : profondeur automatique), ``overflow`` (mm). ``points`` : sommets du modèle
     dans le fichier (numpy, n x 3) ; ``spec`` : réglages de la page ; ``discard`` : ce qui est sous le plan zéro
-    est rejeté (une pose qui le rejette entièrement est écartée, la moins rognée est préférée à égalité).
+    est rejeté (une pose qui le rejette entièrement est écartée, la moins rognée est préférée à égalité) ; seuls
+    les points gardés comptent (``facets`` : triangles du maillage, pour le bord coupé). Une rotation libre qui
+    tient est gardée ; sinon elle est essayée avec les quarts de tour.
     Un modèle long posé debout (« Dessus ») dans le brut du 4e axe le traversait de part en part."""
     import numpy
 
     pts = numpy.asarray(points, dtype=float).reshape(-1, 3)
     spec = dict(spec)
+    if spec.get("points") is None:
+        spec["points"] = pts  # angle libre : boîtes prises sur les sommets
     if "axis_z" not in spec:
         spec["axis_z"] = axis_z(cyl)
     stock = spec.get("stock_bounds") or round_stock_bounds(cyl)
@@ -409,26 +476,29 @@ def best_fit(box, points, cyl, spec, discard=False):
         placed = pts.dot(rot.T) + numpy.array((a[3], a[7], a[11]))
         b = info["box"]
         if discard:
-            placed = placed[placed[:, 2] >= info["zero_z"] - 1e-9]
-            b = FreeCAD.BoundBox(b.XMin, b.YMin, max(b.ZMin, info["zero_z"]), b.XMax, b.YMax, b.ZMax)
-        if not len(placed):
+            kept = int((placed[:, 2] >= info["zero_z"] - 1e-9).sum())
+            placed = kept_points(placed, facets, info["zero_z"])
+            b = kept_box(placed)
+        else:
+            kept = len(placed)
+        if not kept:
             return float("inf"), 0
-        return sum(overflow_round(b, placed, cyl).values()), len(placed)
+        return sum(overflow_round(b, placed, cyl).values()), kept
 
     total, _kept = score(spec)
     if total <= 1e-6:  # déjà dedans : rien ne bouge, profondeur saisie comprise
         return {"orientation": current[0], "rotate_z": spec.get("rotate_z", 0), "scale": scale,
                 "depth": spec.get("depth"), "overflow": 0.0}
     best = None
-    for o in ORIENTATION_ORDER:
-        for rz in ROTATIONS_Z:
-            if rz == -180:
-                continue
-            s = carry_scale(scale, current, (o, rz))
-            total, kept = score(dict(spec, orientation=o, rotate_z=rz, scale=s, depth=None))
-            key = (round(total, 6), -kept, (o, rz) != current)
-            if best is None or key < best[0]:
-                best = (key, {"orientation": o, "rotate_z": rz, "scale": s, "depth": None, "overflow": total})
+    poses = [(o, rz) for o in ORIENTATION_ORDER for rz in ROTATIONS_Z if rz != -180]
+    if current not in poses:
+        poses.insert(0, current)  # rotation libre : candidate aussi
+    for o, rz in poses:
+        s = carry_scale(scale, current, (o, rz))
+        total, kept = score(dict(spec, orientation=o, rotate_z=rz, scale=s, depth=None))
+        key = (round(total, 6), -kept, (o, rz) != current)
+        if best is None or key < best[0]:
+            best = (key, {"orientation": o, "rotate_z": rz, "scale": s, "depth": None, "overflow": total})
     return best[1]
 
 
