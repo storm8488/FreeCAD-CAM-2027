@@ -4,13 +4,13 @@
 Formats et état :
 
 - STEP (``.step``/``.stp``) : solides via ``Part`` — testé automatiquement.
-- STL / OBJ / 3MF : maillage via ``Mesh`` — testé automatiquement (STL, 3MF écrit par FreeCAD). Un maillage
+- STL / OBJ / 3MF / PLY / OFF / AST : maillage via ``Mesh`` — testé automatiquement (STL, 3MF écrit par FreeCAD). Un maillage
   n'est pas un solide : seules les opérations 3D sur maillage (Surface, OCL)
   peuvent l'utiliser ; la conversion en solide est proposée pour les petits
   maillages fermés.
 - SVG : vecteurs via ``importSVG`` (module Draft) — testé automatiquement.
 - DXF : vecteurs via ``importDXF`` (module Draft) — testé automatiquement.
-- BRep / FCStd : via ``Part`` / ``FreeCAD.openDocument`` (copie des objets).
+- BRep : via ``Part``.
 """
 
 import contextlib
@@ -468,4 +468,5 @@ def mesh_to_solid(doc, mesh_obj, tolerance=0.05):
     return obj
 
 
-SUPPORTED_EXTENSIONS = (".step", ".stp", ".brep", ".brp", ".iges", ".igs", ".stl", ".obj", ".3mf", ".svg", ".dxf")
+SUPPORTED_EXTENSIONS = (".step", ".stp", ".brep", ".brp", ".iges", ".igs", ".stl", ".obj", ".3mf", ".ast", ".ply",
+                        ".off", ".svg", ".dxf")
