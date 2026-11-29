@@ -227,21 +227,23 @@ GRBL_SETTINGS = (
 def parse_grbl_settings(text):
     """Valeurs du profil lues dans un relevé GRBL ``$$`` (copié de la console CNCjs ou d'un fichier .txt).
 
-    Lignes ``$N=valeur`` (commentaire GRBL 0.9 « (x max travel, mm) », préfixe de console tolérés) ; les autres
-    lignes et les réglages non repris sont ignorés. Retourne ``{champ: float}`` pour les champs trouvés.
+    Lignes entières ``$N=valeur`` (commentaire GRBL 0.9 « (x max travel, mm) » toléré) ; les autres lignes
+    (commandes envoyées « > $130=600 », erreurs, valeurs mal formées) et les réglages non repris sont ignorés.
+    Retourne ``{champ: float}`` pour les champs trouvés.
     """
     import re
 
     raw = {}
     for line in (text or "").splitlines():
-        m = re.search(r"\$(\d+)\s*=\s*([-+]?(?:\d+\.?\d*|\.\d+))", line)
+        m = re.match(r"\s*\$(\d+)\s*=\s*([-+]?(?:\d+\.?\d*|\.\d+))\s*(?:\([^)]*\))?\s*$", line)
         if m:
             raw[int(m.group(1))] = float(m.group(2))
     values = {}
     for field, numbers in GRBL_SETTINGS:
-        # course, avance, accélération, broche max nulles ou négatives : réglage absent ou faux, ignoré
+        # course, avance, accélération, broche max nulles ou négatives : réglage absent ou faux, ignoré ;
+        # avance et accélération XY seulement si X et Y sont lus (Y seul relevait la limite d'un X plus lent)
         found = [raw[n] for n in numbers if n in raw and (raw[n] > 0 or (n == 31 and raw[n] == 0))]
-        if found:
+        if found and len(found) == len(numbers):
             values[field] = min(found)
     return values
 

@@ -680,8 +680,11 @@ class MachinePage(Page):
             if not path:
                 return
             try:
-                with open(path, encoding="utf-8", errors="replace") as f:
-                    dlg.text.setPlainText(f.read())
+                with open(path, "rb") as f:
+                    data = f.read()
+                # « > grbl.txt » de Windows PowerShell 5.1 écrit en UTF-16
+                utf16 = data[:2] in (b"\xff\xfe", b"\xfe\xff")
+                dlg.text.setPlainText(data.decode("utf-16" if utf16 else "utf-8-sig", errors="replace"))
             except OSError as exc:
                 dlg.changes.setText(tr("Cannot read {path}: {error}", path=path, error=str(exc)))
 

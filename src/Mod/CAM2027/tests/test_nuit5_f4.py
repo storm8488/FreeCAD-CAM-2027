@@ -40,13 +40,19 @@ class GrblParseTest(unittest.TestCase):
     def test_lowest_xy_kept(self):
         v = parse_grbl_settings("$110=1000\n$111=4000\n$120=90\n$121=300")
         self.assertEqual((v["max_feed_xy_mm_min"], v["acceleration_mm_s2"]), (1000.0, 90.0))
-        self.assertEqual(parse_grbl_settings("$111=4000")["max_feed_xy_mm_min"], 4000.0)
+        # Y seul : l'avance d'un X plus lent n'est pas connue, l'avance XY n'est pas remplie
+        self.assertEqual(parse_grbl_settings("$111=4000\n$121=300"), {})
 
-    def test_grbl09_comments_and_prefixes(self):
-        text = ("$130=300.000 (x max travel, mm)\r\n> $131=200.5 (y max travel, mm)\r\n"
-                "12:01:02 $132 = 60 \r\n$N0=G54\r\n$122=40.000 (z accel, mm/sec^2)")
+    def test_grbl09_comments_and_spaces(self):
+        text = ("$130=300.000 (x max travel, mm)\r\n  $131=200.5 (y max travel, mm)\r\n"
+                "$132 = 60 \r\n$N0=G54\r\n$122=40.000 (z accel, mm/sec^2)")
         v = parse_grbl_settings(text)
         self.assertEqual(v, {"travel_x_mm": 300.0, "travel_y_mm": 200.5, "travel_z_mm": 60.0})
+
+    def test_sent_commands_and_malformed_ignored(self):
+        # console CNCjs : « > $130=600 » est une commande envoyée (refusée par error:8), pas un réglage lu
+        v = parse_grbl_settings("$130=400\n> $130=600\nerror:8\n$131=1.2.3\n$132=80mm")
+        self.assertEqual(v, {"travel_x_mm": 400.0})
 
     def test_unknown_and_invalid_ignored(self):
         self.assertEqual(parse_grbl_settings(""), {})
@@ -54,7 +60,7 @@ class GrblParseTest(unittest.TestCase):
         self.assertEqual(parse_grbl_settings("ok\nGrbl 1.1h ['$' for help]\n$10=1\n$999=5\n$130=abc"), {})
         # course nulle ou négative, broche max nulle : réglage absent, ignoré ; broche min 0 gardée
         v = parse_grbl_settings("$130=0\n$131=-5\n$30=0\n$31=0\n$110=0\n$111=1200")
-        self.assertEqual(v, {"spindle_min_rpm": 0.0, "max_feed_xy_mm_min": 1200.0})
+        self.assertEqual(v, {"spindle_min_rpm": 0.0})  # $110=0 : avance X inconnue, XY non remplie
 
     def test_last_duplicate_wins(self):
         self.assertEqual(parse_grbl_settings("$130=100\n$130=420")["travel_x_mm"], 420.0)

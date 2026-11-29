@@ -2,7 +2,7 @@
 """Scénario du flux F4 (nuit 5), appelé par ``gui_scenarios.py``.
 
 - ``n5-grbl-readout`` : page Machine, « Lire un relevé GRBL $$ » : texte collé, changements montrés avant de
-  remplir, cases remplies, « Appliquer » les enregistre ; puis le même relevé lu dans un fichier .txt : aucun
+  remplir, cases remplies, « Appliquer » les enregistre ; puis le même relevé lu dans un .txt UTF-16 : aucun
   changement montré, bouton de remplissage grisé.
 """
 
@@ -41,6 +41,8 @@ def scenario_grbl_readout(scenario, files, tmp):
         if button is None:
             G.problem(scenario, "machine page: no 'Read a GRBL $$ readout' button")
             return False
+        for k in EXPECTED:  # profil enregistré d'un passage précédent : cases vides, changements à montrer
+            page.widgets[k].setText("")
         G.driver.handlers[G.tr("Read a GRBL $$ readout")] = paste
         button.click()
         seen["filled"] = {k: page.widgets[k].text() for k in EXPECTED}
@@ -59,7 +61,7 @@ def scenario_grbl_readout(scenario, files, tmp):
         G.problem(scenario, "applied machine profile %s, expected %s" % (got, EXPECTED))
 
     path = os.path.join(tmp, "grbl-settings.txt")
-    with open(path, "w", encoding="utf-8") as f:
+    with open(path, "w", encoding="utf-16") as f:  # comme « $$ > grbl.txt » de Windows PowerShell 5.1
         f.write(READOUT.replace("\n", "\r\n"))
 
     def from_file(dlg):
