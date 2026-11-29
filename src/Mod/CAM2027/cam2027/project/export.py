@@ -809,6 +809,7 @@ def prep_sheet(project, sections, analysis, issues, out_paths):
         ", ".join("S%.0f" % s for s in analysis["spindle_speeds"]), analysis["tool_changes"],
         analysis.get("pauses", 0)))
     lines.append("")
+    lines.extend(rotary_setup_lines(project.machine, analysis))
     lines.append("## Checks")
     lines.append("")
     if not issues:
@@ -821,6 +822,43 @@ def prep_sheet(project, sections, analysis, issues, out_paths):
         lines.append("Machine data still to fill in: %s" % ", ".join(missing))
     lines.append("")
     return "\n".join(lines)
+
+
+def rotary_setup_lines(machine, analysis):
+    """Section « A axis » de la fiche (programme avec des mots A sur une machine à axe A) : où sont Y0 / Z0, ce
+    qu'est A0, le sens, le mode d'avance, la plage et la vitesse de A face au profil, le firmware."""
+    rot = machine.rotary
+    if not rot.present or "A" not in analysis["axes"]:
+        return []
+    lines = ["## A axis", ""]
+    if rot.center_offset_mm is None:
+        lines.append("- A axis centre: not set in the machine profile")
+    else:
+        cy, cz = (float(v) for v in rot.center_offset_mm)
+        if abs(cy) < 1e-9 and abs(cz) < 1e-9:
+            lines.append("- Y0 and Z0 on the A axis (rotation centre of the machine profile)")
+        else:
+            lines.append("- A axis at Y %.3f, Z %.3f of the work coordinates (machine profile)" % (cy, cz))
+    lines.append("- A0: the part as modelled; an unrolled drawing has its Y0 on top (towards +Z)")
+    lines.append("- A positive direction: %s" % {
+        "right_hand": "right-hand rule about +X (A = angle)",
+        "left_hand": "left-hand rule about +X (A = -angle)"}.get(rot.positive_direction, "not set in the machine profile"))
+    if "G93" in analysis["codes"]:
+        lines.append("- Feed mode: moves with A in inverse time (G93), back to G94 afterwards")
+    else:
+        lines.append("- Feed mode: A positioned by rapid moves only (indexed 3+1)")
+    lo, hi = analysis["bbox"].get("A", (0.0, 0.0))
+    limits = ("A%.3f .. A%.3f" % (rot.min_deg, rot.max_deg) if rot.min_deg is not None and rot.max_deg is not None
+              else "not set")
+    lines.append("- A range used: A%.3f .. A%.3f (machine profile: %s)" % (lo, hi, limits))
+    if analysis.get("a_wrap_lines"):
+        lines.append("- A rotation while cutting: up to %.0f deg/min (machine profile: %s)" % (
+            analysis.get("max_a_rate", 0.0), ("%.0f deg/min" % rot.max_feed_deg_min) if rot.max_feed_deg_min
+            else "not set"))
+    if machine.controller == "grbl":
+        lines.append("- Firmware: a 4-axis firmware is required (standard GRBL 1.1 has no A axis)")
+    lines.append("")
+    return lines
 
 
 def timing_lines(project):
