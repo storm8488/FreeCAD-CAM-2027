@@ -2124,41 +2124,72 @@ def _feed_key(obj):
     return ()
 
 
-def path_stats(path, owner=None):
-    """Commandes, mouvements de coupe, avances (mm/min), axes, codes et enveloppe d'un ``Path`` ; lus une fois
-    par parcours (empreinte sans relire les commandes : nombre, longueur, boîte englobante, avances du
-    contrôleur d'outil de ``owner``)."""
+def _path_key(path, owner):
+    """Empreinte d'un parcours sans relire ses commandes : nombre, longueur, boîte englobante, avances du
+    contrôleur d'outil de ``owner``."""
     bb = path.BoundBox
-    key = (path.Size, round(float(path.Length), 9),
-           tuple(round(v, 9) for v in (bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax)),
-           getattr(owner, "Name", None), _feed_key(owner))
-    hit = _PATH_STATS.pop(key, None)
-    if hit is not None:
-        _PATH_STATS[key] = hit  # la plus récemment lue : gardée le plus longtemps
-        return hit
+    return (path.Size, round(float(path.Length), 9),
+            tuple(round(v, 9) for v in (bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax)),
+            getattr(owner, "Name", None), _feed_key(owner))
+
+
+_STATS_AXES = ("X", "Y", "Z", "A", "B", "C")
+#: commandes lues entre deux retours à l'interface (``warm_op_path_stats``) : 10 000 = environ 30 ms
+STATS_CHUNK = 10000
+
+
+def _read_stats(path, key, chunk=STATS_CHUNK):
+    """Lit les commandes de ``path`` par tranches de ``chunk`` : ``None`` après chaque tranche sauf la
+    dernière, puis les statistiques (mémorisées sous ``key``)."""
     cmds = path.Commands
-    feeds = set()
-    axes = set()
+    n = len(cmds)
+    cutting_codes = frozenset(_CUTTING_CODES)
+    names = set()
+    raw_feeds = set()
     bbox = {}
     cutting = 0
-    for c in cmds:
-        if c.Name in _CUTTING_CODES:
-            cutting += 1
-        params = c.Parameters
-        if "F" in params:
-            feeds.add(round(float(params["F"]) * 60.0, 3))
-        for k, v in params.items():
-            if k in ("X", "Y", "Z", "A", "B", "C"):
-                axes.add(k)
-                lo, hi = bbox.get(k, (v, v))
-                bbox[k] = (min(lo, v), max(hi, v))
-    stats = {"commands": len(cmds), "cutting": cutting, "feeds": sorted(feeds), "axes": sorted(axes),
-             "gcodes": sorted(set(c.Name for c in cmds)), "bbox": bbox, "length_mm": float(path.Length)}
+    for start in range(0, n, chunk):
+        vals = {k: [] for k in _STATS_AXES}
+        for c in cmds[start:start + chunk]:
+            name = c.Name
+            names.add(name)
+            if name in cutting_codes:
+                cutting += 1
+            for k, v in c.Parameters.items():
+                lst = vals.get(k)
+                if lst is not None:
+                    lst.append(v)
+                elif k == "F":
+                    raw_feeds.add(v)
+        for k, lst in vals.items():
+            if lst:
+                lo, hi = min(lst), max(lst)
+                if k in bbox:
+                    lo, hi = min(bbox[k][0], lo), max(bbox[k][1], hi)
+                bbox[k] = (lo, hi)
+        if start + chunk < n:
+            yield None
+    stats = {"commands": n, "cutting": cutting, "feeds": sorted(set(round(float(f) * 60.0, 3) for f in raw_feeds)),
+             "axes": sorted(bbox), "gcodes": sorted(names), "bbox": bbox, "length_mm": float(path.Length)}
     if len(_PATH_STATS) >= _PATH_STATS_MAX:
         # la plus ancienne seulement : tout vider faisait relire tous les parcours au rafraîchissement suivant du
         # panneau (0,5 s pour 21 000 commandes, hors de toute fenêtre de progression)
         _PATH_STATS.pop(next(iter(_PATH_STATS)))
     _PATH_STATS[key] = stats
+    yield stats
+
+
+def path_stats(path, owner=None):
+    """Commandes, mouvements de coupe, avances (mm/min), axes, codes et enveloppe d'un ``Path`` ; lus une fois
+    par parcours (empreinte sans relire les commandes : nombre, longueur, boîte englobante, avances du
+    contrôleur d'outil de ``owner``)."""
+    key = _path_key(path, owner)
+    hit = _PATH_STATS.pop(key, None)
+    if hit is not None:
+        _PATH_STATS[key] = hit  # la plus récemment lue : gardée le plus longtemps
+        return hit
+    for stats in _read_stats(path, key):
+        pass
     return stats
 
 
@@ -2215,6 +2246,29 @@ def op_path_stats(obj):
     stats = path_stats(prop(obj, "Path"), obj)
     entry["stats"] = (feeds, stats)
     return stats
+
+
+def warm_op_path_stats(obj, chunk=STATS_CHUNK):
+    """``op_path_stats(obj)`` par tranches : générateur qui rend la main après chaque tranche de ``chunk``
+    commandes (le panneau Projet lit ainsi pendant que l'interface est libre les parcours de l'autre face d'un
+    recto-verso : la bascule de face n'en relit plus 300 000 d'un coup). Rien n'est gardé si le parcours change
+    entre deux tranches."""
+    from .docobjects import prop
+
+    feeds = _feed_key(obj)
+    entry = path_cache(obj)
+    hit = entry.get("stats")
+    if hit is not None and hit[0] == feeds:
+        return
+    path = prop(obj, "Path")
+    key = _path_key(path, obj)
+    stats = _PATH_STATS.get(key)
+    if stats is None:
+        for stats in _read_stats(path, key, chunk):
+            if stats is None:
+                yield
+    if path_cache(obj) is entry:
+        entry["stats"] = (feeds, stats)
 
 
 def path_digest(obj):

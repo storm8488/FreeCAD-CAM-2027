@@ -195,6 +195,12 @@ class Navigator(QtWidgets.QWidget):
 
         self.side_bar = tsgui.SideBar(self._switch_side)  # recto-verso : bascule face A / face B
         lay.addWidget(self.side_bar)
+        # parcours de l'autre face lus par tranches quand l'interface est libre (``_warm_tick``)
+        self._warm_names = []
+        self._warm_step = None
+        self._warm_timer = QtCore.QTimer(self)
+        self._warm_timer.setInterval(0)
+        self._warm_timer.timeout.connect(self._warm_tick)
         self.stack = QtWidgets.QStackedWidget()
         self.pages = {}
         for key, builder in (("prepare", self._build_prepare), ("draw", self._build_draw),
@@ -468,6 +474,41 @@ class Navigator(QtWidgets.QWidget):
             self._refresh()
         finally:
             self._updating = False
+        self._warm_paths()
+
+    def _warm_paths(self):
+        """Lit en tâche de fond (par tranches) les parcours des opérations des deux faces : sur un projet rouvert,
+        ceux de l'autre face n'ont jamais été lus et la bascule de face les relisait d'un coup (1 à 2 s)."""
+        from ..project import twosided
+
+        proj = state.active_project()
+        if proj is None or not proj.has_job:
+            self._warm_names = []
+            return
+        self._warm_names = [(proj.doc.Name, o.Name) for o in twosided.all_operations(proj)]
+        if not self._warm_timer.isActive():
+            self._warm_timer.start()
+
+    def _warm_tick(self):
+        from ..project import operations
+
+        if self._warm_step is not None:
+            try:
+                next(self._warm_step)
+                return
+            except StopIteration:
+                pass
+            except Exception:  # opération supprimée ou document fermé entre deux tranches
+                pass
+            self._warm_step = None
+        while self._warm_names:
+            doc_name, name = self._warm_names.pop(0)
+            doc = FreeCAD.listDocuments().get(doc_name)
+            obj = doc.getObject(name) if doc is not None else None
+            if obj is not None and "Path" in obj.PropertiesList:
+                self._warm_step = operations.warm_op_path_stats(obj)
+                return
+        self._warm_timer.stop()
 
     def steps_done(self):
         """{étape: fait} : pièce, brut, opérations, export (lecture seule)."""
