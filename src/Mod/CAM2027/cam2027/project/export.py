@@ -272,6 +272,117 @@ def tool_change_stops(gcode, z_zero=None):
     return "".join(out), stops
 
 
+def a_turn_limits(machine, job):
+    """``(A min, A max, Z sûr)`` pour raccourcir les rotations rapides de A (``a_turn_offsets``), ``None`` si le
+    profil ne le permet pas : axe A absent, centre ou plage inconnus, angle ramené à 0..360 par le firmware. Le Z
+    sûr est au-dessus du brut balayé autour de l'axe (et du mandrin s'il est renseigné)."""
+    from . import indexing
+
+    rot = machine.rotary
+    if not rot.present or rot.about != "X" or rot.center_offset_mm is None or rot.min_deg is None \
+            or rot.max_deg is None or rot.angle_mode == "wrap_360" or job is None or getattr(job, "Stock", None) is None:
+        return None
+    cy, cz = (float(v) for v in rot.center_offset_mm)
+    radius = indexing.stock_swept_radius(job, cy, cz)
+    if rot.chuck_diameter_mm:
+        radius = max(radius, 0.5 * float(rot.chuck_diameter_mm))
+    if radius <= 0.0:
+        return None
+    return float(rot.min_deg), float(rot.max_deg), cz + radius
+
+
+def a_turn_offsets(moves, limits):
+    """Décalages (multiples de 360°) à ajouter aux A d'une suite de mouvements ``(rapide, A, Z pendant la
+    rotation ou None)`` : chaque rapide qui change A choisit l'angle équivalent le plus proche de l'angle courant
+    (une passe ou une opération ne revient plus à l'angle brut du dessin par un tour presque complet), et tous les
+    A qui suivent, jusqu'au prochain rapide qui change A, reçoivent le même décalage (même position de la pièce).
+
+    Le choix n'est fait qu'avec la fraise au-dessus du Z sûr, et si la suite décalée reste dans la plage A du
+    profil ; sinon le décalage courant est gardé : la rotation est alors exactement celle du programme d'origine."""
+    n = len(moves)
+    offsets = [0.0] * n
+    if limits is None or not n:
+        return offsets
+    a_min, a_max, clear_z = limits
+    # début de chaque bloc (rapide qui change A) et plage des A du bloc
+    starts, prev = [], None
+    for i, (rapid, a, _z) in enumerate(moves):
+        if rapid and prev is not None and abs(a - prev) > 1e-9:
+            starts.append(i)
+        prev = a
+    span = {}
+    for k, i in enumerate(starts):
+        block = [m[1] for m in moves[i:starts[k + 1] if k + 1 < len(starts) else n]]
+        span[i] = (min(block), max(block))
+    off, prev_out = 0.0, None
+    for i, (_rapid, a, z) in enumerate(moves):
+        if i in span and z is not None and z > clear_z + 1e-6:
+            lo, hi = span[i]
+            k0 = round((prev_out - a) / 360.0)
+            for k in sorted((k0 - 1, k0, k0 + 1), key=lambda k: abs(a + 360.0 * k - prev_out)) + [off / 360.0, 0.0]:
+                if lo + 360.0 * k >= a_min - 1e-6 and hi + 360.0 * k <= a_max + 1e-6:
+                    off = 360.0 * k
+                    break
+        offsets[i] = off
+        prev_out = a + off
+    return offsets
+
+
+_A_WORD = re.compile(r"(A\s*)([-+]?\d*\.?\d+)", re.IGNORECASE)
+
+
+def shorten_a_rapids(gcode, limits):
+    """G-code dont les rotations rapides de A vont à l'angle équivalent le plus proche (``a_turn_offsets``). Rien
+    n'est changé si ``limits`` est None, ou en présence de G91 ou de mots A hors position de travail (G92, G10,
+    G28, G30, G53) : positions de A non suivies."""
+    if limits is None or not re.search(r"A\s*[-+]?\.?\d", gcode, re.IGNORECASE):
+        return gcode
+    lines = gcode.splitlines(True)
+    moves, where = [], []  # (rapide, A, Z pendant la rotation), (indice de ligne)
+    motion, z = None, None
+    for idx, raw in enumerate(lines):
+        code = re.split(r"[(;]", raw, 1)[0]
+        values, gs = {}, []
+        for letter, number in _WORD.findall(code):
+            letter = letter.upper()
+            if letter == "G":
+                gs.append(float(number))
+            else:
+                values[letter] = float(number)
+        if "(" in raw or ";" in raw:  # mots après un commentaire : non suivis
+            tail = _COMMENT.sub("", raw.split(";")[0])
+            if len(_WORD.findall(tail)) != len(_WORD.findall(code)):
+                return gcode
+        for g in gs:
+            if g in (0.0, 1.0, 2.0, 3.0):
+                motion = g
+            elif g == 91.0 or (g in (10.0, 28.0, 30.0, 53.0, 92.0) and "A" in values):
+                return gcode
+        z_new = values.get("Z", z)
+        if "A" in values:
+            moves.append((motion == 0.0, values["A"], None if z is None or z_new is None else min(z, z_new)))
+            where.append(idx)
+        z = z_new
+    offsets = a_turn_offsets(moves, limits)
+    if not any(offsets):
+        return gcode
+    for (_r, a, _z), off, idx in zip(moves, offsets, where):
+        if not off:
+            continue
+        raw = lines[idx]
+        head, sep, rest = raw.partition("(") if "(" in raw else raw.partition(";")
+        m = _A_WORD.search(head)
+        decimals = len(m.group(2).split(".")[1]) if "." in m.group(2) else 0
+        lines[idx] = head[:m.start(2)] + "%.*f" % (decimals, a + off) + head[m.end(2):] + sep + rest
+    return "".join(lines)
+
+
+def shorten_sections(sections, machine, job):
+    """``shorten_a_rapids`` sur chaque section du postprocesseur (chaque fichier part d'un angle A inconnu)."""
+    limits = a_turn_limits(machine, job)
+    return [(name, shorten_a_rapids(gcode, limits)) for name, gcode in sections]
+
+
 def write_gcode(sections, path):
     """Écrit les sections dans ``path`` (plusieurs sections -> suffixes)."""
     written = []

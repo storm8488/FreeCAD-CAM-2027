@@ -1538,6 +1538,7 @@ class Project(object):
         if indexing.refresh(self):
             self.doc.recompute()
         sections = exportmod.postprocess(job, post_processor, post_args)
+        sections = exportmod.shorten_sections(sections, self.machine, job)
         text = "\n".join(g for _n, g in sections)
         analysis = exportmod.analyze_gcode(text)
         issues = exportmod.verify(analysis, self.machine, self.stock_bounds()) + indexing.order_issues(self) \
@@ -1566,6 +1567,7 @@ class Project(object):
         if indexing.refresh(self):
             self.doc.recompute()
         sections = exportmod.postprocess(self.job, post_processor, post_args)
+        sections = exportmod.shorten_sections(sections, self.machine, self.job)
         text = "\n".join(g for _n, g in sections)
         analysis = exportmod.analyze_gcode(text)
         issues = exportmod.verify(analysis, self.machine, self.stock_bounds() if self.has_job else None) \
