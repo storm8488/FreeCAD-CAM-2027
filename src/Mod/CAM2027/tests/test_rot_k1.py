@@ -325,5 +325,95 @@ class TestOtherCuttersSorted(unittest.TestCase):
             del culled[:]
 
 
+class _FakeModel(object):
+    """Pièce donnée par ses hauteurs (pointe au-dessus de l'axe) en fonction de X seulement : ``heights(xs)``."""
+
+    def __init__(self, fn, x0=0.0, x1=20.0, r_max=STOCK):
+        self.fn, self.x_min, self.x_max, self.r_max = fn, x0, x1, r_max
+
+    def heights(self, theta, xs, cutter, reach):
+        return self.fn(xs)
+
+
+def max_engagement(moves):
+    """Plus grande profondeur prise d'un coup en un point calculé : matière déjà enlevée là (surface du brut au
+    départ) moins la nouvelle hauteur de la pointe, coupes et plongées."""
+    done, worst = {}, 0.0
+    for m in moves:
+        if m[0] == "rapid":
+            continue
+        key = (round(m[1], 6), round(m[2], 6))
+        before = done.get(key, 0.0)
+        worst = max(worst, before - m[3])
+        done[key] = min(before, m[3])
+    return worst
+
+
+class TestAfterReview(unittest.TestCase):
+    """Relecture Astra : liaisons au travers du brut laissé entre des lignes écartées, niveau d'ébauche sauté sur un
+    point seul, dernière ébauche absente avec une surépaisseur, rotation sautée la pointe sur l'axe."""
+
+    def _cutter(self):
+        from cam2027.project import rotary
+
+        return rotary.cutter_from_spec(("cyl", 6.0, 24.0))
+
+    def test_no_link_through_stock_left_between_spread_lines(self):
+        """Pièce R5 dans un brut R25, pas de 2 mm au rayon de la pièce : 10 mm entre les lignes au rayon du brut,
+        plus que la fraise ; d'un niveau à l'autre il reste du brut entre les lignes, aucune liaison en A sous la
+        surface du brut."""
+        import numpy as np
+        from cam2027.project import rotary
+
+        model = _FakeModel(lambda xs: np.full(len(xs), 5.0), r_max=5.0)
+        moves, info = rotary.rotary_moves(model, STOCK, self._cutter(), 3.0, 2.0, 1.0, 5.0, step_down=2.0)
+        under = [(a, b) for a, b in zip(moves, moves[1:])
+                 if a[0] == b[0] == "rapid" and abs(b[2] - a[2]) > 1e-9 and b[3] < 0.0]
+        self.assertEqual(under, [])
+        self.assertGreater(info["levels"], 5)
+
+    def test_single_point_rough_levels_are_cut(self):
+        """Gorge plus étroite qu'un pas d'échantillon au bout de la pièce (épaulement à -1, gorge à -15) : chaque
+        niveau d'ébauche y plonge, jamais plus d'une passe d'un coup."""
+        import numpy as np
+        from cam2027.project import rotary
+
+        model = _FakeModel(lambda xs: np.where(xs > 19.9, STOCK - 15.0, STOCK - 1.0))
+        moves, _info = rotary.rotary_moves(model, STOCK, self._cutter(), 3.0, 3.0, 1.0, 5.0, step_down=2.0)
+        self.assertLessEqual(max_engagement(moves), 2.0 + 1e-6)
+
+    def test_last_roughing_at_the_stock_to_leave(self):
+        """4 mm à enlever, passe 3, surépaisseur 1 : une ébauche à -3 (la surépaisseur) puis la finition de 1 mm ;
+        avant : aucune ébauche, la finition prenait 4 mm d'un coup."""
+        import numpy as np
+        from cam2027.project import rotary
+
+        model = _FakeModel(lambda xs: np.full(len(xs), STOCK - 4.0))
+        moves, info = rotary.rotary_moves(model, STOCK, self._cutter(), 3.0, 3.0, 1.0, 5.0, step_down=3.0, leave=1.0)
+        self.assertLessEqual(max_engagement(moves), 3.0 + 1e-6)
+        self.assertAlmostEqual(min(m[3] for m in moves if m[0] != "rapid"), -4.0)
+        self.assertEqual(info["levels"], 2)
+
+    def test_rotation_with_the_tip_on_the_axis_is_written(self):
+        """Pointe sur l'axe (bornée) et X constant : la rotation n'est pas sautée (avant : longueur nulle, coupes
+        omises, puis un seul pas de 60° refusé à l'export)."""
+        import re
+
+        from cam2027.project import wrap
+
+        R = 20.0
+        moves = [("rapid", 0.0, 0.0, 5.0), ("plunge", 0.0, 0.0, -R), ("cut", 0.0, math.radians(60.0) * R, -R),
+                 ("cut", 1.0, math.radians(61.0) * R, -R)]
+        lines = wrap.wrap_moves(moves, R, (0.0, 0.0), 1, 1000.0, 300.0)
+        a, steps = 0.0, []
+        for ln in lines:
+            m = re.search(r"A(-?\d+\.\d+)", ln)
+            if m:
+                if ln.startswith("G1"):
+                    steps.append(abs(float(m.group(1)) - a))
+                a = float(m.group(1))
+        self.assertLessEqual(max(steps), 2.0 + 1e-6)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -537,8 +537,8 @@ def _above_floor(X, yr, zr, f, keep, tri_zmax, xs, R, rise=None):
             d2 = (xs[smp] - vx[k]) ** 2 + vy[k] ** 2
             if rise is None:
                 z = vz[k] + np.sqrt(np.clip(R * R - d2, 0.0, None)) - R
-            else:
-                z = vz[k] - np.interp(np.sqrt(d2), rise[0], rise[1])
+            else:  # bord tabulé : marge pour l'interpolation près du bord (torique : tangente verticale)
+                z = vz[k] - np.interp(np.sqrt(d2), rise[0], rise[1]) - 1e-3
             order = np.argsort(smp, kind="stable")
             ss, zs = smp[order], z[order]
             starts = np.flatnonzero(np.r_[True, ss[1:] != ss[:-1]])
@@ -619,10 +619,11 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
     ``spiral`` : une hélice continue (A tourne sans arrêt, X avance de ``stepover`` par tour ; un tour à X constant
     à chaque bout) au lieu des lignes : pas de remontée ni de rapide entre deux passes, A sur plusieurs tours.
 
-    Liaisons (lignes) : d'une passe à la suivante sur la même ligne, ou à la ligne voisine au même X (pas angulaire
-    plus petit que le rayon de l'outil), la fraise ne remonte qu'à 1 mm au-dessus de la matière connue aux deux
-    bouts et entre eux (hauteurs déjà calculées, haut du niveau précédent, surépaisseur d'ébauche) plus ce que le
-    bord de la fraise peut perdre sur un demi-pas ; sinon au plan de sécurité."""
+    Liaisons (lignes) : d'une passe à la suivante sur la même ligne, ou à la ligne voisine au même X, la fraise ne
+    remonte qu'à 1 mm au-dessus de la matière connue (hauteurs déjà calculées des deux lignes sous la fraise, haut
+    du niveau précédent, surépaisseur d'ébauche) plus ce que le bord de la fraise peut perdre entre deux points
+    calculés ; sinon au plan de sécurité. Ligne voisine : seulement si l'écart des lignes au rayon du brut ne
+    dépasse pas le rayon de l'outil (sinon les niveaux précédents laissent du brut entre les lignes)."""
     np = _np()
     if stepover <= 0 or sample <= 0:
         raise UserError("rotary finishing: the stepover and the sample interval must be positive")
@@ -655,9 +656,18 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
             order = slice(None) if k % 2 == 0 else slice(None, None, -1)
             rows.append((xs[order], np.full(n_x, t * stock_radius), z[order]))
         info = {"lines": n_a, "samples": n_x}
-        gap = 2.0 * math.pi * model.r_max / n_a  # écart des lignes voisines au rayon maximal de la pièce
-        row_dy = 2.0 * math.pi * stock_radius / n_a if gap <= tool_radius else None
-        excess = _edge_rise(cutter, gap / 2.0) if row_dy is not None else 0.0
+        row_dy = 2.0 * math.pi * stock_radius / n_a  # écart des lignes voisines au rayon du brut
+        rise = _rise_table(cutter)
+        if rise is None:
+            row_dy = None
+        else:
+            def rise_at(d):
+                return float(np.interp(d, rise[0], rise[1])) + 1e-3 if d < tool_radius else float("inf")
+
+            along = rise_at(sample / 2.0)  # bord de la fraise entre deux points d'une ligne
+            across = rise_at(math.hypot(sample / 2.0, row_dy / 2.0))  # entre deux lignes voisines
+            near = row_dy <= tool_radius  # pas de brut laissé entre deux lignes voisines
+            window = tool_radius + sample
     floors = []
     if step_down > 0:
         z = 0.0
@@ -667,6 +677,8 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
         while z - step_down > low + 1e-9:
             z -= step_down
             floors.append(z)
+        if leave > 1e-9 and z > low + 1e-9:  # dernière ébauche à la surépaisseur : la finition n'enlève qu'elle
+            floors.append(low)
     floors.append(None)  # finition : la surface (surépaisseur seulement sans ébauche)
     finish_leave = 0.0 if step_down > 0 else leave
     moves, top, last, engaged = [], 0.0, None, 0.0
@@ -686,17 +698,20 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
                         start = i
                     run.append((float(xr[i]), float(yr[i]), float(zz[i])))
                     continue
-                if len(run) >= 2:
+                # ébauche : un point seul est usiné aussi (plongée), sinon le niveau suivant le croirait enlevé
+                if len(run) >= (2 if floor is None else 1):
                     xa, ya, za = run[0]
                     link = None
                     if last is not None and row_dy is not None:
-                        lx, ly, lz, l_level, l_row, l_end = last
+                        lx, ly, lz, l_level, l_row, l_end, l_xr, l_zz = last
                         if (l_level, l_row) == (level, r):  # même ligne : par-dessus les points sautés
                             skipped = zz[l_end + 1:start]
                             hi = float(np.max(skipped[np.isfinite(skipped)])) if np.isfinite(skipped).any() else top
-                            link = max(lz, za, top, hi)
-                        elif abs(xa - lx) < 1e-9 and abs(ya - ly) <= row_dy + 1e-9:  # ligne voisine, même X
-                            link = max(lz, za, top) + excess
+                            link = max(lz, za, top, hi) + along
+                        elif abs(xa - lx) < 1e-9 and abs(ya - ly) <= row_dy + 1e-9 and (near or top == 0.0):
+                            # ligne voisine au même X : hauteurs des deux lignes sous la fraise
+                            link = max(lz, za, top, _window_max(l_xr, l_zz, xa, window),
+                                       _window_max(xr, zz, xa, window)) + across
                     if link is not None and link + above + 1.0 < safe_z:
                         h = link + above + 1.0
                         moves += [("rapid", lx, ly, h), ("rapid", xa, ya, h), ("plunge", xa, ya, za)]
@@ -708,7 +723,7 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
                         moves.append(("plunge", xa, ya, za))
                     moves.extend(("cut", xv, yv, zv) for xv, yv, zv in _stairs(run)[1:])
                     engaged = max(engaged, top - min(p[2] for p in run), above)
-                    last = run[-1] + (level, r, i - 1 if i is not None else len(zz) - 1)
+                    last = run[-1] + (level, r, i - 1 if i is not None else len(zz) - 1, xr, zz)
                 run = []
         if floor is not None:
             top = floor
@@ -718,6 +733,13 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
     info.update(levels=len(floors), r_max=model.r_max, engagement=engaged)
     check_tip_above_axis(moves, stock_radius)
     return moves, info
+
+
+def _window_max(xr, zz, x, half):
+    """Hauteur la plus haute (connue) de ``zz`` à moins de ``half`` de ``x`` ; -inf si aucune."""
+    np = _np()
+    sel = (np.abs(xr - x) <= half) & np.isfinite(zz)
+    return float(zz[sel].max()) if sel.any() else -float("inf")
 
 
 def check_tip_above_axis(moves, stock_radius):

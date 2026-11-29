@@ -121,12 +121,12 @@ A_RATE_MARGIN = 0.9999
 def bounded_inverse_feed(f, a, last_a, max_a_rate, stats, length, precision=4):
     """F en temps inverse ``f`` (1/min) d'une coupe qui amène A de ``last_a`` à ``a`` (degrés tels qu'écrits),
     réduit pour que A ne dépasse pas ``max_a_rate`` (deg/min, None : pas de limite), même après l'arrondi du
-    post-processeur à ``precision`` décimales (A et F). ``stats`` : coupes comptées, ralenties, avance réelle la
-    plus basse (mm/min, ``length`` = déplacement de la pointe en mm)."""
+    post-processeur à ``precision`` décimales (A et F ; au moins 2 décimales supposées, l'export peut en changer).
+    ``stats`` : coupes comptées, ralenties, avance réelle la plus basse (mm/min, ``length`` = déplacement en mm)."""
     stats["cuts"] = stats.get("cuts", 0) + 1
     if max_a_rate and last_a is not None:
         da = abs(a - last_a)
-        q = 10.0 ** -precision  # A écrit à q / 2 près à chaque bout, F à q / 2 près
+        q = max(10.0 ** -precision, 0.01)  # A écrit à q / 2 près à chaque bout, F à q / 2 près
         limit = max_a_rate * A_RATE_MARGIN
         if da > 0.0 and (da + q) * (f + q) > limit:
             f = math.floor((limit / (da + q) - q) * 1e4) / 1e4
@@ -186,6 +186,9 @@ def wrap_moves(moves, radius, center, sign, feed, plunge_feed, max_a_rate=None, 
             t = float(k) / n
             qx, qy, qz = px + (x - px) * t, py + (y - py) * t, pz + (z - pz) * t
             length = math.sqrt(((x - px) / n) ** 2 + (arc / n) ** 2 + ((z - pz) / n) ** 2)
+            # pointe près de l'axe : elle bouge à peine mais le corps de la fraise tourne ; comme pour les parois
+            # radiales, un quart du déplacement à la surface du brut (et la rotation n'est jamais sautée)
+            length = max(length, 0.25 * abs(y - py) / n)
             if length < 1e-9:
                 continue
             X, A, Z = to_machine(qx, qy, qz, radius, center, sign)
