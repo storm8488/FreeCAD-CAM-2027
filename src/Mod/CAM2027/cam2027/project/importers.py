@@ -226,8 +226,12 @@ def import_file(doc, path, label=None, matrix=None, keep_above_z=None):
             if not hasattr(o, "Group") and (shape is None or shape.isNull() or not shape.Edges):  # groupes, calques : non
                 warnings.append(Msg("{name}: no geometry (text or unsupported element), not usable as a drawing: convert texts to paths in the drawing program",
                                     name=o.Label))
+    emptied = []  # [C1] tout sous le plan zéro : objets vidés par la coupe, retirés
     if matrix is not None and kind != "vector":
+        empty = {o.Name for o in objects if _is_empty(o)}  # vides dès le fichier : pas l'affaire de la coupe
         objects = _place(doc, objects, matrix, keep_above_z, kind)
+        if keep_above_z is not None:
+            objects, emptied = _drop_emptied(doc, objects, empty)
     if kind == "mesh":
         objects, mesh_warnings = meshes_to_solids(doc, objects)
         if matrix is not None and keep_above_z is not None:
@@ -237,11 +241,16 @@ def import_file(doc, path, label=None, matrix=None, keep_above_z=None):
                 if getattr(o, "Shape", None) is not None and o.Shape.Solids:
                     o.Shape = modelplace.keep_above_shape(o.Shape, keep_above_z)
             doc.recompute()
+            objects, more = _drop_emptied(doc, objects, set())
+            emptied += more
         warnings.extend(mesh_warnings)
         if any(getattr(o, "Shape", None) is not None and o.Shape.Solids for o in objects):
             kind = "solid"
         elif any(is_mesh_surface(o) for o in objects):
             kind = "surface"
+    if emptied:
+        warnings.append(Msg("{file}: the whole model is below the zero plane, nothing was kept (uncheck “Discard what is below the zero plane”)",
+                            file=os.path.basename(path)))
     if kind == "solid":
         # repères, axes, plans et groupes du fichier STEP : ce ne sont pas des pièces, ne rien en dire
         parts = [o for o in objects if o.TypeId.startswith("Part::")]
@@ -249,9 +258,36 @@ def import_file(doc, path, label=None, matrix=None, keep_above_z=None):
         for o in solids:
             if not o.Shape.isValid():
                 warnings.append(Msg("{name}: invalid shape", name=o.Label))
-        if not solids:
+        if not solids and not emptied:
             warnings.append(Msg("no solid in {file} (surfaces or wires only)", file=os.path.basename(path)))
     return ImportResult(kind, objects, warnings)
+
+
+def _is_empty(o):
+    mesh = getattr(o, "Mesh", None)
+    if mesh is not None:
+        return not mesh.CountFacets
+    shape = getattr(o, "Shape", None)
+    return shape is not None and o.isDerivedFrom("Part::Feature") and shape.isNull()
+
+
+def _drop_emptied(doc, objects, skip):
+    """Objets vidés par « rejeter ce qui est sous le plan zéro » (forme nulle, maillage sans triangle), sauf ceux
+    de ``skip`` (noms) : retirés du document avec le maillage d'origine d'un solide. Retourne
+    ``(gardés, libellés des retirés)``."""
+    kept, gone = [], []
+    for o in objects:
+        if o.Name not in skip and _is_empty(o):
+            gone.append(o.Label)
+            source = doc.getObject(o.Name[:-len("_solid")]) if o.Name.endswith("_solid") else None
+            doc.removeObject(o.Name)
+            if source is not None and hasattr(source, "Mesh"):
+                doc.removeObject(source.Name)
+        else:
+            kept.append(o)
+    if gone:
+        doc.recompute()
+    return kept, gone
 
 
 def _place(doc, objects, matrix, keep_above_z, kind):

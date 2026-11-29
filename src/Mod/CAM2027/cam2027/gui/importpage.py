@@ -648,6 +648,8 @@ class ImportPage(Page):
         if discard:  # seulement ce qui est gardé : sommets au-dessus du plan zéro et bord coupé
             points = modelplace.kept_points(self._placed_points(m), self._triangles(), info["zero_z"])
             box = modelplace.kept_box(points)
+            if box is not None and box.ZLength <= 1e-6:  # [C1] modèle sous le plan : seul son dessus, au ras
+                box = None
         if box is None:
             over = {}
         elif self.round is not None:
