@@ -33,7 +33,12 @@ def disable():
         return False
     try:
         ctypes, k32, State = _api()
-        state = State(1, EXECUTION_SPEED, 0)  # contrôlé par nous, état « non bridé »
+        state = State(1, 0, 0)
+        k32.GetProcessInformation(k32.GetCurrentProcess(), PROCESS_POWER_THROTTLING, ctypes.byref(state),
+                                  ctypes.sizeof(state))  # autres réglages (résolution du minuteur) gardés
+        state.Version = 1
+        state.ControlMask |= EXECUTION_SPEED  # contrôlé par nous, état « non bridé »
+        state.StateMask &= ~EXECUTION_SPEED
         return bool(k32.SetProcessInformation(k32.GetCurrentProcess(), PROCESS_POWER_THROTTLING,
                                               ctypes.byref(state), ctypes.sizeof(state)))
     except Exception:  # Windows trop ancien : rien à couper

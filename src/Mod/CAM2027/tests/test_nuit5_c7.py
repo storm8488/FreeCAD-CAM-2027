@@ -2,6 +2,7 @@
 """[Nuit 5, C7] Relief en tuiles (une copie de la surface entière par tuile), bancs bridés par Windows."""
 
 import os
+import sys
 import time
 import unittest
 
@@ -64,6 +65,8 @@ class TestNoThrottle(unittest.TestCase):
         """run_all.py coupe le bridage EcoQoS avant les tests : vitesse d'exécution contrôlée, état non bridé."""
         from tests import no_throttle
 
+        if not any(a.endswith("run_all.py") for a in sys.argv):
+            self.skipTest("only under run_all.py, which turns the throttling off")
         st = no_throttle.state()
         if st is None:
             self.skipTest("Windows does not report power throttling")
