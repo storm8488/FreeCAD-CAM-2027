@@ -24,7 +24,9 @@ et dichotomie (profils ``sim.ToolProfile``). Deux cartes :
   figurine) n'enlève rien. Chaque position ne laisse que son intervalle : la pièce est donnée avant le balayage
   (la garder hors du balayage demanderait la réunion des intervalles de chaque rayon).
   **Entaille** = max(dessus − ``deep_part``, ``under``) ; sans pièce donnée : dessus − ``deep`` (pièce pleine
-  depuis l'axe).
+  depuis l'axe). Au-delà de la tolérance, avec les triangles de la pièce (``material_check``), l'entaille est
+  reprise perpendiculairement à la pièce (``_normal_gouge``) : le long du rayon, un flanc pris de biais par une
+  reprise inclinée paraît bien plus entaillé qu'il ne l'est.
 
 Le rayon de la pièce et le plancher par cellule viennent de sa triangulation (section par le demi-plan de chaque
 angle : traversées la plus et la deuxième plus éloignées de l'axe). Limites : seul l'intervalle plein extérieur
@@ -51,6 +53,19 @@ WORKERS = max(1, min(4, (os.cpu_count() or 1) // 2))
 WAIT_S = 0.05
 #: tours du point fixe de la carte ``r`` avant de couper un paquet en deux
 FIXED_POINT = 16
+#: creux gardés par cellule (intervalles enlevés sous la surface ``r``)
+HOLES = 3
+#: paires (rapide, entrée qui le précède) comparées dans un paquet avant de le couper en deux
+PAIRS = 2_000_000
+#: deux intervalles plus proches que ceci se touchent (mm)
+EPS = 1e-6
+#: entaille perpendiculaire à la pièce (``_normal_gouge``) : pas des échantillons le long du morceau de rayon (mm),
+#: échantillons au plus par morceau, cellules au plus (au-delà : mesure le long du rayon), triangles « grands »
+#: (rayon du cercle circonscrit, mm : comparés à chaque point)
+NORMAL_STEP = 0.004
+NORMAL_SAMPLES = 64
+NORMAL_MAX_CELLS = 2000
+NORMAL_BIG = 1.0
 
 _POOL = []
 
@@ -67,6 +82,33 @@ def _np():
     import numpy
 
     return numpy
+
+
+def _merge(c, a, b):
+    """Réunion des intervalles ``[a, b]`` de chaque groupe ``c`` (ceux qui se touchent à ``EPS`` près) :
+    ``(c, a, b)`` triés par groupe puis par début."""
+    np = _np()
+    order = np.lexsort((a, c))
+    c, a, b = c[order], a[order], b[order]
+    first = np.ones(len(c), dtype=bool)
+    first[1:] = c[1:] != c[:-1]
+    vals, rk = np.unique(b, return_inverse=True)
+    off = (np.cumsum(first, dtype=np.int64) - 1) * (len(vals) + 1)
+    run = np.maximum.accumulate(rk.reshape(-1) + off) - off  # fin la plus haute jusqu'ici dans le groupe (rang)
+    new = first.copy()
+    new[1:] |= a[1:] > vals[run[:-1]] + EPS
+    s = np.nonzero(new)[0]
+    return c[s], a[s], np.maximum.reduceat(b, s)
+
+
+def _covered(n, ids, a, b):
+    """Longueur couverte par la réunion des intervalles de chaque groupe ``0..n-1``."""
+    np = _np()
+    out = np.zeros(n)
+    if len(ids):
+        c, a, b = _merge(ids, a, b)
+        np.add.at(out, c, b - a)
+    return out
 
 
 class RadialStock(object):
@@ -89,17 +131,65 @@ class RadialStock(object):
         self.r = np.full((nx, nt), self.radius)
         self.deep = np.full((nx, nt), np.inf)
         self.floor = self.part_top = self.deep_part = self.under = None
+        self.inner_lo = self.inner_hi = self.deep_inner = self.under_inner = None
+        self.holes_a = self.holes_b = None  # creux (couches, cellules), vides : a = inf, b = -inf
         self.rapid_hits = 0
         self.rapid_hit_at = None
+        # rapides qui traversent de la matière sans ressortir (sous un surplomb, dans une paroi) et que la règle de
+        # ``rapid_hits`` (la fraise ressort au-dessus de la surface) ne voit pas : comptés à part
+        self.buried_hits = 0
+        self.buried_hit_at = None
 
-    def set_part(self, part, floor):
+    def set_part(self, part, floor, inner=None):
         """Intervalle plein extérieur de la pièce par cellule (``part_radius(..., with_floor=True)`` ; plancher NaN
-        ou 0 : pleine jusqu'à l'axe), avant le balayage : ``deep_part`` et ``under`` sont notés à partir de là."""
+        ou 0 : pleine jusqu'à l'axe), avant le balayage : ``deep_part`` et ``under`` sont notés à partir de là.
+        ``inner`` : ``(bas, haut)`` des intervalles pleins plus bas sur le même rayon (``part_intervals``, couches x
+        cellules, NaN : aucun), notés de même dans ``deep_inner`` / ``under_inner``."""
         np = _np()
         self.floor = np.where(np.isfinite(floor), floor, 0.0).astype(float)
         self.part_top = np.asarray(part, dtype=float)
         self.deep_part = np.full(self.r.shape, np.inf)
         self.under = np.zeros(self.r.shape)
+        self.under_lo = np.full(self.r.shape, np.nan)  # bas du morceau de pièce enlevé qui donne ``under``
+        if inner is not None and len(inner[0]):
+            self.inner_lo = np.where(np.isfinite(inner[0]), inner[0], 0.0).astype(float)
+            self.inner_hi = np.asarray(inner[1], dtype=float)
+            self.deep_inner = np.full(self.inner_hi.shape, np.inf)
+            self.under_inner = np.zeros(self.inner_hi.shape)
+
+    def reserve_holes(self):
+        """Couches des creux (``HOLES`` par cellule), vides."""
+        np = _np()
+        if self.holes_a is None:
+            self.holes_a = np.full((HOLES, self.r.size), np.inf)
+            self.holes_b = np.full((HOLES, self.r.size), -np.inf)
+
+    def surface(self):
+        """Rayon exact de la matière restante (``r`` descendu au bas d'un creux qui touche la surface)."""
+        np = _np()
+        if self.holes_a is None:
+            return self.r
+        top = self.r.reshape(-1).copy()
+        rflat = self.r.reshape(-1)
+        for a, b in zip(self.holes_a, self.holes_b):
+            touch = (a < b) & (b >= rflat - EPS)
+            top = np.where(touch, np.minimum(top, a), top)
+        return top.reshape(self.r.shape)
+
+    def intervals(self, i, j):
+        """Intervalles de matière restante sur le rayon de la cellule ``(i, j)``, de l'axe vers l'extérieur."""
+        top = float(self.surface()[i, j])
+        holes = [] if self.holes_a is None else sorted(
+            (float(a), float(b)) for a, b in zip(self.holes_a[:, i * self.r.shape[1] + j],
+                                                 self.holes_b[:, i * self.r.shape[1] + j]) if a < b and b < top - EPS)
+        out, lo = [], 0.0
+        for a, b in holes:
+            if a > lo:
+                out.append((lo, a))
+            lo = max(lo, b)
+        if top > lo:
+            out.append((lo, top))
+        return out
 
     @property
     def cells(self):
@@ -107,7 +197,14 @@ class RadialStock(object):
 
     def removed_volume(self):
         np = _np()
-        return float(((self.radius ** 2 - self.r ** 2) / 2.0).sum() * self.res_t * self.res_x)
+        top = self.surface()
+        area = (self.radius ** 2 - top ** 2) / 2.0
+        if self.holes_a is not None:  # creux sous la surface (celui qui la touche est compté par ``top``)
+            flat = top.reshape(-1)
+            inside = (self.holes_a < self.holes_b) & (self.holes_b < flat - EPS)
+            area = area + np.where(inside, (self.holes_b ** 2 - self.holes_a ** 2) / 2.0, 0.0).sum(axis=0).reshape(
+                top.shape)
+        return float(area.sum() * self.res_t * self.res_x)
 
     # -- positions de la fraise, par paquets ---------------------------------------------------------------
 
@@ -122,8 +219,10 @@ class RadialStock(object):
         nx, nt = self.r.shape
         i0 = np.searchsorted(self.xs, X - rt)
         i1 = np.searchsorted(self.xs, X + rt)
-        keep = (h < R) & (h > -1e-9) & (i0 < i1)  # pointe sur l'axe (Z0) comprise
-        h = np.maximum(h, 0.0)
+        # pointe sur l'axe (Z0) comprise ; pointe sous le niveau de l'axe (Y décalé, flanc pris de côté) : gardée
+        # si la bande de la fraise coupe le disque du brut
+        keep = (h < R) & (i0 < i1) & ((h > -1e-9) | (np.abs(dy) - rt < R))
+        h = np.where(h > -1e-9, np.maximum(h, 0.0), h)
         if keep.any():  # au-dessus de la matière de toute la bande de X : rien à couper
             rowmax = self.r.max(axis=1)
             w = int((i1 - i0)[keep].max())
@@ -137,8 +236,15 @@ class RadialStock(object):
         if not len(p):
             return None
         X, dy, h, phi, i0, i1 = X[p], dy[p], h[p], phi[p], i0[p], i1[p]
-        dlo = np.minimum(np.arctan2(dy - rt, h), np.arctan2(dy - rt, R)) - self.res_t
-        dhi = np.maximum(np.arctan2(dy + rt, h), np.arctan2(dy + rt, R)) + self.res_t
+        # angles des coins de la boîte [dy - rt, dy + rt] x [h, R] (pointe sous l'axe : au-delà de ±90°, sans
+        # passer par ±180° tant que la boîte ne contient pas l'axe) ; boîte autour de l'axe : un tour entier
+        a1, a2 = np.arctan2(dy - rt, h), np.arctan2(dy + rt, h)
+        a3, a4 = np.arctan2(dy - rt, R), np.arctan2(dy + rt, R)
+        dlo = np.minimum(np.minimum(a1, a3), np.minimum(a2, a4)) - self.res_t
+        dhi = np.maximum(np.maximum(a2, a4), np.maximum(a1, a3)) + self.res_t
+        around = (h < 0.0) & (dy - rt <= 0.0) & (dy + rt >= 0.0)
+        dlo = np.where(around, -np.inf, dlo)  # toutes les colonnes, sans filtre d'angle (plus bas)
+        dhi = np.where(around, np.inf, dhi)
         # colonnes : angle de la fraise ramené dans le premier tour de la grille, puis une plage par tour de
         # décalage (fenêtre < un demi-tour : jamais deux fois la même colonne), filtrées par l'écart d'angle exact
         t0 = self.ts[0] - 0.5 * self.res_t
@@ -147,11 +253,16 @@ class RadialStock(object):
         turns = int(math.ceil((self.ts[-1] - t0) / two_pi))
         K, C = [], []
         for m in range(-1, turns + 1):
-            lo_k = np.maximum(np.ceil((base + m * two_pi + dlo - t0) / self.res_t - 0.5), 0).astype(np.int64)
-            hi_k = np.minimum(np.floor((base + m * two_pi + dhi - t0) / self.res_t - 0.5), nt - 1).astype(np.int64)
+            lo_k = np.maximum(np.ceil((base + m * two_pi + np.where(around, 0.0, dlo) - t0) / self.res_t - 0.5),
+                              0).astype(np.int64)
+            hi_k = np.minimum(np.floor((base + m * two_pi + np.where(around, 0.0, dhi) - t0) / self.res_t - 0.5),
+                              nt - 1).astype(np.int64)
             K.append(lo_k)
             C.append(np.maximum(hi_k - lo_k + 1, 0))
         K, C = np.stack(K, axis=1), np.stack(C, axis=1)
+        if around.any():  # boîte autour de l'axe : chaque colonne de la grille une fois
+            K[around], C[around] = 0, 0
+            C[around, 0] = nt
         cnt = (i1 - i0) * C.sum(axis=1)
         return p, X, dy, h, phi, i0, K, C, cnt, dlo, dhi
 
@@ -166,7 +277,8 @@ class RadialStock(object):
         rt = profile.radius
         nt = self.r.shape[1]
         two_pi = 2.0 * math.pi
-        none = (np.zeros(0, dtype=np.int64),) * 2 + (np.zeros(0),) * 4
+        ki = 0 if self.inner_lo is None else self.inner_lo.shape[0]
+        none = (np.zeros(0, dtype=np.int64),) * 2 + (np.zeros(0),) * 4 + (np.zeros((0, ki)),) * 2
         tot = int(cnt.sum())
         if not tot:
             return none
@@ -201,27 +313,37 @@ class RadialStock(object):
         sa = np.where(small, 0.0, np.minimum(s1, s2))
         sb = np.where(small, np.where(np.abs(Y) <= w, np.inf, -np.inf), np.maximum(s1, s2))
         sa = np.maximum(sa, 0.0)
+        # rayon qui descend ou horizontal (cos <= 0) : dans la fraise seulement si la pointe est sous le niveau de
+        # l'axe (Y décalé) ; calcul à part, borné par le plan de la pointe
+        side = (w2 >= 0.0) & (cd <= 1e-9) & (H < 0.0)
+        low = self._side_cells(profile, side, pe, cell, dx, sd, cd, Y, H, sa, sb, rb) if side.any() else None
         safe_cd = np.where(cd > 1e-9, cd, 1.0)
         lo = np.maximum(sa, H / safe_cd)
         ok = (w2 >= 0.0) & (cd > 1e-9) & (lo <= sb) & (lo < rb)
-        if not ok.any():
+        if not ok.any() and low is None:
             return none
         pe, cell, dx, sd, safe_cd, Y, H, sa, sb, lo = (v[ok] for v in (pe, cell, dx, sd, safe_cd, Y, H, sa, sb, lo))
         if profile.kind == "flat":
             smin = lo
-        else:
+        elif len(pe):
             smin, found = self._first_inside(profile, dx, sd, safe_cd, Y, H, sa, sb, lo)
             pe, cell, sb, smin = pe[found], cell[found], sb[found], smin[found]
             dx, sd, safe_cd, Y, H = dx[found], sd[found], safe_cd[found], Y[found], H[found]
-            if not len(pe):
-                return none
             # ``sb`` (sortie du cylindre) majore la sortie d'un bout non plat (rayon qui ressort par le bout) :
             # sortie exacte, sinon la surface descendrait à travers de la matière restée au-dessus de la fraise
             k = np.nonzero(np.isfinite(sb))[0]
             sb = sb.copy()
             sb[k] = self._last_inside(profile, smin[k], sb[k], dx[k], sd[k], safe_cd[k], Y[k], H[k])
+        else:
+            smin = lo
+        if low is not None and len(low[0]):  # rayons descendants : remis dans l'ordre des positions
+            pe, cell, sb, smin = (np.concatenate([u, v]) for u, v in zip((pe, cell, sb, smin), low))
+            order = np.argsort(pe, kind="stable")
+            pe, cell, sb, smin = pe[order], cell[order], sb[order], smin[order]
+        if not len(pe):
+            return none
         if self.floor is None:
-            return p[pe], cell, sb, smin, smin, np.zeros(len(pe))
+            return p[pe], cell, sb, smin, smin, np.zeros(len(pe)), np.zeros((len(pe), ki)), np.zeros((len(pe), ki))
         # la fraise (convexe) coupe le rayon sur [s_min, s_sortie], la pièce sur [plancher, dessus] : par le dessus
         # (s_sortie au-dessus du dessus, ou pièce pleine jusqu'à l'axe), son plus bas point dans la pièce est
         # max(s_min, plancher) ; sinon (sous la pièce ou dedans), elle en enlève s_sortie - max(s_min, plancher)
@@ -231,24 +353,116 @@ class RadialStock(object):
         low = np.maximum(smin, fl)
         sp = np.where((exit_ > fl) & above, low, np.inf)
         pen = np.where((exit_ > fl) & ~above, np.maximum(exit_ - low, 0.0), 0.0)
-        return p[pe], cell, sb, smin, sp, pen
+        # intervalles pleins plus bas sur le même rayon (sous un surplomb) : même règle, chacun pour soi
+        spi, peni = np.full((len(pe), ki), np.inf), np.zeros((len(pe), ki))
+        for k in range(ki):
+            flk = self.inner_lo[k].reshape(-1)[cell]
+            tpk = self.inner_hi[k].reshape(-1)[cell]
+            touch = np.isfinite(tpk) & (exit_ > flk) & (smin < tpk)
+            abovek = (flk <= 0.0) | (exit_ >= tpk - 1e-9)
+            lowk = np.maximum(smin, flk)
+            spi[:, k] = np.where(touch & abovek, lowk, np.inf)
+            peni[:, k] = np.where(touch & ~abovek, np.maximum(exit_ - lowk, 0.0), 0.0)
+        return p[pe], cell, sb, smin, sp, pen, spi, peni
 
-    def _apply(self, pe, cell, sb, smin, sp, pen, rapid, tolerance, record):
+    def _side_cells(self, profile, side, pe, cell, dx, sd, cd, Y, H, sa, sb, rb):
+        """Entrées ``(position, cellule, s_sortie, s_min)`` des rayons qui descendent ou restent horizontaux
+        (``side``) : pointe sous le niveau de l'axe, le rayon est dans la bande de la fraise sur ``[sa, sb]`` et au-
+        dessus du plan de la pointe jusqu'à ``h / cos`` ; bout non plat : entrée et sortie par échantillons et
+        dichotomie (``_bracket``)."""
+        np = _np()
+        pe, cell, dx, sd, cd, Y, H, sa, sb, rb = (v[side] for v in (pe, cell, dx, sd, cd, Y, H, sa, sb, rb))
+        neg = cd < -1e-9
+        hi = np.where(neg, np.minimum(sb, H / np.where(neg, cd, -1.0)), sb)
+        ok = (sa <= hi) & (sa < rb)
+        pe, cell, dx, sd, cd, Y, H, sa, hi = (v[ok] for v in (pe, cell, dx, sd, cd, Y, H, sa, hi))
+        if profile.kind == "flat" or not len(pe):
+            return pe, cell, hi, sa
+        if profile.kind == "ball":  # exact : sphère (centre à h + rt sur l'axe de la fraise) et cylindre au-dessus
+            rt = profile.radius
+            c = H + rt
+            half = sd * Y + cd * c
+            disc = half * half - (Y * Y + c * c + dx * dx - rt * rt)
+            root = np.sqrt(np.maximum(disc, 0.0))
+            ball = disc >= 0.0
+            b0, b1 = np.maximum(half - root, 0.0), half + root
+            negc = cd < -1e-9
+            c_hi = np.where(negc, c / np.where(negc, cd, -1.0), np.where(c <= 0.0, hi, -np.inf))
+            c_hi = np.minimum(c_hi, hi)
+            cyl = (c <= 0.0) & (sa <= c_hi)
+            smin = np.minimum(np.where(ball, b0, np.inf), np.where(cyl, sa, np.inf))
+            exit_ = np.maximum(np.where(ball, b1, -np.inf), np.where(cyl, c_hi, -np.inf))
+            found = (smin <= exit_) & (smin < rb[ok])
+            return pe[found], cell[found], exit_[found], smin[found]
+        smin, exit_, found = self._bracket(profile, dx, sd, cd, Y, H, sa, hi)
+        return pe[found], cell[found], exit_[found], smin[found]
+
+    @staticmethod
+    def _bracket(profile, dx, sd, cd, dy, h, lo, hi):
+        """Entrée et sortie du rayon dans la fraise (solide convexe) entre ``lo`` et ``hi`` (bornes finies) :
+        échantillons, puis dichotomie de chaque côté (entrée : point dedans ; sortie : point dehors, borne haute)."""
+        np = _np()
+        n = 2 * SAMPLES + 1
+        f = np.linspace(0.0, 1.0, n - 1)
+        # plus le point du rayon le plus proche de l'axe de la fraise (un rayon qui ne fait qu'effleurer le bout)
+        near = np.clip(dy * sd / np.maximum(sd * sd, 1e-12), lo, hi)
+        S = np.sort(np.concatenate([lo[:, None] + (hi - lo)[:, None] * f, near[:, None]], axis=1), axis=1)
+        ins = RadialStock._inside(profile, S, dx[:, None], sd[:, None], cd[:, None], dy[:, None], h[:, None])
+        found = ins.any(axis=1)
+        rows = np.arange(len(lo))
+        first = np.argmax(ins, axis=1)
+        last = n - 1 - np.argmax(ins[:, ::-1], axis=1)
+        smin, exit_ = S[rows, first], S[rows, last]
+        for side in ("in", "out"):
+            k = np.nonzero(found & (first > 0 if side == "in" else last < n - 1))[0]
+            if not len(k):
+                continue
+            if side == "in":
+                a, b = S[k, first[k] - 1], S[k, first[k]]  # a dehors, b dedans
+            else:
+                a, b = S[k, last[k] + 1], S[k, last[k]]  # a dehors, b dedans
+            args = (dx[k], sd[k], cd[k], dy[k], h[k])
+            for _ in range(BISECT):
+                m = (a + b) / 2.0
+                im = RadialStock._inside(profile, m, *args)
+                b = np.where(im, m, b)
+                a = np.where(im, a, m)
+            if side == "in":
+                smin[k] = b
+            else:
+                exit_[k] = a
+        return smin, exit_, found
+
+    def _apply(self, pe, cell, sb, smin, sp, pen, spi, peni, rapid, tolerance, record, buried_record=None):
         """Applique les entrées (dans l'ordre des positions ``pe``) aux cartes, puis passe à ``record`` les
-        positions de rapide (``rapid`` : par position) qui enlèvent de la matière, dans l'ordre.
+        positions de rapide (``rapid`` : par position) qui enlèvent de la matière, dans l'ordre (à
+        ``buried_record`` celles qui n'en enlèvent que sous la surface).
 
         ``deep`` : minimum des ``s_min`` ; ``deep_part`` : des ``s_pièce`` (``sp``) ; ``under`` : maximum des
-        ``pen``. ``r`` dépend de l'ordre (la surface ne descend que si la fraise ressort
+        ``pen`` ; de même ``deep_inner`` / ``under_inner`` (``spi`` / ``peni``) pour les intervalles plus bas de la
+        pièce. ``r`` dépend de l'ordre (la surface ne descend que si la fraise ressort
         au-delà de la surface du moment) : la surface vue par chaque entrée est le minimum des ``s_min`` des entrées
         qui la précèdent sur la cellule et qui ont abaissé la surface, cherchée par point fixe (exact : l'ensemble
         des entrées qui abaissent ne fait que grandir jusqu'à celui du balayage une position après l'autre). Au-delà
         de ``FIXED_POINT`` tours (chaque passe ne ressort qu'au fond de la précédente), en deux moitiés dans
-        l'ordre."""
+        l'ordre. Les entrées qui ne ressortent pas (creux sous la surface) vont dans les creux (``holes``) ; un
+        rapide qui traverse de la matière sous la surface sans ressortir compte aussi (``_buried_hits``)."""
         np = _np()
         R = self.radius
         rflat, dflat = self.r.reshape(-1), self.deep.reshape(-1)
         if not len(pe):
             return
+
+        def halves():
+            mid = (int(pe.min()) + int(pe.max()) + 1) // 2
+            if mid <= pe.min():
+                return False
+            head = pe < mid
+            for part in (head, ~head):
+                self._apply(pe[part], cell[part], sb[part], smin[part], sp[part], pen[part], spi[part],
+                            peni[part], rapid, tolerance, record, buried_record)
+            return True
+
         # par cellule, dans l'ordre des positions (tri stable)
         order = np.argsort(cell, kind="stable")
         pe_s, cell_s, sb_s, smin_s = pe[order], cell[order], sb[order], smin[order]
@@ -276,25 +490,122 @@ class RadialStock(object):
                 break
             conn = new
         else:
-            mid = (int(pe.min()) + int(pe.max()) + 1) // 2
-            if mid > pe.min():
-                head = pe < mid
-                self._apply(pe[head], cell[head], sb[head], smin[head], sp[head], pen[head], rapid, tolerance,
-                            record)
-                tail = ~head
-                self._apply(pe[tail], cell[tail], sb[tail], smin[tail], sp[tail], pen[tail], rapid, tolerance,
-                            record)
+            if halves():
                 return
             # une seule position : chaque cellule n'y a qu'une entrée, le premier tour est exact
-        hit = rapid[pe_s] & conn & (smin_s < seen - tolerance)
+        # rapide qui ressort : matière sous la surface vue, mais la vraie surface (``surface``) : un creux qui touche
+        # la surface ``r`` (coupe qui n'en est pas ressortie, puis surface abaissée jusqu'à lui) a déjà enlevé la
+        # matière jusqu'à son bas. Avant : ``r`` seule, fausse alerte pour un rapide qui redescend dans une colonne
+        # ainsi vidée (figurine : 4 rapides). La carte ``r`` ne change pas.
+        top = r0.copy()
+        if self.holes_a is not None:
+            ha, hb = self.holes_a[:, cell_s], self.holes_b[:, cell_s]
+            touch = (ha < hb) & (hb >= r0[None, :] - EPS)
+            top = np.minimum(top, np.where(touch, ha, np.inf).min(axis=0))
+        hit = rapid[pe_s] & conn & (smin_s < np.minimum(seen, top) - tolerance)
+        buried = rapid[pe_s] & ~conn & (sb_s - smin_s > tolerance)
+        got = None
+        if buried.any() and buried_record is not None:
+            got = self._buried_hits(np.nonzero(buried)[0], starts, first, cell_s, sb_s, smin_s, tolerance,
+                                    rapid[pe_s])
+            if got is None and halves():  # trop de paires : en deux moitiés dans l'ordre
+                return
         if hit.any():  # avant les cartes : un arrêt entre les deux ne perd pas le rapide
             record(np.unique(pe_s[hit]))
+        if got is not None and len(got):
+            buried_record(np.unique(pe_s[got]))
         dflat[cells] = np.minimum(dflat[cells], np.minimum.reduceat(smin_s, starts))
         if self.floor is not None:  # dans l'intervalle plein extérieur de la pièce seulement
             pflat, uflat = self.deep_part.reshape(-1), self.under.reshape(-1)
             pflat[cells] = np.minimum(pflat[cells], np.minimum.reduceat(sp[order], starts))
-            uflat[cells] = np.maximum(uflat[cells], np.maximum.reduceat(pen[order], starts))
+            pen_s = pen[order]
+            gmax = np.maximum.reduceat(pen_s, starts)
+            grow = gmax > uflat[cells]
+            if grow.any():  # bas du morceau enlevé dans la pièce (sortie - pen) de l'entrée qui donne le maximum
+                grp = np.cumsum(first) - 1
+                best = np.nonzero((pen_s == gmax[grp]) & grow[grp])[0]
+                g, pos = np.unique(grp[best], return_index=True)
+                self.under_lo.reshape(-1)[cells[g]] = sb_s[best[pos]] - pen_s[best[pos]]
+            uflat[cells] = np.maximum(uflat[cells], gmax)
+            for k in range(spi.shape[1]):
+                dk, uk = self.deep_inner[k].reshape(-1), self.under_inner[k].reshape(-1)
+                dk[cells] = np.minimum(dk[cells], np.minimum.reduceat(spi[order, k], starts))
+                uk[cells] = np.maximum(uk[cells], np.maximum.reduceat(peni[order, k], starts))
         rflat[cells] = np.minimum(rflat[cells], np.minimum.reduceat(np.where(conn, smin_s, np.inf), starts))
+        self._dig(cells, cell_s, smin_s, sb_s)
+
+    def _buried_hits(self, cand, starts, first, cell_s, sb_s, smin_s, tolerance, rapid_s):
+        """Rapides qui ne ressortent pas (indices ``cand`` des entrées triées par cellule) : True si la matière
+        laissée sur ``[s_min, s_sortie]`` avant eux (surface moins les creux du début du paquet et les coupes en
+        avance qui les précèdent sur la cellule ; pas celles des rapides : un rapide qui avance dans la matière par
+        petites bouchées reste vu) dépasse ``tolerance``. Indices des entrées touchées ; None si trop de paires
+        (``PAIRS``)."""
+        np = _np()
+        g0 = starts[np.cumsum(first)[cand] - 1]
+        counts = cand - g0
+        total = int(counts.sum())
+        if total > PAIRS:
+            return None
+        n = len(cand)
+        wlo, whi = smin_s[cand], sb_s[cand]
+        cid = np.repeat(np.arange(n), counts)
+        src = np.repeat(g0, counts) + (np.arange(total) - np.repeat(np.cumsum(counts) - counts, counts))
+        feed = ~rapid_s[src]
+        ids, a, b = [cid[feed]], [smin_s[src][feed]], [sb_s[src][feed]]
+        if self.holes_a is not None:
+            c = cell_s[cand]
+            for k in range(self.holes_a.shape[0]):
+                ids.append(np.arange(n))
+                a.append(self.holes_a[k, c])
+                b.append(self.holes_b[k, c])
+        ids, a, b = np.concatenate(ids), np.concatenate(a), np.concatenate(b)
+        a, b = np.maximum(a, wlo[ids]), np.minimum(b, whi[ids])
+        keep = a < b
+        covered = _covered(n, ids[keep], a[keep], b[keep])
+        return cand[(whi - wlo) - covered > tolerance]
+
+    def _dig(self, cells, cell_s, smin_s, sb_s):
+        """Creux : intervalles enlevés sous la surface ``r`` (entrées qui ne ressortent pas), réunis par cellule,
+        rognés à la surface du moment ; au plus ``HOLES`` par cellule (au-delà, les plus petits sont oubliés : de
+        la matière supposée, côté sûr)."""
+        np = _np()
+        rflat = self.r.reshape(-1)
+        grp = np.cumsum(np.concatenate([[True], cell_s[1:] != cell_s[:-1]])) - 1
+        rcell = rflat[cells]
+        keep = smin_s < rcell[grp] - EPS
+        if not keep.any() and self.holes_a is None:
+            return
+        if self.holes_a is None:
+            self.reserve_holes()
+        ha, hb = self.holes_a, self.holes_b
+        old_a, old_b = ha[:, cells], hb[:, cells]  # (couches, cellules)
+        live = old_a < old_b
+        if not keep.any():
+            clipped = live & (old_b > rcell[None, :])
+            if not clipped.any():
+                return
+        c = np.concatenate([cell_s[keep], np.broadcast_to(cells, old_a.shape)[live]])
+        a = np.concatenate([smin_s[keep], old_a[live]])
+        b = np.concatenate([np.minimum(sb_s[keep], self.radius + 1.0), old_b[live]])
+        ha[:, cells], hb[:, cells] = np.inf, -np.inf
+        if not len(c):
+            return
+        c, a, b = _merge(c, a, b)
+        rc = rflat[c]
+        ok = a < rc - EPS
+        c, a, b = c[ok], a[ok], np.minimum(b[ok], rc[ok])
+        if not len(c):
+            return
+        touch = b >= rc[ok] - EPS
+        order = np.lexsort((-(b - a), ~touch, c))  # par cellule : celui qui touche la surface, puis les plus grands
+        c, a, b = c[order], a[order], b[order]
+        first = np.ones(len(c), dtype=bool)
+        first[1:] = c[1:] != c[:-1]
+        idx = np.arange(len(c))
+        rank = idx - np.maximum.accumulate(np.where(first, idx, 0))
+        k = rank < ha.shape[0]
+        ha[rank[k], c[k]] = a[k]
+        hb[rank[k], c[k]] = b[k]
 
     @staticmethod
     def _inside(profile, s, dx, sd, cd, dy, h):
@@ -363,7 +674,8 @@ class RadialStock(object):
     def sweep_states(self, states, profile, tolerance=0.02, resume=False):
         """Balaye une suite d'états machine ``(rapide, (X, dy, h, φ))`` (le premier fixe la position), interpolés
         linéairement comme la machine (X, Y, Z, A ensemble), par pas de la moitié d'une cellule. Retourne le nombre
-        de rapides dans la matière (comptés aussi dans ``rapid_hits``). ``resume`` : le premier état est la fin d'un
+        de rapides dans la matière (comptés aussi dans ``rapid_hits`` ; ceux qui n'enlèvent de la matière que sous
+        la surface : dans ``buried_hits``, pas dans le retour). ``resume`` : le premier état est la fin d'un
         balayage précédent, déjà coupé (suite par tranches : le recouper abaisserait des cellules en plus)."""
         np = _np()
         states = list(states)
@@ -384,6 +696,7 @@ class RadialStock(object):
         n[skip] = 0
         end = np.cumsum(n)
         hit = np.zeros(len(n), dtype=bool)
+        bur = np.zeros(len(n), dtype=bool)
         hits0 = self.rapid_hits
         total = int(end[-1])
         for q0 in range(0, total, CHUNK):
@@ -400,6 +713,15 @@ class RadialStock(object):
                 fresh = segs[~hit[segs]]  # un rapide compté une fois
                 hit[fresh] = True
                 self.rapid_hits += len(fresh)
+                self.buried_hits -= int(bur[fresh].sum())  # vu d'abord sous la surface : compté ici seulement
+
+            def buried(done, P=P, seg=seg):
+                segs = np.unique(seg[done])
+                fresh = segs[~hit[segs] & ~bur[segs]]
+                if len(fresh) and self.buried_hit_at is None:
+                    self.buried_hit_at = tuple(float(v) for v in P[done[np.isin(seg[done], fresh)][0]])
+                bur[fresh] = True
+                self.buried_hits += len(fresh)
 
             win = self._windows(P[:, 0], P[:, 1], P[:, 2], P[:, 3], profile)
             if win is None:
@@ -414,8 +736,8 @@ class RadialStock(object):
                 wave = pieces[w0:w0 + WORKERS]
                 got = [self._cells(win, wave[0][0], wave[0][1], profile)] if len(wave) == 1 else \
                     self._parallel(win, wave, profile)
-                pe, cell, sb, smin, sp, pen = (np.concatenate([g[i] for g in got]) for i in range(6))
-                self._apply(pe, cell, sb, smin, sp, pen, rapid[seg], tolerance, record)
+                pe, cell, sb, smin, sp, pen, spi, peni = (np.concatenate([g[i] for g in got]) for i in range(8))
+                self._apply(pe, cell, sb, smin, sp, pen, spi, peni, rapid[seg], tolerance, record, buried)
         return self.rapid_hits - hits0
 
     def _parallel(self, win, wave, profile):
@@ -445,16 +767,51 @@ class RadialStock(object):
 
     # -- comparaison avec la pièce ------------------------------------------------------------------------------
 
-    def part_radius(self, shapes, center, deflection=0.005, with_floor=False):
+    def part_intervals(self, shapes, center, deflection=0.005):
+        """``(rayon, plancher, (bas, haut))`` : ``part_radius(..., with_floor=True)`` et, du même passage, les
+        intervalles pleins de la pièce plus bas que le plancher sur le même rayon (sous un surplomb), réunis entre
+        formes, en couches (le plus haut d'abord) x cellules, NaN : aucun."""
+        np = _np()
+        found = []
+        part, floor = self.part_radius(shapes, center, deflection, True, inner=found)
+        shape = (0,) + self.r.shape
+        if not found:
+            return part, floor, (np.zeros(shape), np.zeros(shape))
+        c, a, b = (np.concatenate([f[i] for f in found]) for i in range(3))
+        c, a, b = _merge(c, a, b)
+        # plusieurs formes : un intervalle réuni qui touche l'intervalle extérieur le prolonge vers l'axe
+        floor = floor.copy()
+        flat = floor.reshape(-1)
+        fl = flat[c]
+        joins = np.isfinite(fl) & (b >= fl - EPS) & (a < fl)
+        np.minimum.at(flat, c[joins], a[joins])
+        fl = flat[c]
+        ok = np.isfinite(fl) & (fl > 0.0) & (b < fl - EPS)
+        c, a, b = c[ok], a[ok], b[ok]
+        if not len(c):
+            return part, floor, (np.zeros(shape), np.zeros(shape))
+        order = np.lexsort((-b, c))
+        c, a, b = c[order], a[order], b[order]
+        first = np.ones(len(c), dtype=bool)
+        first[1:] = c[1:] != c[:-1]
+        idx = np.arange(len(c))
+        rank = idx - np.maximum.accumulate(np.where(first, idx, 0))
+        lo = np.full((int(rank.max()) + 1, self.r.size), np.nan)
+        hi = lo.copy()
+        lo[rank, c], hi[rank, c] = a, b
+        return part, floor, (lo.reshape((-1,) + self.r.shape), hi.reshape((-1,) + self.r.shape))
+
+    def part_radius(self, shapes, center, deflection=0.005, with_floor=False, inner=None):
         """Rayon de la pièce sur chaque cellule (NaN hors de la pièce) : section de sa triangulation par le
         demi-plan de chaque angle. ``with_floor`` : ``(rayon, plancher)``, plancher = rayon intérieur de
         l'intervalle plein extérieur (deuxième traversée en partant de l'extérieur, faces de solides qui se touchent
         passées ; 0 si une seule : pleine jusqu'à l'axe ; NaN hors de la pièce). Plusieurs formes : réunion de leurs
         intervalles extérieurs qui se touchent ou se chevauchent (des solides qui se chevauchent dans une même
-        forme ne sont pas démêlés)."""
+        forme ne sont pas démêlés). ``inner`` (liste, avec ``with_floor``) : reçoit ``(cellules, bas, haut)`` de tous
+        les intervalles pleins trouvés (``part_intervals``)."""
         np = _np()
         if with_floor and len(shapes) > 1:  # chaque forme, puis réunion des intervalles qui se touchent ou mordent
-            got = [self.part_radius([s], center, deflection, True) for s in shapes]
+            got = [self.part_radius([s], center, deflection, True, inner) for s in shapes]
             tops = np.stack([np.where(np.isfinite(t), t, -np.inf) for t, _f in got])
             floors = np.stack([f for _t, f in got])
             k = np.argmax(tops, axis=0)[None]
@@ -512,6 +869,9 @@ class RadialStock(object):
             if with_floor:
                 facing = (normal[keep][good] @ np.array([0.0, s, c]) > 0.0)[seg]
                 floor[:, j] = np.where(np.isfinite(col), self._floor_of(nx, idx, zz, facing), np.nan)
+                if inner is not None:
+                    rows, lo, hi = self._intervals_of(nx, idx, zz, facing)
+                    inner.append((rows * len(self.ts) + j, lo, hi))
             col[~np.isfinite(col)] = np.nan
             out[:, j] = np.fmax(out[:, j], col)
         return (out, floor) if with_floor else out
@@ -526,10 +886,46 @@ class RadialStock(object):
         sens incohérents : 0 (pleine jusqu'à l'axe)."""
         np = _np()
         out = np.zeros(nx)
+        got = RadialStock._crossings(nx, idx, zz, facing)
+        if got is None:
+            return out
+        cidx, cz, first, depth, bad = got
+        cand = np.full(nx, -np.inf)
+        np.maximum.at(cand, cidx, np.where((depth == 0) & ~first, cz, -np.inf))
+        return np.where(np.isfinite(cand) & ~bad, cand, 0.0)
+
+    @staticmethod
+    def _intervals_of(nx, idx, zz, facing):
+        """Tous les intervalles pleins de chaque ligne (mêmes règles que ``_floor_of``) : ``(lignes, bas, haut)`` ;
+        le dernier sans sortie descend jusqu'à l'axe (bas 0) ; lignes aux sens incohérents : aucun."""
+        np = _np()
+        got = RadialStock._crossings(nx, idx, zz, facing)
+        if got is None:
+            return np.zeros(0, dtype=np.int64), np.zeros(0), np.zeros(0)
+        cidx, cz, first, depth, bad = got
+        prev = np.zeros(len(depth), dtype=depth.dtype)
+        prev[1:] = depth[:-1]
+        prev[first] = 0
+        start = (depth > 0) & (prev == 0)
+        end = (depth == 0) & (prev > 0)
+        k = np.nonzero(start | end)[0]
+        is_start = start[k]
+        nxt_end = np.zeros(len(k), dtype=bool)
+        nxt_end[:-1] = end[k[1:]] & (cidx[k[1:]] == cidx[k[:-1]])
+        lo = np.zeros(len(k))
+        lo[:-1] = np.where(nxt_end[:-1], cz[k[1:]], 0.0)
+        sel = is_start & ~bad[cidx[k]]
+        return cidx[k][sel].astype(np.int64), lo[sel], cz[k][sel]
+
+    @staticmethod
+    def _crossings(nx, idx, zz, facing):
+        """Traversées de chaque ligne en descendant depuis l'extérieur : ``(lignes, rayons, premières, solides
+        traversés après chacune, lignes incohérentes)`` ; None si aucune."""
+        np = _np()
         pos = zz > 0.0
         idx, zz, facing = idx[pos], zz[pos], facing[pos]
         if not len(zz):
-            return out
+            return None
         order = np.lexsort((-zz, idx))
         idx, zz, facing = idx[order], zz[order], facing[order]
         new = np.ones(len(zz), dtype=bool)
@@ -541,7 +937,7 @@ class RadialStock(object):
         keep = net != 0
         cidx, cz, net = cidx[keep], cz[keep], net[keep]
         if not len(net):
-            return out
+            return None
         first = np.ones(len(net), dtype=bool)
         first[1:] = cidx[1:] != cidx[:-1]
         group = np.cumsum(first) - 1
@@ -550,20 +946,22 @@ class RadialStock(object):
         depth = run - (run - net)[first][group]  # solides traversés, ligne par ligne
         bad = np.zeros(nx, dtype=bool)
         np.logical_or.at(bad, cidx, depth < 0)
-        cand = np.full(nx, -np.inf)
-        np.maximum.at(cand, cidx, np.where((depth == 0) & ~first, cz, -np.inf))
-        return np.where(np.isfinite(cand) & ~bad, cand, 0.0)
+        return cidx, cz, first, depth, bad
 
-    def compare(self, part, tolerance=0.02, lateral=sim.WALL_TOLERANCE):
+    def compare(self, part, tolerance=0.02, lateral=sim.WALL_TOLERANCE, triangles=None):
         """Entaille et reste (comme ``sim.compare``) ; ``gouge_at`` / ``leftover_at`` en (X, θ, rayon de la
         pièce). À ``lateral`` mm près (parois) : l'entaille se mesure contre le rayon le plus bas de la pièce, le
         reste contre le plus haut (une lamelle au pied d'une paroi raide ne vaut pas la hauteur de la paroi).
         Avec la pièce donnée avant le balayage (``set_part``) : entaille contre ``deep_part``, et ``under`` ; sinon
-        contre ``deep`` (pièce pleine depuis l'axe)."""
+        contre ``deep`` (pièce pleine depuis l'axe). Intervalles plus bas de la pièce (``set_part(..., inner)``) :
+        entaille de même (à ``lateral`` près contre les dessus voisins compris dans l'intervalle), et matière laissée
+        dans les creux entre deux intervalles (``hidden_leftover_*`` : épaisseur sur le dessus de l'intervalle du
+        bas ou sous celui du haut)."""
         np = _np()
         on_part = np.isfinite(part)
         report = {"part_cells": int(on_part.sum()), "gouge_max": 0.0, "gouge_cells": 0, "gouge_at": None,
-                  "leftover_max": 0.0, "leftover_mean": 0.0, "leftover_at": None}
+                  "leftover_max": 0.0, "leftover_mean": 0.0, "leftover_at": None,
+                  "hidden_leftover_max": 0.0, "hidden_leftover_cells": 0, "hidden_leftover_at": None}
         if not on_part.any():
             return report
         low = np.where(on_part, part, np.inf)
@@ -592,20 +990,159 @@ class RadialStock(object):
                     high = np.maximum(high, shift(base_high, di, dj, -np.inf))
         deep = self.deep if self.deep_part is None else self.deep_part
         gouge = np.where(on_part & np.isfinite(low), low - deep, -np.inf)
+        # parts de l'entaille et morceau du rayon enlevé dans la pièce pour chacune (bas, haut ; NaN : inconnu)
+        # plancher et dessus de l'intervalle de la pièce qui contient le morceau (bornes de la distance à la surface)
+        nan = np.full(part.shape, np.nan)
+        parts = [(gouge, deep, np.where(on_part, part, np.nan), nan, part)]
         if self.under is not None:  # fraise sous la pièce ou dedans : matière de la pièce enlevée sur le rayon
+            parts.append((np.where(on_part, self.under, -np.inf), self.under_lo, self.under_lo + self.under,
+                          self.floor, part))
             gouge = np.where(on_part, np.maximum(gouge, self.under), -np.inf)
+        where = low  # rayon de la pièce montré pour chaque cellule
+        if self.inner_hi is not None:
+            tops = [base_high] + [np.where(np.isfinite(t), t, -np.inf) for t in self.inner_hi]
+            for k in range(len(self.inner_hi)):
+                top, fl = self.inner_hi[k], self.inner_lo[k]
+                lowk = np.where(np.isfinite(top), top, np.inf)
+                for di in range(-ki, ki + 1):
+                    for dj in range(-kj, kj + 1):
+                        if di or dj:
+                            for t in tops:
+                                cand = shift(t, di, dj, -np.inf)
+                                ok = (cand >= fl - 1e-9) & (cand <= top)
+                                lowk = np.where(ok, np.minimum(lowk, cand), lowk)
+                with np.errstate(invalid="ignore"):  # inf - inf hors de l'intervalle : écarté par ``where``
+                    gk = np.where(np.isfinite(top), np.maximum(lowk - self.deep_inner[k], self.under_inner[k]),
+                                  -np.inf)
+                    parts.append((np.where(np.isfinite(top), lowk - self.deep_inner[k], -np.inf),
+                                  self.deep_inner[k], top, nan, top))
+                    parts.append((np.where(np.isfinite(top), self.under_inner[k], -np.inf), nan, nan, nan, nan))
+                where = np.where(gk > gouge, lowk, where)
+                gouge = np.maximum(gouge, gk)
+        if triangles is not None and np.max(gouge) > tolerance:
+            gouge = self._normal_gouge(gouge, parts, triangles, tolerance)
         gmax = float(np.max(gouge))
         if gmax > tolerance:
             i, j = np.unravel_index(int(np.argmax(gouge)), gouge.shape)
             report.update(gouge_max=gmax, gouge_cells=int((gouge > tolerance).sum()),
-                          gouge_at=(float(self.xs[i]), float(self.ts[j]), float(low[i, j])))
-        diff = np.where(on_part, self.r - high, np.nan)
+                          gouge_at=(float(self.xs[i]), float(self.ts[j]), float(where[i, j])))
+        surface = self.surface()
+        self.hidden = None
+        if self.inner_hi is not None:
+            hidden, at = self._hidden_leftover(surface)
+            self.hidden = hidden
+            if hidden is not None:
+                i, j = np.unravel_index(int(np.argmax(hidden)), hidden.shape)
+                report.update(hidden_leftover_max=max(0.0, float(hidden[i, j])),
+                              hidden_leftover_cells=int((hidden > tolerance).sum()),
+                              hidden_leftover_at=(float(self.xs[i]), float(self.ts[j]), float(at[i, j])))
+        diff = np.where(on_part, surface - high, np.nan)
         left = np.where(on_part, diff, -np.inf)
         i, j = np.unravel_index(int(np.argmax(left)), left.shape)
         report.update(leftover_max=max(0.0, float(left[i, j])), leftover_mean=float(np.nanmean(np.maximum(diff, 0.0))),
                       leftover_at=(float(self.xs[i]), float(self.ts[j]), float(part[i, j])))
         self.gouge = gouge
         return report
+
+    def _normal_gouge(self, gouge, parts, triangles, tolerance):
+        """Entaille des cellules au-delà de ``tolerance`` mesurée perpendiculairement à la pièce : la plus grande
+        distance à la surface (triangles exacts) des points du morceau de rayon enlevé dans la pièce, au lieu de sa
+        longueur le long du rayon. Le long du rayon, une surface prise de biais (flanc attaqué par une reprise
+        inclinée, presque parallèle au rayon) donne bien plus que la profondeur réelle : figurine, 0,042 mm le long
+        du rayon pour 0,004 mm d'entaille. Distance échantillonnée tous les ``NORMAL_STEP`` au plus, majorée du
+        demi-pas (elle varie de 1 mm au plus par mm) ; jamais plus que la mesure le long du rayon (un point du
+        morceau est à moins de cette longueur de la surface). Morceau inconnu : mesure le long du rayon gardée.
+        ``triangles`` : ``(A, B, C, (cy, cz))``, triangles de la pièce et centre de l'axe A. Au-delà de
+        ``NORMAL_MAX_CELLS`` cellules : mesure le long du rayon (plus grande, côté sûr)."""
+        np = _np()
+        A, B, C, (cy, cz) = triangles
+        flagged = np.argwhere(gouge > tolerance)
+        if not len(A) or not len(flagged) or len(flagged) > NORMAL_MAX_CELLS:
+            return gouge
+        out = gouge.copy()
+        fi, fj = flagged[:, 0], flagged[:, 1]
+        new = np.full(len(flagged), -np.inf)
+        for value, lo, hi, fl, tp in parts:
+            v = value[fi, fj]
+            a, b, f0, f1 = lo[fi, fj], hi[fi, fj], fl[fi, fj], tp[fi, fj]
+            known = np.isfinite(a) & np.isfinite(b) & np.isfinite(f1) & (b >= a) & (v > tolerance)
+            exact = v.copy()
+            if known.any():
+                k = np.nonzero(known)[0]
+                depth = self._depth_along(fi[k], fj[k], a[k], b[k], f0[k], f1[k], A, B, C, cy, cz)
+                exact[k] = np.minimum(v[k], depth)
+            new = np.maximum(new, np.where(np.isfinite(v), exact, -np.inf))
+        out[fi, fj] = new
+        return out
+
+    def _depth_along(self, ii, jj, a, b, floor, top, A, B, C, cy, cz):
+        """Plus grande distance aux triangles des points du rayon de chaque cellule ``(ii, jj)`` entre ``a`` et
+        ``b`` (échantillons au plus ``NORMAL_STEP`` près, plus le demi-pas) ; ``floor`` / ``top`` : traversées de
+        la pièce qui entourent le morceau sur le rayon (NaN ou <= 0 : pas de plancher), bornes de la distance."""
+        np = _np()
+        from scipy.spatial import cKDTree
+
+        n = np.clip(np.ceil((b - a) / NORMAL_STEP).astype(int), 1, NORMAL_SAMPLES)
+        seg = np.repeat(np.arange(len(a)), n + 1)
+        f = (np.arange(len(seg)) - np.repeat(np.cumsum(n + 1) - (n + 1), n + 1)) / np.repeat(n, n + 1)
+        s = a[seg] + (b - a)[seg] * f
+        t = self.ts[jj[seg]]
+        P = np.stack([self.xs[ii[seg]], cy + s * np.sin(t), cz + s * np.cos(t)], axis=1)
+        ctr = (A + B + C) / 3.0
+        rad = np.max(np.stack([np.linalg.norm(V - ctr, axis=1) for V in (A, B, C)]), axis=0)
+        big = rad > NORMAL_BIG
+        small = np.nonzero(~big)[0]
+        fl = floor[seg]
+        reach = np.minimum(top[seg] - s, np.where(np.isfinite(fl) & (fl > 0.0), s - fl, np.inf))
+        best = np.full(len(P), np.inf)
+        if len(small):
+            tree = cKDTree(ctr[small])
+            r_small = float(rad[small].max())
+            # le centre d'un triangle est sur lui : distance au plus proche centre = autre borne (petite)
+            near, _k = tree.query(P)
+            reach = np.minimum(reach, near)
+            lists = tree.query_ball_point(P, np.maximum(reach, 0.0) + r_small + 1e-6)
+            cnt = np.array([len(x) for x in lists])
+            if cnt.sum():
+                pi = np.repeat(np.arange(len(P)), cnt)
+                ti = small[np.concatenate([np.asarray(x, dtype=np.int64) for x in lists if len(x)])]
+                for c0 in range(0, len(pi), 2000000):
+                    q, tq = pi[c0:c0 + 2000000], ti[c0:c0 + 2000000]
+                    np.minimum.at(best, q, sim._point_triangle_distance(P[q], A[tq], B[tq], C[tq]))
+        for t_ in np.nonzero(big)[0]:
+            np.minimum(best, sim._point_triangle_distance(P, A[t_][None], B[t_][None], C[t_][None]), out=best)
+        best = np.minimum(best, np.maximum(reach, 0.0))
+        half = (b - a) / (2.0 * n)
+        depth = np.full(len(a), -np.inf)
+        np.maximum.at(depth, seg, best)
+        return depth + half
+
+    def _hidden_leftover(self, surface):
+        """Matière restée dans les creux de la pièce (entre un intervalle plein plus bas et celui du dessus) :
+        longueur de matière dans le creux (îlots compris), le plus grand creux du rayon ; ``(longueurs, rayon du
+        dessus de l'intervalle du bas)``, None si aucun creux."""
+        np = _np()
+        out = np.full(self.r.shape, -np.inf)
+        at = np.full(self.r.shape, np.nan)
+        flat = surface.reshape(-1)
+        holes = [] if self.holes_a is None else list(zip(self.holes_a, self.holes_b))
+        for k in range(len(self.inner_hi)):
+            g_lo = self.inner_hi[k].reshape(-1)
+            g_hi = (self.floor if k == 0 else self.inner_lo[k - 1]).reshape(-1)
+            ok = np.isfinite(g_lo) & np.isfinite(g_hi) & (g_hi > g_lo)
+            if not ok.any():
+                continue
+            top = np.minimum(flat, g_hi)
+            mat = np.maximum(top - g_lo, 0.0)  # sous la surface, dans le creux, moins les creux du brut
+            for a, b in holes:
+                live = (a < b) & (b < flat - EPS)
+                mat = mat - np.where(live, np.maximum(np.minimum(b, top) - np.maximum(a, g_lo), 0.0), 0.0)
+            th = np.where(ok, mat, -np.inf).reshape(self.r.shape)
+            at = np.where(th > out, self.inner_hi[k], at)
+            out = np.maximum(out, th)
+        if not np.isfinite(out).any():
+            return None, None
+        return np.where(np.isfinite(out), out, 0.0), at
 
     def gouge_mask(self, tolerance=0.02):
         np = _np()
@@ -624,11 +1161,12 @@ class RadialStock(object):
 
         if mask is None:
             X, T = np.meshgrid(self.xs, self.ts, indexing="ij")
+            top = self.surface()
             if self.full_turn:  # tour fermé
                 X, T = np.concatenate([X, X[:, :1]], axis=1), np.concatenate([T, T[:, :1] + 2 * math.pi], axis=1)
-                Rr = np.concatenate([self.r, self.r[:, :1]], axis=1)
+                Rr = np.concatenate([top, top[:, :1]], axis=1)
             else:
-                Rr = self.r
+                Rr = top
             P = point(X, T, Rr + lift)
             a, b = P[:-1, :-1].reshape(-1, 3), P[1:, :-1].reshape(-1, 3)
             c, d = P[1:, 1:].reshape(-1, 3), P[:-1, 1:].reshape(-1, 3)
@@ -638,7 +1176,7 @@ class RadialStock(object):
                 return Mesh.Mesh()
             x0, x1 = self.xs[i] - self.res_x / 2, self.xs[i] + self.res_x / 2
             t0, t1 = self.ts[j] - self.res_t / 2, self.ts[j] + self.res_t / 2
-            r = self.r[i, j] + lift
+            r = self.surface()[i, j] + lift
             a, b, c, d = point(x0, t0, r), point(x1, t0, r), point(x1, t1, r), point(x0, t1, r)
         tri = np.concatenate([np.stack([a, b, c], axis=1), np.stack([a, c, d], axis=1)]).reshape(-1, 3)
         return Mesh.Mesh([tuple(q) for q in tri.tolist()])
@@ -748,26 +1286,28 @@ def material_check(project, resolution=None, tolerance=0.02):
     resolution = resolution or sim.DEFAULT_RESOLUTION
     stock, (cy, cz), sign = rotary_stock(project, resolution)
     shapes = [o.Shape for o in project.job.Model.Group if getattr(o, "Shape", None) is not None]
-    part, floor = stock.part_radius(shapes, (cy, cz), with_floor=True)  # pièce avant le balayage
-    stock.set_part(part, floor)
+    part, floor, inner = stock.part_intervals(shapes, (cy, cz))  # pièce avant le balayage
+    stock.set_part(part, floor, inner)
     simulated, skipped, approximations = [], [], []
     for label, profile, states, _index in operation_states(project, (cy, cz), sign, skipped, approximations):
         if profile is not None:
             stock.sweep_states(states, profile, tolerance)
             simulated.append(label)
-    report = stock.compare(part, tolerance)
-    for key in ("gouge_at", "leftover_at"):  # (X, θ, rayon) -> point du repère pièce
+    # entaille perpendiculaire à la pièce (triangles exacts) là où la mesure le long du rayon dépasse la tolérance
+    report = stock.compare(part, tolerance, triangles=sim._triangles(shapes, 0.005) + ((cy, cz),))
+    for key in ("gouge_at", "leftover_at", "hidden_leftover_at"):  # (X, θ, rayon) -> point du repère pièce
         if report[key]:
             x, t, r = report[key]
             report[key] = (x, cy + r * math.sin(t), cz + r * math.cos(t))
     checked = bool(simulated)
-    rapid_status = "collision" if stock.rapid_hits else ("ok" if checked else "not_checked")
+    rapid_hits = stock.rapid_hits + stock.buried_hits
+    rapid_status = "collision" if rapid_hits else ("ok" if checked else "not_checked")
     report["collisions"] = {
         "events": [], "flute_length": "not_checked", "holder": "not_checked", "clamps": "not_checked",
         "rapids": rapid_status, "no_holder": [], "clamps_defined": [], "not_run": [label for label, _r in skipped],
     }
-    report.update(removed_volume=stock.removed_volume(), rapid_hits=stock.rapid_hits,
-                  rapid_hit_at=stock.rapid_hit_at, simulated=simulated, skipped=skipped,
+    report.update(removed_volume=stock.removed_volume(), rapid_hits=rapid_hits, buried_rapid_hits=stock.buried_hits,
+                  rapid_hit_at=stock.rapid_hit_at or stock.buried_hit_at, simulated=simulated, skipped=skipped,
                   approximations=approximations, resolution=resolution, tolerance=tolerance, cells=stock.cells,
                   rotary=True, center=(cy, cz))
     report["part_radius_ok"] = bool(np.isfinite(part).any())

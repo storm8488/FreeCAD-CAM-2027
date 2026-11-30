@@ -47,9 +47,10 @@ def wanted(model, jobs):
     return mode == "1" or (_gui_up() and len(model.f) * len(jobs) >= MIN_TRIANGLE_ANGLES)
 
 
-def heights(model, jobs, spec, reach, stop=None):
-    """Hauteurs ``model.heights(theta, xs, fraise(spec), reach)`` de chaque ``(theta, xs)`` de ``jobs``, dans
-    l'ordre ; None si le calcul parallèle est indisponible ou en échec (l'appelant calcule en série)."""
+def heights(model, jobs, spec, reach, stop=None, bodies=None):
+    """Hauteurs ``model.heights(theta, xs, fraise(spec), reach, dy, bodies)`` de chaque ``(theta, xs)`` ou
+    ``(theta, xs, dy)`` de ``jobs``, dans l'ordre ; None si le calcul parallèle est indisponible ou en échec
+    (l'appelant calcule en série)."""
     import numpy as np
 
     from . import workers
@@ -61,7 +62,7 @@ def heights(model, jobs, spec, reach, stop=None):
     chunks = [list(range(len(jobs)))[k::n] for k in range(n)]  # en alternance : charge équilibrée
     tmp = tempfile.mkdtemp(prefix="cam2027-rotary-")
     model_path = os.path.join(tmp, "model.npz")
-    np.savez(model_path, v=model.v, f=model.f, y=model.y, z=model.z)
+    np.savez(model_path, v=model.v, f=model.f, y=model.y, z=model.z, r_all=np.array(model._r_all()))
     here = os.path.dirname(os.path.abspath(__file__))
     root = os.path.dirname(os.path.dirname(here))  # dossier du module CAM2027 (paquet cam2027)
     procs = []
@@ -73,6 +74,8 @@ def heights(model, jobs, spec, reach, stop=None):
             xs = [np.asarray(jobs[i][1], dtype=float) for i in idx]
             np.savez(task, model=np.array(model_path), root=np.array(root), spec=np.array(repr(tuple(spec))),
                      reach=np.array(float(reach)), thetas=np.array([jobs[i][0] for i in idx], dtype=float),
+                     dys=np.array([jobs[i][2] if len(jobs[i]) > 2 else 0.0 for i in idx], dtype=float),
+                     bodies=np.array(repr(tuple(tuple(map(float, b)) for b in bodies or ()))),
                      sizes=np.array([len(x) for x in xs], dtype=np.int64),
                      xs=np.concatenate(xs) if xs else np.zeros(0))
             procs.append((workers.start([exe, "-I", os.path.abspath(__file__), task, out],
@@ -126,13 +129,16 @@ def _worker(task, out):
     m = np.load(str(t["model"]))
     model = rotary.RotaryModel.__new__(rotary.RotaryModel)
     model.v, model.f, model.y, model.z = m["v"], m["f"], m["y"], m["z"]
+    model.r_all = float(m["r_all"])
+    bodies = ast.literal_eval(str(t["bodies"]))
     cutter = rotary.cutter_from_spec(ast.literal_eval(str(t["spec"])))
     reach = float(t["reach"])
     sizes = t["sizes"]
     xs_all = t["xs"]
     zs = []
-    for theta, a, b in zip(t["thetas"].tolist(), (np.cumsum(sizes) - sizes).tolist(), np.cumsum(sizes).tolist()):
-        zs.append(model.heights(theta, xs_all[a:b], cutter, reach))
+    for theta, dy, a, b in zip(t["thetas"].tolist(), t["dys"].tolist(), (np.cumsum(sizes) - sizes).tolist(),
+                               np.cumsum(sizes).tolist()):
+        zs.append(model.heights(theta, xs_all[a:b], cutter, reach, dy, bodies))
     part = out[:-4] + ".part.npz"
     np.savez(part, z=np.concatenate(zs) if zs else np.zeros(0), sizes=sizes)
     os.replace(part, out)  # le fichier n'apparaît qu'entier

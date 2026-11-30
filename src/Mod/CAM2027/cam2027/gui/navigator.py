@@ -20,6 +20,7 @@ from .qt import QtCore, QtGui, QtWidgets
 from ..i18n import tr, tr_msg
 from ..tools import bridge
 from ..project import undo
+from ..project import rotary as rotarymod
 from ..project import wrap as wrapmod
 from . import state, theme, welcome
 
@@ -647,8 +648,9 @@ class Navigator(QtWidgets.QWidget):
                 tool_text = "T%d Ø%.3g" % (v["tool_number"], v["diameter_mm"] or 0)
             # registre déjà lu : ``operation_state`` le relisait (JSON) pour chaque ligne
             op_state = proj.operation_state(op) if indexing.is_index_op(op) else compute_state(op, base, rec or None, st)
-            if op_state in ("computed", "warning") and rec and wrapmod.is_wrap_op(base) and wrapmod.is_stale(proj, rec):
-                op_state = "stale"  # dessin ou brut changés depuis le calcul (``Project.operation_state``)
+            if op_state in ("computed", "warning") and rec and wrapmod.is_wrap_op(base) and (
+                    wrapmod.is_stale(proj, rec) or rotarymod.is_stale4(proj, rec)):
+                op_state = "stale"  # dessin, brut, axe A ou ébauche changés (``Project.operation_state``)
             states.append((op.Label, op_state))
             valid = op_state not in ("failed",)
             if not valid:

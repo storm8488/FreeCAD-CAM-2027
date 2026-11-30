@@ -42,6 +42,11 @@ def verification_rows(rep):
         rows.append((tr("Stock left on the part"), "info",
                      tr("max {m} mm (at X {x} Y {y}), mean {a} mm", m="%.2f" % rep["leftover_max"], x="%.1f" % x, y="%.1f" % y,
                         a="%.2f" % rep["leftover_mean"]), tr("columns of the part top")))
+    if rep.get("hidden_leftover_max", 0.0) > tol:
+        x, y, _z = rep["hidden_leftover_at"]
+        rows.append((tr("Stock left under overhangs"), "info",
+                     tr("max {m} mm (at X {x} Y {y}), {n} cells", m="%.2f" % rep["hidden_leftover_max"], x="%.1f" % x,
+                        y="%.1f" % y, n=rep["hidden_leftover_cells"]), tr("hollows of the part under an overhang")))
     rows.append((tr("Removed volume"), "info", "%.1f cm3" % (rep["removed_volume"] / 1000.0), tr("simulated operations")))
     if rep["rapid_hits"]:
         rows.append((tr("Rapid moves"), "danger", tr("{n} rapid move(s) into the material", n=rep["rapid_hits"]), scope))

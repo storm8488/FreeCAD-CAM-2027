@@ -369,7 +369,7 @@ class WrapEngrave(_Base):
 class RotaryMachining(_Base):
     atelier = "cmd-rotary"
     text = "Rotary machining (A axis)"
-    tooltip = "Wrapped contour or pocket of an unrolled drawing, or rotary 3D finishing of the part: X, Z and A move together (continuous 4th axis, G93)"
+    tooltip = "Wrapped contour or pocket of an unrolled drawing, rotary 3D finishing, or 4-axis roughing and finishing of the part (X, Y, Z and A move together): continuous 4th axis, G93"
 
     @_undoable
     def Activated(self):
@@ -417,7 +417,8 @@ def open_wrap_dialog(proj, op=None, rotary=False):
     from ..project import rotary as rotarymod
 
     selected = [s.Object for s in FreeCADGui.Selection.getSelectionEx() if s.Object.Document.Name == proj.doc.Name]
-    if rotary or (op is not None and proj.registry.get(op.Name, {}).get("kind") in rotarymod.KINDS):
+    kind = proj.registry.get(op.Name, {}).get("kind") if op is not None else None
+    if rotary or kind in rotarymod.KINDS or kind in rotarymod.KINDS4:
         from .rotarydlg import RotaryDialog
 
         dlg = RotaryDialog(proj, None, selected=selected, op=op)
@@ -989,6 +990,10 @@ def material_report_text(rep):
         x, y, _z = rep["leftover_at"]
         lines.append(tr("Stock left on the part: max {m} mm (at X {x} Y {y}), mean {a} mm",
                         m="%.2f" % rep["leftover_max"], x="%.1f" % x, y="%.1f" % y, a="%.2f" % rep["leftover_mean"]))
+    if rep.get("hidden_leftover_max", 0.0) > rep["tolerance"]:
+        x, y, _z = rep["hidden_leftover_at"]
+        lines.append(tr("Stock left under overhangs: max {m} mm (at X {x} Y {y}), {n} cells",
+                        m="%.2f" % rep["hidden_leftover_max"], x="%.1f" % x, y="%.1f" % y, n=rep["hidden_leftover_cells"]))
     if rep["rapid_hits"]:
         lines.append(tr("RAPID MOVES IN THE MATERIAL: {n}", n=rep["rapid_hits"]))
     for label, reason in rep["skipped"]:
