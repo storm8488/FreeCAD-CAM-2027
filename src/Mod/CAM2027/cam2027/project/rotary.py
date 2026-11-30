@@ -1517,18 +1517,26 @@ def _generate4(project, op, rec, center, radius):
 def _rough_of(project, op, p):
     """Opération d'ébauche 4 axes dont part la finition ``op`` : ``(op, record)`` ; refus si elle n'existe plus,
     n'est plus une ébauche 4 axes, est désactivée ou vient après la finition dans le programme."""
+    problem = _rough_problem(project, op, p)
+    if problem is not None:
+        raise UserError(problem[0], **problem[1])
+    return project.doc.getObject(p["from_rough"]), project.registry[p["from_rough"]]
+
+
+def _rough_problem(project, op, p):
+    """Raison (gabarit, paramètres) pour laquelle la finition ``op`` ne peut pas partir de son ébauche, ou None."""
     from .export import _is_active
 
     rough = project.doc.getObject(p["from_rough"])
     rrec = project.registry.get(p["from_rough"]) if rough is not None else None
     if rrec is None or rrec.get("kind") != "rotary4_rough":
-        raise UserError("4-axis finishing {op}: its roughing operation {name} no longer exists", op=op.Label,
-                        name=p["from_rough"])
+        return ("4-axis finishing {op}: its roughing operation {name} no longer exists",
+                {"op": op.Label, "name": p["from_rough"]})
     group = list(project.job.Operations.Group)
     if not _is_active(rough) or rough not in group or op not in group or group.index(rough) > group.index(op):
-        raise UserError("4-axis finishing {op}: its roughing {name} must be active and come before it in the program",
-                        op=op.Label, name=rough.Label)
-    return rough, rrec
+        return ("4-axis finishing {op}: its roughing {name} must be active and come before it in the program",
+                {"op": op.Label, "name": rough.Label})
+    return None
 
 
 def _compute4(project, op, rec, center, radius, zones):
@@ -1651,10 +1659,9 @@ def export_issues(project):
             continue
         p = rec.get("params") or {}
         if rec["kind"] == "rotary4_finish" and p.get("from_rough"):
-            try:
-                _rough_of(project, op, p)
-            except UserError as exc:
-                out.append(("error", Msg("{error}", error=str(exc))))
+            problem = _rough_problem(project, op, p)
+            if problem is not None:
+                out.append(("error", Msg(problem[0], **problem[1])))
     return out
 
 
