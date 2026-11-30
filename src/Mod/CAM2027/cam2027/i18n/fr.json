@@ -2209,5 +2209,20 @@
   "Preparing the simulation...": "Préparation de la simulation...",
   "Simulation failed: {error}": "La simulation a échoué : {error}",
   "The simulation needs a 3D view of the project.": "La simulation a besoin d'une vue 3D du projet.",
-  "animated run of the toolpaths, same material removal as the material check": "parcours joués en animation, même enlèvement de matière que le contrôle matière"
+  "animated run of the toolpaths, same material removal as the material check": "parcours joués en animation, même enlèvement de matière que le contrôle matière",
+  "4-axis roughing": "Ébauche 4 axes",
+  "4-axis finishing": "Finition 4 axes",
+  "chuck": "mandrin",
+  "tailstock": "contre-pointe",
+  "4-axis roughing: the step down must be positive": "Ébauche 4 axes : la passe radiale doit être positive",
+  "4-axis roughing: the stock to leave must not be negative": "Ébauche 4 axes : la surépaisseur ne doit pas être négative",
+  "4-axis finishing: the tilt angle must be between 0 and {m:g} degrees": "Finition 4 axes : l'angle d'inclinaison doit être entre 0 et {m:g} degrés",
+  "4-axis finishing: the rest threshold must not be negative": "Finition 4 axes : le seuil de reprise ne doit pas être négatif",
+  "4-axis roughing needs a flat, ball or bull nose end mill": "L'ébauche 4 axes demande une fraise plate, boule ou torique",
+  "4-axis finishing needs a ball, V or tapered ball end mill": "La finition 4 axes demande une fraise boule, en V ou conique à bout rond",
+  "4-axis finishing {op}: its roughing operation {name} no longer exists": "Finition 4 axes {op} : son ébauche {name} n'existe plus",
+  "4-axis machining: the tool would hit the {zone} near X {x:.1f} ({d:.1f} mm from the axis, {zone} radius {r:.1f} mm): move the part away from it or raise the safe height": "Usinage 4 axes : la fraise toucherait le {zone} vers X {x:.1f} (à {d:.1f} mm de l'axe, rayon du {zone} {r:.1f} mm) : éloignez la pièce ou relevez la hauteur de sécurité",
+  "4-axis machining: the tool holder or shank would hit the {zone} near X {x:.1f} ({d:.1f} mm from the axis, {zone} radius {r:.1f} mm): move the part away from it, raise the safe height or shorten the tool stickout": "Usinage 4 axes : le porte-outil ou la queue de la fraise toucherait le {zone} vers X {x:.1f} (à {d:.1f} mm de l'axe, rayon du {zone} {r:.1f} mm) : éloignez la pièce, relevez la hauteur de sécurité ou sortez moins l'outil",
+  "chuck diameter unknown in the machine profile: only the stock radius is kept clear on the chuck side": "diamètre du mandrin inconnu dans le profil machine : seul le rayon du brut est protégé côté mandrin",
+  "the tilted rest pass goes {d:.1f} mm below the radial pass, deeper than the cutting length {f:.1f} mm: rough the part with a smaller tool first": "la reprise inclinée descend {d:.1f} mm sous la passe radiale, plus que la longueur de coupe {f:.1f} mm : ébauchez d'abord avec une fraise plus petite"
 }

@@ -437,7 +437,10 @@ def _preview(moves, radius, center):
 class RotaryModel(object):
     """Pièce triangulée autour de l'axe A (droite parallèle à X passant par ``center``)."""
 
-    def __init__(self, shapes, center, deflection=0.005):
+    def __init__(self, shapes, center, deflection=0.005, obstacles=None):
+        """``obstacles`` : zones interdites ``[(x0, x1, rayon)]`` (mandrin, contre-pointe : ``keepout_zones``),
+        cylindres autour de l'axe ajoutés aux facettes : la fraise et ses corps sont posés dessus comme sur la pièce
+        (jamais dedans) ; ``r_max``, ``x_min`` et ``x_max`` restent ceux de la pièce."""
         np = _np()
         from .sim import _mesh_source
 
@@ -454,14 +457,26 @@ class RotaryModel(object):
             v, f = shape.tessellate(deflection)
             verts.append(np.array([(p.x, p.y, p.z) for p in v], dtype=float))
             tris.append(np.array(f, dtype=np.int64) + base)
+        cy, cz = center
+        part = np.vstack(verts)
+        r = np.hypot(part[:, 1] - cy, part[:, 2] - cz)
+        self.r_max = float(r.max())
+        self.x_min, self.x_max = float(part[:, 0].min()), float(part[:, 0].max())
+        if obstacles:
+            import FreeCAD
+            import Part
+
+            for x0, x1, radius in obstacles:
+                base = sum(len(a) for a in verts)
+                cyl = Part.makeCylinder(radius, x1 - x0, FreeCAD.Vector(x0, cy, cz), FreeCAD.Vector(1, 0, 0))
+                v, f = cyl.tessellate(0.05)
+                verts.append(np.array([(p.x, p.y, p.z) for p in v], dtype=float))
+                tris.append(np.array(f, dtype=np.int64) + base)
         self.v = np.vstack(verts)
         self.f = np.vstack(tris)
-        cy, cz = center
         self.y = self.v[:, 1] - cy
         self.z = self.v[:, 2] - cz
         self.r = np.hypot(self.y, self.z)
-        self.r_max = float(self.r.max())
-        self.x_min, self.x_max = float(self.v[:, 0].min()), float(self.v[:, 0].max())
 
     def heights(self, theta, xs, cutter, reach, dy=0.0, bodies=None):
         """Hauteur de la pointe au-dessus de l'axe (fraise radiale) le long de ``xs`` à l'angle ``theta`` (rad),
@@ -1127,6 +1142,99 @@ class RadialMap(object):
             prev = (x, y, z)
 
 
+# -- vrai 4 axes : porte-outil, mandrin, contre-pointe ----------------------------------------------------------
+
+
+def tool_bodies(tool, assembly=None, holder=None):
+    """Corps au-dessus de la pointe plus larges que la partie coupante (``RotaryModel.heights``) :
+    ``[(rayon, hauteur au-dessus de la pointe)]``. Queue plus large que la coupe (au-dessus de l'épaulement ou des
+    goujures), puis chaque tronçon du porte-outil (rayon le plus grand du tronçon) à partir de la sortie d'outil
+    de l'assemblage. Sans porte-outil ni sortie : la queue seule."""
+    g = tool.geometry
+    cut_r = g.diameter / 2.0
+    bodies = []
+    shank_r = (g.shank_diameter or g.diameter) / 2.0
+    neck = g.shoulder_length or g.flute_length or 0.0
+    if shank_r > cut_r + 1e-6 and neck > 0.0:
+        bodies.append((shank_r, float(neck)))
+    stickout = getattr(assembly, "stickout", None)
+    if holder is not None and stickout:
+        z = float(stickout)
+        for seg in holder.segments:
+            r = max(seg.lower_diameter, seg.upper_diameter) / 2.0
+            if r > cut_r + 1e-6:
+                bodies.append((r, z))
+            z += seg.length
+    return bodies
+
+
+#: marge (mm) entre la fraise ou un de ses corps et le mandrin / la contre-pointe
+KEEPOUT_MARGIN = 2.0
+#: longueur prise en X pour le mandrin quand le profil ne la donne pas, et pour la contre-pointe (mm)
+KEEPOUT_LENGTH = 60.0
+
+
+def keepout_zones(machine, x_range, stock_radius):
+    """Zones interdites autour de l'axe A : ``([(x0, x1, rayon, nom)], avertissements)``.
+
+    Mandrin côté X min du brut rond (de ``X min - longueur`` à ``X min``), rayon = diamètre du mandrin du profil / 2 ;
+    contre-pointe côté X max (si le profil en a une), même rayon que le brut. Mandrin de diamètre inconnu : rayon du
+    brut, avec un avertissement (ses mors dépassent le brut, à renseigner dans le profil)."""
+    rot = machine.rotary
+    xmin, xmax = x_range
+    warnings = []
+    if rot.chuck_diameter_mm:
+        chuck_r = max(float(rot.chuck_diameter_mm) / 2.0, stock_radius)
+    else:
+        chuck_r = stock_radius
+        warnings.append(Msg("chuck diameter unknown in the machine profile: only the stock radius is kept clear on the chuck side"))  # noqa: E501
+    length = float(rot.chuck_length_mm or KEEPOUT_LENGTH)
+    zones = [(xmin - length, xmin, chuck_r, "chuck")]
+    if rot.tailstock:
+        zones.append((xmax, xmax + KEEPOUT_LENGTH, stock_radius, "tailstock"))
+    return zones, warnings
+
+
+def _obstacles(zones):
+    """Zones grossies de la marge, pour le modèle (``RotaryModel(obstacles=...)``)."""
+    return [(x0 - KEEPOUT_MARGIN, x1 + KEEPOUT_MARGIN, r + KEEPOUT_MARGIN) for x0, x1, r, _n in zones]
+
+
+def check_keepout(moves, zones, stock_radius, tool_radius, bodies=()):
+    """Contrôle final : refuse (``UserError``) un parcours dont la fraise ou un de ses corps (``tool_bodies``)
+    passe dans une zone interdite (``keepout_zones``), rapides compris. Distance à l'axe prise au plus court
+    (hauteur de la pointe dans le repère tourné, décalage Y ignoré) ; rapide : à sa hauteur la plus basse sur
+    toute son étendue en X."""
+    np = _np()
+    if not zones or not moves:
+        return
+    shapes = [(tool_radius, 0.0)] + list(bodies or ())
+    X = np.array([m[1] for m in moves], dtype=float)
+    Z = np.array([m[3] for m in moves], dtype=float)
+    pX, pZ = np.r_[X[:1], X[:-1]], np.r_[Z[:1], Z[:-1]]  # segment depuis la position précédente
+    lo, hi, H = np.minimum(X, pX), np.maximum(X, pX), stock_radius + np.minimum(Z, pZ)
+    for x0, x1, r, name in zones:
+        for rb, above in shapes:
+            bad = np.flatnonzero((hi + rb > x0 + 1e-6) & (lo - rb < x1 - 1e-6) & (H + above < r - 1e-6))
+            if len(bad):
+                x, h = float(X[bad[0]]), float(H[bad[0]])
+                if above == 0.0:
+                    raise UserError("4-axis machining: the tool would hit the {zone} near X {x:.1f} ({d:.1f} mm from the axis, {zone} radius {r:.1f} mm): move the part away from it or raise the safe height",  # noqa: E501
+                                    zone=tr(name), x=x, d=h, r=r)
+                raise UserError("4-axis machining: the tool holder or shank would hit the {zone} near X {x:.1f} ({d:.1f} mm from the axis, {zone} radius {r:.1f} mm): move the part away from it, raise the safe height or shorten the tool stickout",  # noqa: E501
+                                zone=tr(name), x=x, d=h + above, r=r)
+
+
+#: opérations du vrai 4 axes (même enregistrement que ``KINDS`` ; le dialogue les ajoute à sa liste)
+KINDS4 = {
+    "rotary4_rough": "4-axis roughing",
+    "rotary4_finish": "4-axis finishing",
+}
+#: fraises de l'ébauche 4 axes (plate, boule, torique) et de la finition 4 axes (boule, V, conique à bout rond)
+ROUGH4_TOOLS = ("endmill", "ballend", "bullnose")
+FINISH4_TOOLS = ("ballend", "vbit", "engrave", "taperedball")
+
+
 # -- opérations du projet -------------------------------------------------------------------------------------------
 
 
@@ -1140,6 +1248,12 @@ def defaults(kind):
         base["radial_walls"] = False  # projets existants : parcours inchangé ; le dialogue la propose cochée
     elif kind == "rotary3d":
         base = {"stepover": 0.5, "sample": 0.25, "step_down": 0.0, "leave": 0.0, "safe_margin": 5.0, "spiral": False}
+    elif kind == "rotary4_rough":
+        base = {"stepover": 1.5, "sample": 0.5, "step_down": 2.0, "leave": 0.5, "safe_margin": 5.0}
+    elif kind == "rotary4_finish":
+        # ``from_rough`` : nom de l'opération d'ébauche 4 axes dont la finition part (None : brut rond entier)
+        base = {"stepover": 0.5, "sample": 0.25, "tilt": True, "tilt_deg": TILT_DEG,
+                "rest_threshold": REST_THRESHOLD, "from_rough": None, "safe_margin": 5.0}
     return base
 
 
@@ -1249,6 +1363,17 @@ def generate(project, op):
         if flute and info.get("engagement", 0.0) > flute + 1e-6:
             generated.append(tr_msg(Msg("the tool goes {d:.1f} mm into the material, deeper than its cutting length {f:.1f} mm: set a roughing step down, or rough the part first",  # noqa: E501
                                 d=info["engagement"], f=flute)))
+    elif kind in KINDS4:
+        moves, info, hit, extra = _generate4(project, op, rec, p, (cy, cz), radius, tool, safe)
+        rec["info"] = info
+        generated += [tr_msg(w) for w in extra]  # remplacés à chaque calcul
+        flute = tool.geometry.flute_length
+        if flute and info.get("engagement", 0.0) > flute + 1e-6:
+            generated.append(tr_msg(Msg("the tool goes {d:.1f} mm into the material, deeper than its cutting length {f:.1f} mm: set a roughing step down, or rough the part first",  # noqa: E501
+                                d=info["engagement"], f=flute)))
+        if flute and info.get("rest_depth", 0.0) > flute + 1e-6:
+            generated.append(tr_msg(Msg("the tilted rest pass goes {d:.1f} mm below the radial pass, deeper than the cutting length {f:.1f} mm: rough the part with a smaller tool first",  # noqa: E501
+                                d=info["rest_depth"], f=flute)))
     else:
         raise UserError("unknown rotary operation {kind}", kind=kind)
     if not moves:
@@ -1262,7 +1387,7 @@ def generate(project, op):
         generated.append(tr_msg(Msg("A axis max feed {m:.0f} deg/min: the feed is reduced on {n} of {t} cutting moves (down to {f:.0f} mm/min, near the axis)",  # noqa: E501
                             m=max_a_rate, n=stats["slowed"], t=stats["cuts"], f=stats["min_feed"])))
     gcode = wrapmod.path_gcode(lines)
-    same = kind == "rotary3d" and hit is not None and list(op.Gcode) == list(gcode)
+    same = kind in ("rotary3d",) + tuple(KINDS4) and hit is not None and list(op.Gcode) == list(gcode)
     if not same:
         op.Gcode = gcode
     shown = project.doc.getObject(op.Name + "_Preview")
@@ -1281,6 +1406,88 @@ def generate(project, op):
     project._save_registry(reg)
     project.doc.recompute()
     return lines, moves
+
+
+def _generate4(project, op, rec, p, center, radius, tool, safe):
+    """Ébauche ou finition 4 axes d'une opération du projet : ``(moves, info, memo trouvé, avertissements)``.
+    Corps de l'outil (queue, porte-outil de l'assemblage), mandrin et contre-pointe posés comme obstacles puis
+    contrôlés sur tout le parcours ; la finition part du brut de son ébauche (``from_rough``) si elle est donnée."""
+    kind = rec["kind"]
+    shapes = [o.Shape for o in project.job.Model.Group if getattr(o, "Shape", None) is not None]
+    spec, tool_r = cutter_spec(tool)
+    _asm, _tool, holder = project.library.resolve_assembly(rec["assembly_id"])
+    bodies = tool_bodies(tool, _asm, holder)
+    zones, warnings = keepout_zones(project.machine, wrapmod.stock_x_range(project.job), radius)
+    start, start_key = None, None
+    if kind == "rotary4_finish" and p.get("from_rough"):
+        rough = project.doc.getObject(p["from_rough"])
+        rrec = project.registry.get(p["from_rough"]) if rough is not None else None
+        if rrec is None or rrec.get("kind") != "rotary4_rough":
+            raise UserError("4-axis finishing {op}: its roughing operation {name} no longer exists", op=op.Label,
+                            name=p["from_rough"])
+        rtool = project.library.tool(rrec["tool_id"])
+        _m, _i, _h, start = _rough4(project, rough, rrec, dict(defaults("rotary4_rough"), **rrec["params"]),
+                                    center, radius, rtool, zones)
+        start_key = (p["from_rough"], json_key(rrec["params"]), rrec["tool_id"])
+    key = _memo_key(project, op, shapes, center, radius, spec,
+                    dict(p, _kind=kind, _bodies=bodies, _zones=zones, _start=start_key))
+    hit = _MEMO.get(key) if key is not None else None
+    if hit is None:
+        model = RotaryModel(shapes, center, obstacles=_obstacles(zones))
+        _check_part_in_stock(model.r_max, radius)
+        cutter = cutter_from_spec(spec)
+        if kind == "rotary4_rough":
+            moves, info, stock = rough_moves(model, radius, cutter, tool_r, p["stepover"], p["sample"], safe,
+                                             p["step_down"], p["leave"], spec=spec, bodies=bodies)
+        else:
+            moves, info = finish_moves(model, radius, cutter, tool_r, p["stepover"], p["sample"], safe,
+                                       tilt_deg=p["tilt_deg"], rest_threshold=p["rest_threshold"], start=start,
+                                       spec=spec, bodies=bodies, tilt=bool(p.get("tilt", True)))
+            stock = None
+        del model
+        info.pop("grid", None)
+        check_keepout(moves, zones, radius, tool_r, bodies)
+        if key is not None:
+            _MEMO[key] = ((), moves, dict(info), stock)
+            while len(_MEMO) > MEMO_MAX:
+                _MEMO.pop(next(iter(_MEMO)))
+    else:
+        moves, info = list(hit[1]), dict(hit[2])
+    return moves, info, hit, warnings
+
+
+def _rough4(project, op, rec, p, center, radius, tool, zones):
+    """Ébauche 4 axes (mémoire des calculs) pour la finition qui en part : ``(moves, info, memo, stock)``."""
+    shapes = [o.Shape for o in project.job.Model.Group if getattr(o, "Shape", None) is not None]
+    spec, tool_r = cutter_spec(tool)
+    _asm, _tool, holder = project.library.resolve_assembly(rec["assembly_id"])
+    bodies = tool_bodies(tool, _asm, holder)
+    key = _memo_key(project, op, shapes, center, radius, spec,
+                    dict(p, _kind="rotary4_rough", _bodies=bodies, _zones=zones, _start=None))
+    hit = _MEMO.get(key) if key is not None else None
+    if hit is not None:
+        return list(hit[1]), dict(hit[2]), hit, hit[3]
+    model = RotaryModel(shapes, center, obstacles=_obstacles(zones))
+    _check_part_in_stock(model.r_max, radius)
+    moves, info, stock = rough_moves(model, radius, cutter_from_spec(spec), tool_r, p["stepover"], p["sample"],
+                                     p["safe_margin"], p["step_down"], p["leave"], spec=spec, bodies=bodies)
+    if key is not None:
+        _MEMO[key] = ((), moves, dict(info), stock)
+        while len(_MEMO) > MEMO_MAX:
+            _MEMO.pop(next(iter(_MEMO)))
+    return moves, info, None, stock
+
+
+def json_key(params):
+    import json
+
+    return json.dumps(params, sort_keys=True, default=str)
+
+
+def _check_part_in_stock(r_max, radius):
+    if r_max > radius + 1e-6:
+        raise UserError("rotary finishing: the part (radius {r:.2f} mm) is larger than the round stock ({s:.2f} mm)",
+                        r=r_max, s=radius)
 
 
 def _post_precision(machine):
@@ -1302,19 +1509,24 @@ def add_operation(project, kind, name, assembly_id, preset_id, base=None, params
     from ..tools import bridge
     from .indexing import check_machine, sync
 
-    if kind not in KINDS:
+    if kind not in KINDS and kind not in KINDS4:
         raise UserError("unknown rotary operation {kind}", kind=kind)
     check_machine(project.machine)
-    if kind != "rotary3d" and not base:
+    surface = kind == "rotary3d" or kind in KINDS4
+    if not surface and not base:
         raise UserError("wrapped machining: select the unrolled drawing")
-    if kind != "rotary3d":
+    if not surface:
         wrapmod.check_drawing(base)  # modèle 3D ou dessin démesuré : refusé avant de créer quoi que ce soit
     if kind == "wrap_pocket":
         check_pocket_contours(wrapmod.drawing_wires(base), base)
     wrapmod.allow_job_without_model()  # job sans pièce (brut rond seul) : parcours construit quand même
     job = project.job
     asm, tool, holder = project.library.resolve_assembly(assembly_id)
-    if kind == "rotary3d":
+    if kind == "rotary4_rough" and tool.tool_type not in ROUGH4_TOOLS:
+        raise UserError("4-axis roughing needs a flat, ball or bull nose end mill")
+    if kind == "rotary4_finish" and tool.tool_type not in FINISH4_TOOLS:
+        raise UserError("4-axis finishing needs a ball, V or tapered ball end mill")
+    if surface:
         make_cutter(tool)
     elif tool.tool_type not in WRAP_TOOLS:
         raise UserError("wrapped contour and pocket need an end mill (flat, ball or bull nose)")

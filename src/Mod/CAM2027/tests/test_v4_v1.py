@@ -254,5 +254,138 @@ class TestRoughThenFinish(unittest.TestCase):
                 rotary.rough_moves(model, STOCK, flat, 3.0, 2.0, 0.5, 5.0, **kw)
 
 
+def _project(name, chuck_d=80.0, x_start=-10.0, travel=(400.0, 400.0, 130.0), a_feed=3600.0):
+    """Projet 4 axes : champignon (STEP), brut rond R25 de ``x_start`` à ``x_start + 60``, axe A sur l'origine,
+    mandrin de ``chuck_d`` côté X min, courses ``travel``, avance maximale de A ``a_feed``."""
+    import tempfile
+
+    from cam2027.project.machine import MachineProfile, RotaryAxis
+    from cam2027.project.project import Project
+    from cam2027.tools.library import starter_library
+
+    FreeCAD.ConfigSet("SuppressRecomputeRequiredDialog", "True")
+    step = os.path.join(tempfile.mkdtemp(prefix="cam2027-v4v1-"), "mushroom.step")
+    shapes = _mushroom()
+    shapes[0].fuse(shapes[1:]).removeSplitter().exportStep(step)
+    lib = starter_library()
+    machine = MachineProfile("test", controller="grbl", post_processor="grbl",
+                             post_processor_args="--no-show-editor --precision=4", travel_x_mm=travel[0],
+                             travel_y_mm=travel[1], travel_z_mm=travel[2], max_feed_xy_mm_min=5000.0,
+                             max_feed_z_mm_min=3000.0)
+    machine.rotary = RotaryAxis(present=True, about="X", center_offset_mm=(0.0, 0.0), positive_direction="right_hand",
+                                min_deg=-100000.0, max_deg=100000.0, max_feed_deg_min=a_feed,
+                                chuck_diameter_mm=chuck_d)
+    proj = Project.create(name, lib, machine)
+    part = proj.import_model(step, label="Mushroom").objects[0]
+    proj.create_job([part], stock={"kind": "cylinder_x", "radius": STOCK, "length": 60.0, "x_start": x_start,
+                                   "center": (0.0, 0.0)})
+    return proj, lib
+
+
+class TestRotary4Operations(unittest.TestCase):
+    """Ébauche et finition 4 axes dans un projet : corps de l'outil, mandrin, G-code G93 avec Y (post grbl),
+    vitesse de A bornée par le profil, courses 400 / 400 / 130."""
+
+    def _ops(self, proj, lib, finish_params=None):
+        from cam2027.project import rotary
+
+        flat = lib.search("6 mm flat end mill")[0]
+        ball = lib.search("6 mm ball end mill")[0]
+        rough, rrec = rotary.add_operation(proj, "rotary4_rough", "Rough", lib.assemblies_for_tool(flat.id)[0].id,
+                                           flat.presets[0].id, params={"stepover": 2.0, "sample": 0.5,
+                                                                       "step_down": 3.0, "leave": 0.5})
+        params = dict({"stepover": 1.0, "sample": 0.5, "from_rough": rough.Name}, **(finish_params or {}))
+        finish, frec = rotary.add_operation(proj, "rotary4_finish", "Finish", lib.assemblies_for_tool(ball.id)[0].id,
+                                            ball.presets[0].id, params=params)
+        return rough, rrec, finish, frec
+
+    def test_rough_and_finish_export(self):
+        import numpy as np
+
+        from cam2027.project import rotary
+
+        proj, lib = _project("V4 ops")
+        self.addCleanup(proj.close)
+        rough, rrec, finish, frec = self._ops(proj, lib)
+        self.assertGreater(rrec["info"]["levels"], 3)
+        self.assertGreater(frec["info"]["rest_segments"], 0)
+        self.assertLess(frec["info"]["engagement"], 12.0)  # depuis le brut de l'ébauche, pas depuis le brut rond
+        self.assertNotIn("grid", frec["info"])
+        text, analysis, issues = proj.preview_gcode()
+        self.assertNotIn("error", [lvl for lvl, _m in issues], [str(m) for _l, m in issues])
+        self.assertEqual((analysis["a_feed_lines"], analysis["g93_missing_f"], analysis["ends_in_g93"]), (0, 0, False))
+        xyza = [ln for ln in text.splitlines() if ln.startswith("G1") and " Y" in ln and " A" in ln]
+        self.assertGreater(len(xyza), 100)  # reprise inclinée : X Y Z A ensemble, en G93
+        self.assertLessEqual(analysis["max_a_rate"], 3600.0 + 1e-6)
+        ys = analysis["bbox"]["Y"]
+        D = frec["info"]["tilt_offset"]
+        self.assertAlmostEqual(ys[0], -D, places=2)
+        self.assertAlmostEqual(ys[1], D, places=2)
+        # même calcul repris (mémoire) : rien de changé
+        _l, moves = rotary.generate(proj, finish)
+        self.assertTrue(rotary.has_y_offset(moves))
+        # courses trop petites en Y pour le décalage : export refusé
+        proj.machine.travel_y_mm = 2.0 * D - 1.0
+        _t, _a, issues = proj.preview_gcode()
+        self.assertTrue(any(lvl == "error" and "Y envelope" in str(m) for lvl, m in issues), issues)
+        # A plus lente : jamais au-delà du profil (les passes suivent X, A ne tourne qu'entre elles)
+        proj.machine.travel_y_mm = 400.0
+        proj.machine.rotary.max_feed_deg_min = 900.0
+        rotary.generate(proj, finish)
+        _t, analysis, issues = proj.preview_gcode()
+        self.assertLessEqual(analysis["max_a_rate"], 900.0 + 1e-6)
+        self.assertTrue(np.isfinite(frec["info"]["rest_depth"]))
+
+    def test_finish_without_rough_and_tool_checks(self):
+        from cam2027.i18n import UserError
+        from cam2027.project import rotary
+
+        proj, lib = _project("V4 alone")
+        self.addCleanup(proj.close)
+        ball = lib.search("6 mm ball end mill")[0]
+        drill = lib.search("3 mm drill")[0]
+        asm = lib.assemblies_for_tool(ball.id)[0].id
+        _op, rec = rotary.add_operation(proj, "rotary4_finish", "Finish", asm, ball.presets[0].id,
+                                        params={"stepover": 1.0, "sample": 0.5, "tilt": False})
+        self.assertGreater(rec["info"]["engagement"], 12.0)  # sans ébauche : toute l'épaisseur
+        self.assertTrue(any("deeper than its cutting length" in w for w in rec["warnings"]))
+        with self.assertRaises(UserError):
+            rotary.add_operation(proj, "rotary4_finish", "F2", lib.assemblies_for_tool(drill.id)[0].id,
+                                 drill.presets[0].id)
+        flat = lib.search("6 mm flat end mill")[0]
+        with self.assertRaises(UserError):  # finition : boule, V ou conique à bout rond
+            rotary.add_operation(proj, "rotary4_finish", "F3", lib.assemblies_for_tool(flat.id)[0].id,
+                                 flat.presets[0].id)
+
+    def test_chuck_lifts_holder_and_refuses_rapids(self):
+        """Mandrin Ø 120 à 10 mm du bout de la pièce : le nez du porte-outil (ER20 R14, à la sortie d'outil au-dessus
+        de la pointe) se pose dessus (marge 2 mm), la pointe reste au-dessus de 60 + 2 - sortie près du mandrin ; collé au mandrin, les rapides au plan
+        de sécurité passeraient dans le mandrin : refusé, avec la raison."""
+        from cam2027.i18n import UserError
+        from cam2027.project import rotary
+
+        proj, lib = _project("V4 chuck", chuck_d=120.0)
+        self.addCleanup(proj.close)
+        ball = lib.search("6 mm ball end mill")[0]
+        asm = lib.assemblies_for_tool(ball.id)[0]
+        tool, holder = lib.tool(asm.tool_id), lib.holder(asm.holder_id)
+        bodies = rotary.tool_bodies(tool, asm, holder)
+        self.assertEqual(bodies[0], (14.0, asm.stickout))
+        _op, rec = rotary.add_operation(proj, "rotary4_finish", "Finish", asm.id, ball.presets[0].id,
+                                        params={"stepover": 1.0, "sample": 0.5, "tilt": False})
+        _l, moves = rotary.generate(proj, _op)
+        near = [m[3] for m in moves if m[0] != "rapid" and m[1] < -10.0 + 2.0 + 14.0 - 1e-6]
+        self.assertTrue(near)
+        self.assertGreaterEqual(min(near) + STOCK, 60.0 + 2.0 - asm.stickout - 0.05)
+        self.assertFalse(any("chuck diameter unknown" in w for w in rec["warnings"]))
+        proj2, lib2 = _project("V4 chuck touching", chuck_d=120.0, x_start=0.0)
+        self.addCleanup(proj2.close)
+        ball2 = lib2.search("6 mm ball end mill")[0]
+        with self.assertRaises(UserError) as ctx:
+            rotary.add_operation(proj2, "rotary4_finish", "Finish", lib2.assemblies_for_tool(ball2.id)[0].id,
+                                 ball2.presets[0].id, params={"stepover": 1.0, "sample": 0.5, "tilt": False})
+        self.assertIn("chuck", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
