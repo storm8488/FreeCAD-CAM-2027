@@ -17,6 +17,7 @@ import contextlib
 import FreeCAD
 
 from ..compat import tool_api
+from .model import tapered_ball_cutter
 
 # type CAM2027 -> (fichier de forme FreeCAD, avertissement éventuel)
 SHAPE_MAP = {
@@ -91,8 +92,11 @@ def shape_parameters(tool):
             shape = "ballend.fcstd"
             warnings.append("tapered ball nose represented as a ball end mill on FreeCAD 1.0")
         else:
-            p["TaperAngle"] = _deg(g.taper_half_angle_deg)
-            p["Diameter"] = _mm(2.0 * g.corner_radius)
+            # forme FreeCAD : angle inclus (l'esquisse en prend la moitié) et diamètre en haut du cône
+            ball, top, half = tapered_ball_cutter(g)
+            p["TaperAngle"] = _deg(2.0 * half)
+            p["TaperDiameter"] = _mm(top)
+            p["Diameter"] = _mm(ball)
     return shape, p, warnings
 
 

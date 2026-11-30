@@ -1,0 +1,173 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+"""Fraise conique à bout hémisphérique (« taperedball ») : boule tangente au cône dans OpenCamLib
+(``BallConeCutter``) pour la finition 3D et la finition 3D rotative, profil de simulation, ToolBit FreeCAD
+(angle inclus) ; la boule seule laissait le cône entailler les parois raides."""
+
+import os
+import tempfile
+import types
+import unittest
+
+import FreeCAD
+
+from tests.test_nuit5_c4 import _app, rotary_machine
+
+#: R0,5 - 5,4° - queue 6,35 (base Vectric de l'utilisateur) : le cône atteint 6,35 à 28,775 mm de la pointe
+GEOM = dict(diameter=1.0, corner_radius=0.5, taper_half_angle_deg=5.4, shank_diameter=6.35, overall_length=75.0,
+            flute_length=28.8)
+
+
+def _tool():
+    from cam2027.tools.model import ToolDefinition
+
+    return ToolDefinition("Tapered R0.5", "taperedball", dict(GEOM), flute_count=2)
+
+
+def _round_project(name):
+    import Part
+    from cam2027.project.project import Project
+    from cam2027.tools.library import starter_library
+
+    step = os.path.join(tempfile.mkdtemp(prefix="cam2027-tb-"), "r.step")
+    Part.makeCylinder(15.0, 60, FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(1, 0, 0)).exportStep(step)
+    lib = starter_library()
+    tool = lib.add_tool(_tool())
+    lib.ensure_usable(tool.id)
+    proj = Project.create(name, lib, rotary_machine())
+    part = proj.import_model(step, label="R").objects[0]
+    proj.create_job([part], stock={"kind": "cylinder_x", "radius": 20.0, "length": 64.0, "x_start": -2.0,
+                                   "center": (0.0, 0.0)})
+    return proj, proj.library.tool(tool.id)
+
+
+class TestTaperedBallCutter(unittest.TestCase):
+    def test_dimensions(self):
+        """Boule de 1 mm, cône jusqu'au diamètre de queue (6,35 : la longueur de coupe le dépasse à peine)."""
+        from cam2027.tools.model import tapered_ball_cutter
+
+        ball, top, half = tapered_ball_cutter(_tool().geometry)
+        self.assertAlmostEqual(ball, 1.0)
+        self.assertAlmostEqual(top, 6.35)
+        self.assertAlmostEqual(half, 5.4)
+
+    def test_simulation_profile_is_the_opencamlib_cutter(self):
+        """Profil de simulation : celui d'OpenCamLib (bord de la boule puis du cône), pas une fraise plate."""
+        import numpy as np
+        from cam2027.project import rotary, sim
+
+        tool = _tool()
+        profile, note = sim.ToolProfile.from_library_tool(tool)
+        self.assertIsNone(note)
+        self.assertAlmostEqual(profile.radius, 6.35 / 2.0)
+        spec, radius = rotary.cutter_spec(tool)
+        self.assertEqual(spec[0], "ballcone")
+        self.assertAlmostEqual(radius, 6.35 / 2.0)
+        cutter = rotary.cutter_from_spec(spec)
+        for d in (0.0, 0.2, 0.45, 0.6, 1.0, 2.0, 3.0):
+            self.assertAlmostEqual(float(profile.lift(np.array([d]))[0]), rotary._edge_rise(cutter, d), places=3,
+                                   msg=d)
+
+    def test_rotary_finishing_with_tapered_ball(self):
+        """Finition 3D rotative : opération créée, pointe sur le cylindre de la pièce (R 15, brut R 20 : -5)."""
+        import numpy as np
+        from cam2027.project import rotary
+
+        proj, tool = _round_project("Rotary tapered ball")
+        self.addCleanup(proj.close)
+        asm = proj.library.assemblies_for_tool(tool.id)[0]
+        op, rec = rotary.add_operation(proj, "rotary3d", "Tapered finishing", asm.id, tool.presets[0].id,
+                                       params={"stepover": 2.0, "sample": 1.0})
+        _l, moves = rotary.generate(proj, op)
+        cuts = np.array([(m[1], m[3]) for m in moves if m[0] == "cut"])
+        self.assertGreater(len(cuts), 100)
+        self.assertGreater(cuts[:, 1].min(), -5.0 - 1e-3)
+        mid = cuts[(cuts[:, 0] > 10.0) & (cuts[:, 0] < 50.0)]
+        self.assertTrue(np.allclose(mid[:, 1], -5.0, atol=0.02), (mid[:, 1].min(), mid[:, 1].max()))
+
+    def test_rotary_dialog_offers_it_for_finishing_only(self):
+        if _app() is None:
+            self.skipTest("Qt offscreen unavailable")
+        from cam2027.gui.rotarydlg import RotaryDialog
+
+        proj, tool = _round_project("Rotary dialog tapered")
+        self.addCleanup(proj.close)
+        dlg = RotaryDialog(proj, None)
+        self.addCleanup(dlg.deleteLater)
+        self.assertFalse(dlg.asm.fits(tool))
+        dlg.kind.setCurrentIndex(dlg.kind.findData("rotary3d"))
+        self.assertTrue(dlg.asm.fits(tool))
+
+    def test_toolbit_and_3d_finishing_cutter(self):
+        """ToolBit FreeCAD : angle inclus (2 x 5,4°) et diamètre en haut du cône ; la finition 3D (OCL_Tool de
+        FreeCAD) en fait une boule tangente au cône dont le diamètre annoncé reste celui de la boule (pas en % de
+        celui-ci) : à 0,6 mm d'une paroi de 10 mm, la boule seule restait en bas (entaille de 8,5 mm)."""
+        from cam2027 import compat
+        from cam2027.project import operations
+        from cam2027.project.scallop import ocl_module
+        from cam2027.tools import bridge
+
+        if compat.tool_api() == "legacy":
+            self.skipTest("FreeCAD 1.0: no tapered ball nose shape")
+        doc = FreeCAD.newDocument("TaperedBit")
+        self.addCleanup(FreeCAD.closeDocument, doc.Name)
+        bit, _warnings = bridge.create_toolbit(doc, _tool())
+        self.assertAlmostEqual(float(bit.TaperAngle.getValueAs("deg")), 10.8, places=3)
+        self.assertAlmostEqual(float(bit.TaperDiameter.getValueAs("mm")), 6.35, places=3)
+        self.assertAlmostEqual(float(bit.Diameter.getValueAs("mm")), 1.0, places=3)
+        operations.strategy_module("surface3d")
+        import Path.Op.SurfaceSupport as support
+
+        ocl = ocl_module()
+        obj = types.SimpleNamespace(ToolController=types.SimpleNamespace(Tool=bit))
+        cutter = support.OCL_Tool(ocl, obj).getOclTool()
+        self.assertIsInstance(cutter, ocl.BallConeCutter)
+        self.assertAlmostEqual(cutter.getDiameter(), 1.0)
+        self.assertAlmostEqual(cutter.getRadius(), 6.35 / 2.0)
+        stl = ocl.STLSurf()
+        for y0, y1, z in ((-20.0, 0.0, 0.0), (0.0, 20.0, 10.0)):
+            stl.addTriangle(ocl.Triangle(ocl.Point(-20, y0, z), ocl.Point(20, y0, z), ocl.Point(20, y1, z)))
+            stl.addTriangle(ocl.Triangle(ocl.Point(-20, y0, z), ocl.Point(20, y1, z), ocl.Point(-20, y1, z)))
+        bdc = ocl.BatchDropCutter()
+        bdc.setSTL(stl)
+        bdc.setCutter(cutter)
+        bdc.appendPoint(ocl.CLPoint(0.0, -0.6, -100.0))
+        bdc.run()
+        self.assertGreater(bdc.getCLPoints()[0].z, 8.0)  # le cône touche le haut de la paroi
+
+    def test_3d_finishing_rides_the_wall_top(self):
+        """Finition 3D (passes en X) sur une plaque avec un bloc de 10 mm (X 15 à 25) : la pointe quitte la plaque
+        à 1,4 mm du bloc (le cône touche son arête) et passe à 14,5 mm de haut à 0,5 mm ; la boule seule restait
+        sur la plaque jusqu'à 0,5 mm du bloc (entaille de 9,5 mm)."""
+        import Part
+        from cam2027 import compat
+        from cam2027.project.project import Project
+        from cam2027.tools.library import starter_library
+
+        if compat.tool_api() == "legacy":
+            self.skipTest("FreeCAD 1.0: no tapered ball nose shape")
+        step = os.path.join(tempfile.mkdtemp(prefix="cam2027-tb3-"), "block.step")
+        Part.makeBox(40, 30, 5).fuse(Part.makeBox(10, 30, 10, FreeCAD.Vector(15, 0, 5))).removeSplitter() \
+            .exportStep(step)
+        lib = starter_library()
+        tool = lib.add_tool(_tool())
+        lib.ensure_usable(tool.id)
+        proj = Project.create("Tapered 3D", lib)
+        self.addCleanup(proj.close)
+        part = proj.import_model(step, label="Block").objects[0]
+        proj.create_job([part], stock={"kind": "box_margins", "xy": 2.0, "z_top": 1.0})
+        tool = proj.library.tool(tool.id)
+        op, _rec = proj.add_operation("surface3d", "Tapered finishing", proj.library.assemblies_for_tool(tool.id)[0].id,
+                                      tool.presets[0].id, base=[(proj.job.Model.Group[0], [])],
+                                      params={"CutPattern": "Line", "StepOver": 100, "SampleInterval": 0.1,
+                                              "BoundBox": "BaseBoundBox", "FinalDepth": 5.0})
+        proj.compute()
+        cuts = [(c.Parameters["X"], c.Parameters["Z"]) for c in op.Path.Commands
+                if c.Name == "G1" and "X" in c.Parameters and "Z" in c.Parameters
+                and 2.0 < c.Parameters.get("Y", 0.0) < 28.0 and c.Parameters["X"] < 15.0]
+        self.assertTrue(cuts, "no cut before the block")
+        self.assertLess(max(x for x, z in cuts if z < 5.5), 13.7)  # plaque quittée à X 13,6 (1,4 mm du bloc)
+        self.assertGreater(min(z for x, z in cuts if x > 14.45), 14.4)
+
+
+if __name__ == "__main__":
+    unittest.main()

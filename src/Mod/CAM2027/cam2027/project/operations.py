@@ -722,6 +722,7 @@ def strategy_module(kind):
         patch_adaptive_slicing(mod)
     if kind == "surface3d":
         patch_surface_keepalive()
+        patch_surface_tapered_ball()
     if kind in ("surface3d", "waterline"):
         patch_surface_models()
     if kind == "waterline":
@@ -809,6 +810,56 @@ def patch_surface_keepalive():
     simplify.cam2027_patched = True
     PathUtils.simplify3dLine = simplify
     _patch_pattern_edges()
+
+
+def patch_surface_tapered_ball():
+    """Finition 3D avec une fraise conique à bout rond : FreeCAD (``OCL_Tool``) n'en garde que la boule, le cône
+    entaillait les parois raides (8,5 mm à 0,6 mm d'une paroi de 10 mm avec R0,5 5,4°). Ici boule tangente au cône
+    (``BallConeCutter``, angle inclus et diamètre en haut du cône du ToolBit) ; son diamètre annoncé reste celui de
+    la boule : le recouvrement (% du diamètre) et les marges de FreeCAD restent ceux de la boule."""
+    import Path.Op.SurfaceSupport as support
+
+    original = support.OCL_Tool.getOclTool
+    if getattr(original, "cam2027_patched", False):
+        return
+
+    def getOclTool(self):
+        cutter = original(self)
+        if not cutter or self.safe or self.toolType != "taperedballnose":
+            return cutter
+        try:
+            angle = float(self.tool.TaperAngle.getValueAs("deg")) / 2.0
+            top = float(self.tool.TaperDiameter.getValueAs("mm"))
+        except AttributeError:
+            return cutter
+        ball = self.diameter
+        if angle <= 1e-6 or top <= ball + 1e-6:
+            return cutter
+        self.oclTool = _ball_cone_cutter(self.ocl)(ball, top, math.radians(angle))
+        return self.oclTool
+
+    getOclTool.cam2027_patched = True
+    support.OCL_Tool.getOclTool = getOclTool
+
+
+_BALL_CONE = {}
+
+
+def _ball_cone_cutter(ocl):
+    """``BallConeCutter`` dont ``getDiameter`` (lu par FreeCAD seulement, OpenCamLib garde la forme entière) donne
+    le diamètre de la boule."""
+    cls = _BALL_CONE.get(id(ocl))
+    if cls is None:
+        class TaperedBallCutter(ocl.BallConeCutter):
+            def __init__(self, ball, top, angle):
+                ocl.BallConeCutter.__init__(self, ball, top, angle)
+                self.ball_diameter = ball
+
+            def getDiameter(self):
+                return self.ball_diameter
+
+        cls = _BALL_CONE[id(ocl)] = TaperedBallCutter
+    return cls
 
 
 #: en dessous (points d'une ligne ou d'une plage), Douglas-Peucker en Python comme FreeCAD : numpy y coûte plus

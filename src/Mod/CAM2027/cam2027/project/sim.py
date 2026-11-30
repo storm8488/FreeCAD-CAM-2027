@@ -21,6 +21,7 @@ import math
 import FreeCAD
 
 from ..i18n import Msg, UserError
+from ..tools.model import tapered_ball_cutter
 
 DEFAULT_RESOLUTION = 0.5
 MAX_CELLS = 2_000_000
@@ -66,6 +67,11 @@ class ToolProfile(object):
             return cls("cone", g.diameter, tip_diameter=g.tip_diameter, included_angle_deg=g.tip_included_angle_deg), None
         if t in ("drill",) and getattr(g, "tip_included_angle_deg", None):
             return cls("cone", g.diameter, included_angle_deg=g.tip_included_angle_deg), None
+        if t == "taperedball":
+            ball, top, half = tapered_ball_cutter(g)
+            if half <= 1e-6 or top <= ball + 1e-6:
+                return cls("ball", ball), None
+            return cls("taperball", top, corner_radius=ball / 2.0, included_angle_deg=2.0 * half), None
         if t in ("endmill", "facemill"):
             return cls("flat", g.diameter), None
         return cls("flat", g.diameter), Msg("tool type {t} simulated as a flat end mill", t=t)
@@ -84,6 +90,12 @@ class ToolProfile(object):
         if self.kind == "cone":
             half = math.radians(self.included_angle_deg / 2.0)
             return np.maximum(d - self.tip_radius, 0.0) / math.tan(half)
+        if self.kind == "taperball":  # boule de rayon ``corner_radius`` tangente au cône (BallConeCutter)
+            rc = self.corner_radius
+            half = math.radians(self.included_angle_deg / 2.0)
+            dt = rc * math.cos(half)
+            ball = rc - np.sqrt(np.maximum(rc * rc - np.minimum(d, dt) ** 2, 0.0))
+            return ball + np.maximum(d - dt, 0.0) / math.tan(half)
         return np.zeros_like(d)
 
 

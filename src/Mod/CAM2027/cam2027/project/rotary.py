@@ -29,6 +29,7 @@ coupe) et tracés par ``wrap.preview_polylines``.
 import math
 
 from ..i18n import Msg, UserError, tr, tr_msg
+from ..tools.model import tapered_ball_cutter
 from . import wrap as wrapmod
 
 KINDS = {
@@ -39,8 +40,9 @@ KINDS = {
 SIDES = ("outside", "inside", "on")
 #: outils du contour et de la poche enroulés (rayon compensé à chaque profondeur : une fraise de rayon constant)
 WRAP_TOOLS = ("endmill", "ballend", "bullnose")
-#: fraises coniques (V, gravure, chanfrein) : la finition 3D rotative les accepte (cône d'OpenCamLib)
-CONE_TOOLS = ("vbit", "engrave", "chamfer")
+#: fraises coniques (V, gravure, chanfrein, conique à bout rond) : la finition 3D rotative les accepte (cône
+#: d'OpenCamLib)
+CONE_TOOLS = ("vbit", "engrave", "chamfer", "taperedball")
 #: écart de discrétisation des contours déroulés (mm)
 DEFLECTION = 0.01
 #: longueur maximale d'un morceau de passe de paroi radiale (le contact est recalculé à chaque point, mm)
@@ -790,6 +792,11 @@ def cutter_spec(tool):
         return ("drop", g.diameter, g.corner_radius, length), g.diameter / 2.0
     if tool.tool_type in ("endmill",):
         return ("cyl", g.diameter, length), g.diameter / 2.0
+    if tool.tool_type == "taperedball":  # boule tangente au cône
+        ball, top, half = tapered_ball_cutter(g)
+        if half <= 1e-6 or top <= ball + 1e-6:
+            return ("drop", ball, ball / 2.0, length), ball / 2.0
+        return ("ballcone", ball, top, math.radians(half)), top / 2.0
     if tool.tool_type in CONE_TOOLS and g.tip_included_angle_deg:
         half = math.radians(g.tip_included_angle_deg / 2.0)
         tip = g.tip_diameter or 0.0
@@ -807,7 +814,8 @@ def cutter_from_spec(spec):
     if kind == "drop":  # boule ou torique, comme la finition à crête constante
         return ball_or_bull(*args)
     ocl = ocl_module()
-    return {"cyl": ocl.CylCutter, "cylcone": ocl.CylConeCutter, "cone": ocl.ConeCutter}[kind](*args)
+    return {"cyl": ocl.CylCutter, "cylcone": ocl.CylConeCutter, "cone": ocl.ConeCutter,
+            "ballcone": ocl.BallConeCutter}[kind](*args)
 
 
 def make_cutter(tool):

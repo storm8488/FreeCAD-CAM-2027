@@ -85,6 +85,16 @@ COOLANTS = ("none", "flood", "mist", "air", "through")
 PRESET_USAGES = ("general", "roughing", "finishing", "slotting", "drilling", "engraving", "adaptive")
 
 
+def tapered_ball_cutter(g):
+    """Fraise conique à bout hémisphérique : ``(diamètre de la boule, diamètre en haut du cône, demi-angle en
+    degrés)``. La boule (rayon de bout) est tangente au cône, qui monte jusqu'à la longueur de coupe sans dépasser
+    le diamètre de queue (cône d'OpenCamLib ``BallConeCutter``)."""
+    r = g.corner_radius or g.diameter / 2.0
+    a = math.radians(g.taper_half_angle_deg)
+    top = 2.0 * (r * math.cos(a) + (g.flute_length - r * (1.0 - math.sin(a))) * math.tan(a))
+    return 2.0 * r, max(min(top, g.shank_diameter), 2.0 * r), g.taper_half_angle_deg
+
+
 def geometry_fields_for(tool_type):
     """Champs géométriques pertinents pour un type d'outil (ordre d'affichage)."""
     if tool_type not in TOOL_TYPES:
