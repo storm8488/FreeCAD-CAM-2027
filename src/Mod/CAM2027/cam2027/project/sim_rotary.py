@@ -946,7 +946,9 @@ class RadialStock(object):
                                 cand = shift(t, di, dj, -np.inf)
                                 ok = (cand >= fl - 1e-9) & (cand <= top)
                                 lowk = np.where(ok, np.minimum(lowk, cand), lowk)
-                gk = np.where(np.isfinite(top), np.maximum(lowk - self.deep_inner[k], self.under_inner[k]), -np.inf)
+                with np.errstate(invalid="ignore"):  # inf - inf hors de l'intervalle : écarté par ``where``
+                    gk = np.where(np.isfinite(top), np.maximum(lowk - self.deep_inner[k], self.under_inner[k]),
+                                  -np.inf)
                 where = np.where(gk > gouge, lowk, where)
                 gouge = np.maximum(gouge, gk)
         gmax = float(np.max(gouge))
