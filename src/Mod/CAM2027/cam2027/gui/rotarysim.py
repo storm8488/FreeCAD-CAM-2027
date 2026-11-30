@@ -393,6 +393,7 @@ class SimulationPage(Page):
         self.doc = doc
         self.scene = make_scene(view, player) if view is not None else None
         self.hidden = _hide_document(doc) if self.scene is not None else []
+        self._held = doc.Name if self.scene is not None and doc is not None else None
         self.playing = False
         self.seeking = False  # cible posée par la barre ou « fin » : la lecture la rattrape d'abord
         self.goal = 0.0  # abscisse de lecture visée
@@ -606,6 +607,10 @@ class SimulationPage(Page):
             self.scene.remove()
         _restore_document(self.doc, self.hidden)
         self.hidden = []
+        if self._held is not None:  # document fermé entre-temps : la suspension tombe quand même
+            from ..project import twosided
+
+            twosided.hold_display(self._held, False)
 
 
 #: nom d'avant la simulation de tous les jobs
@@ -627,6 +632,10 @@ def _alive(doc):
 def _hide_document(doc):
     """Masque les objets du document pendant la simulation (pièce, brut, parcours) ; retourne la visibilité de
     chacun, relevée avant tout changement (un groupe masqué ou montré entraîne ses enfants)."""
+    from ..project import twosided
+
+    if doc is not None:  # recto-verso : le panneau Projet ne remet pas la face courante pendant la simulation
+        twosided.hold_display(doc.Name, True)
     seen = [(obj.Name, obj.ViewObject.Visibility) for obj in getattr(doc, "Objects", [])
             if getattr(obj, "ViewObject", None) is not None]
     for name, visible in seen:
@@ -638,6 +647,10 @@ def _hide_document(doc):
 def _restore_document(doc, seen):
     """Visibilités d'avant la simulation, dans l'ordre du document, visibles comme masquées ; rien si le document
     est fermé."""
+    from ..project import twosided
+
+    if doc is not None and _alive(doc):
+        twosided.hold_display(doc.Name, False)
     if not seen or not _alive(doc):
         return
     for name, visible in seen:

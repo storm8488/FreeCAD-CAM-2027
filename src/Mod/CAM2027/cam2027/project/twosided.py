@@ -235,6 +235,13 @@ def set_side(project, side):
 #: opérations masquées par une bascule de face (document -> noms), réaffichées au retour sur leur face ; une
 #: opération masquée par l'utilisateur (ou la base d'un habillage) le reste
 _hidden_by_switch = {}
+#: documents dont l'affichage est tenu par la simulation animée (objets masqués) : ``sync_display`` n'y touche pas
+_display_held = set()
+
+
+def hold_display(doc_name, held):
+    """Suspend (``held``) ou rend ``sync_display`` pour ce document (simulation ouverte)."""
+    (_display_held.add if held else _display_held.discard)(doc_name)
 
 
 def _part_display_a(project, job_a):
@@ -342,6 +349,8 @@ def display_mismatch(project):
 
 def sync_display(project):
     """Remet l'affichage de la face courante s'il ne correspond plus (Ctrl+Z d'une bascule, réouverture)."""
+    if project.doc.Name in _display_held:  # simulation ouverte : elle a masqué les objets elle-même
+        return
     if FreeCAD.GuiUp and display_mismatch(project):
         apply_display(project)
 

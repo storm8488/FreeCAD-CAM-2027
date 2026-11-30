@@ -356,6 +356,28 @@ class TestSimulateCommand(_Plate, unittest.TestCase):
         self.assertEqual(seen, [("simulation", proj)])  # aucun message, la vue de Fraiz
         self.assertIs(result, page)
 
+    def test_two_sided_display_not_restored_during_simulation(self):
+        """Écran 3 : pendant la simulation (objets du document masqués), le panneau Projet ne remet pas
+        l'affichage de la face courante (``twosided.sync_display``) ; à la fermeture, il le refait."""
+        from cam2027.gui import rotarysim
+        from cam2027.project import twosided
+
+        proj = self._project("Sim display", two_sided=True)
+        calls = []
+        saved = (FreeCAD.GuiUp, twosided.display_mismatch, twosided.apply_display)
+        self.addCleanup(lambda: (setattr(FreeCAD, "GuiUp", saved[0]),
+                                 setattr(twosided, "display_mismatch", saved[1]),
+                                 setattr(twosided, "apply_display", saved[2])))
+        FreeCAD.GuiUp = True
+        twosided.display_mismatch = lambda p: True
+        twosided.apply_display = lambda p: calls.append(p)
+        seen = rotarysim._hide_document(proj.doc)
+        twosided.sync_display(proj)
+        self.assertEqual(calls, [])  # simulation ouverte : rien de réaffiché
+        rotarysim._restore_document(proj.doc, seen)
+        twosided.sync_display(proj)
+        self.assertEqual(calls, [proj])
+
     def test_no_freecad_simulator_left(self):
         from cam2027.gui import commands
 

@@ -84,8 +84,14 @@ def _check_maps(proj, rep):
     return [proj.last_zmap.top]
 
 
+def _shown_objects(proj):
+    """Objets du document visibles (la simulation les masque tous)."""
+    return [o.Name for o in proj.doc.Objects if getattr(o, "ViewObject", None) is not None and o.ViewObject.Visibility]
+
+
 def measure(scenario, proj, tag, flip=False):
-    """Lecture ×100 et Max, recul au début, « Aller à la fin » (durée, pause), contrôle matière (durée, égalité)."""
+    """« Aller à la fin » depuis l'ouverture (durée, pause) face au contrôle matière (durée, carte identique), puis
+    recul au début et lecture ×100 et Max (images/s, pause) ; recto-verso : retournement montré."""
     import numpy as np
     from cam2027.gui.rotarysim import SPEEDS
 
@@ -95,49 +101,21 @@ def measure(scenario, proj, tag, flip=False):
         return
     p = page.player
     G.pump(0.5)
+    shown = _shown_objects(proj)
+    if shown:
+        G.problem(scenario, "document objects shown during the simulation: %s" % shown)
     _shot("%s-01-open" % tag)
-    for k, (label, seconds) in enumerate((("x100", 6.0), ("Max", 6.0))):
-        fps, pause, swept = rs._play(page, seconds, [s[0] for s in SPEEDS].index(label), gaps)
-        G.log("  SA %s: %s %.1f images/s, longest pause %.2f s, %d steps, at %.1f %%" % (
-            scenario, label, fps, pause, swept, 100.0 * page.shown / max(p.length, 1e-9)))
-        if fps < MIN_FPS:
-            G.problem(scenario, "%s: %.1f images/s (< %.0f)" % (label, fps, MIN_FPS))
-        if pause > MAX_PAUSE:
-            G.problem(scenario, "%s: interface paused %.2f s (> %.2f)" % (label, pause, MAX_PAUSE))
-        _shot("%s-%02d-%s" % (tag, k + 2, label.lower()))
-    if page.playing:
-        page.play_button.click()
-    if flip:  # recto-verso : au milieu du retournement, puis juste après
-        s = p.ops[p.flip_op][2]
-        for name, d in (("flip", 0.5 * (p.distance[s - 1] + p.distance[s])), ("side-b", p.distance[s] + 1e-6)):
-            page._request(d)
-            t0 = time.time()
-            while page.seeking and time.time() - t0 < 120:
-                rs._loop(0.1)
-            turn = p.pose(page.shown)[0][3]
-            G.log("  SA %s: %s at %.1f %%, turn %.2f, block shown %d" % (
-                scenario, name, 100.0 * page.shown / p.length, turn, page.scene.active))
-            if name == "flip" and not 0.0 < turn < 1.0 or name == "side-b" and page.scene.active != 1:
-                G.problem(scenario, "stock turn-over not shown (%s: turn %.2f, block %d)" % (name, turn,
-                                                                                          page.scene.active))
-            _shot("%s-%s" % (tag, name))
-    page.slider.setValue(0)  # recul au début
-    t0 = time.time()
-    while page.seeking and time.time() - t0 < 60:
-        rs._loop(0.1)
-    G.log("  SA %s: back to the start in %.2f s (%d / %d)" % (scenario, time.time() - t0, p.done, p.count))
     gaps.reset()
     t0 = time.time()
     page.end_button.click()
     while (p.done < p.count or page.seeking) and time.time() - t0 < 3600:
         rs._loop(0.2)
     t_end = time.time() - t0
-    G.log("  SA %s: go to the end %.1f s from the start, longest pause %.2f s (%d / %d)" % (
+    G.log("  SA %s: go to the end %.1f s from the opening, longest pause %.2f s (%d / %d)" % (
         scenario, t_end, gaps.worst, p.done, p.count))
     if gaps.worst > MAX_PAUSE:
         G.problem(scenario, "go to the end: interface paused %.2f s (> %.2f)" % (gaps.worst, MAX_PAUSE))
-    _shot("%s-09-end" % tag)
-    gaps.timer.stop()
+    _shot("%s-02-end" % tag)
     got = [a.copy() for a in _maps(p)]
     t0 = time.time()
     rep = proj.material_check()
@@ -147,6 +125,45 @@ def measure(scenario, proj, tag, flip=False):
         scenario, t_check, t_end / max(t_check, 1e-9), same, rep.get("gouge_max", 0.0)))
     if not same:
         G.problem(scenario, "final map differs from the material check")
+    page.slider.setValue(0)  # recul au début
+    t0 = time.time()
+    while page.seeking and time.time() - t0 < 60:
+        rs._loop(0.1)
+    G.log("  SA %s: back to the start in %.2f s (%d / %d)" % (scenario, time.time() - t0, p.done, p.count))
+    for k, (label, seconds) in enumerate((("x100", 6.0), ("Max", 6.0))):
+        fps, pause, swept = rs._play(page, seconds, [s[0] for s in SPEEDS].index(label), gaps)
+        G.log("  SA %s: %s %.1f images/s, longest pause %.2f s, %d steps, at %.1f %%" % (
+            scenario, label, fps, pause, swept, 100.0 * page.shown / max(p.length, 1e-9)))
+        if fps < MIN_FPS:
+            G.problem(scenario, "%s: %.1f images/s (< %.0f)" % (label, fps, MIN_FPS))
+        if pause > MAX_PAUSE:
+            G.problem(scenario, "%s: interface paused %.2f s (> %.2f)" % (label, pause, MAX_PAUSE))
+        _shot("%s-%02d-%s" % (tag, k + 3, label.lower()))
+        if label == "x100" and page.playing:
+            page.play_button.click()
+            page.slider.setValue(0)
+            rs._loop(0.5)
+    if page.playing:
+        page.play_button.click()
+    if flip:  # recto-verso : face A usinée, au milieu du retournement, puis juste après
+        s = p.ops[p.flip_op][2]
+        for name, d in (("side-a", p.distance[s - 1]), ("flip", 0.5 * (p.distance[s - 1] + p.distance[s])),
+                        ("side-b", p.distance[s] + 1e-6)):
+            page._request(d)
+            t0 = time.time()
+            while page.seeking and time.time() - t0 < 120:
+                rs._loop(0.1)
+            rs._loop(0.3)
+            turn = p.pose(page.shown)[0][3]
+            G.log("  SA %s: %s at %.1f %%, turn %.2f, block shown %d, document objects shown %s" % (
+                scenario, name, 100.0 * page.shown / p.length, turn, page.scene.active, _shown_objects(proj)))
+            if name == "flip" and not 0.0 < turn < 1.0 or name == "side-b" and page.scene.active != 1:
+                G.problem(scenario, "stock turn-over not shown (%s: turn %.2f, block %d)" % (name, turn,
+                                                                                          page.scene.active))
+            if _shown_objects(proj):
+                G.problem(scenario, "document objects shown during the simulation (%s)" % name)
+            _shot("%s-%s" % (tag, name))
+    gaps.timer.stop()
     from cam2027.gui import shell
 
     shell.inspector().close_page()
@@ -186,7 +203,7 @@ def scenario_pocket(scenario):
              and abs(f.BoundBox.ZMin - 18) < 1e-6][0]
     asm, pre = _tool(proj, "6 mm flat end mill")
     proj.add_operation("pocket", "Big pocket", asm, pre, base=[(clone, [floor])],
-                       params={"StepDown": 1.5, "StepOver": 40, "OffsetPattern": "Offset",
+                       params={"StepDown": 1.0, "StepOver": 30, "OffsetPattern": "Offset",
                                "ClearingPattern": "Offset"})
     proj.compute()
     measure(scenario, proj, "sa-pocket")
@@ -201,7 +218,7 @@ def scenario_3d(scenario):
     clone = proj.job.Model.Group[0]
     asm, pre = _tool(proj, "6 mm ball end mill")
     proj.add_operation("surface3d", "Dome finishing", asm, pre, base=[(clone, [])],
-                       params={"CutPattern": "ZigZag", "StepOver": 10, "SampleInterval": 0.2})
+                       params={"CutPattern": "ZigZag", "StepOver": 4, "SampleInterval": 0.1})
     proj.compute()
     measure(scenario, proj, "sa-3d")
 
