@@ -70,6 +70,7 @@ class RotaryPlayer(Player):
             low = np.minimum(self.P[:-1, 2], self.P[1:, 2]) < R
             cuts[1:] = np.where(low, np.maximum(1.0, np.ceil(span / pas)), 0.0) + 1.0
         self.cost = np.concatenate([[0.0], np.cumsum(cuts)])
+        self.max_bytes = max_bytes
         self._setup(snapshots, max_bytes, SNAPSHOT_SECONDS)
 
     @classmethod
@@ -88,6 +89,18 @@ class RotaryPlayer(Player):
 
     def _arrays(self):
         return [self.stock.r, self.stock.deep]
+
+    def _store(self):
+        """Instantané ; les creux copiés (``_values``) comptent dans la mémoire : nombre d'instantanés gardés revu
+        d'après les cellules qui en ont (``max_bytes`` dépassé de 25 % au plus)."""
+        st = self.stock
+        if st.holes_a is not None:
+            np = _np()
+            live = int((st.holes_a < st.holes_b).any(axis=0).sum())
+            maps = st.r.nbytes + st.deep.nbytes
+            per = max(maps, (maps + live * (8 + 16 * st.holes_a.shape[0])) / 1.25)
+            self.limit = max(1, int(self.max_bytes // per))
+        super(RotaryPlayer, self)._store()
 
     def _values(self):
         """Compteurs et creux (rares : seulement les cellules qui en ont, hors du compte mémoire des cartes)."""

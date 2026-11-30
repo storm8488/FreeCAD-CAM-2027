@@ -233,8 +233,8 @@ class RadialStock(object):
         dlo = np.minimum(np.minimum(a1, a3), np.minimum(a2, a4)) - self.res_t
         dhi = np.maximum(np.maximum(a2, a4), np.maximum(a1, a3)) + self.res_t
         around = (h < 0.0) & (dy - rt <= 0.0) & (dy + rt >= 0.0)
-        dlo = np.where(around, -math.pi, dlo)
-        dhi = np.where(around, math.pi - 1e-9, dhi)
+        dlo = np.where(around, -np.inf, dlo)  # toutes les colonnes, sans filtre d'angle (plus bas)
+        dhi = np.where(around, np.inf, dhi)
         # colonnes : angle de la fraise ramené dans le premier tour de la grille, puis une plage par tour de
         # décalage (fenêtre < un demi-tour : jamais deux fois la même colonne), filtrées par l'écart d'angle exact
         t0 = self.ts[0] - 0.5 * self.res_t
@@ -243,11 +243,16 @@ class RadialStock(object):
         turns = int(math.ceil((self.ts[-1] - t0) / two_pi))
         K, C = [], []
         for m in range(-1, turns + 1):
-            lo_k = np.maximum(np.ceil((base + m * two_pi + dlo - t0) / self.res_t - 0.5), 0).astype(np.int64)
-            hi_k = np.minimum(np.floor((base + m * two_pi + dhi - t0) / self.res_t - 0.5), nt - 1).astype(np.int64)
+            lo_k = np.maximum(np.ceil((base + m * two_pi + np.where(around, 0.0, dlo) - t0) / self.res_t - 0.5),
+                              0).astype(np.int64)
+            hi_k = np.minimum(np.floor((base + m * two_pi + np.where(around, 0.0, dhi) - t0) / self.res_t - 0.5),
+                              nt - 1).astype(np.int64)
             K.append(lo_k)
             C.append(np.maximum(hi_k - lo_k + 1, 0))
         K, C = np.stack(K, axis=1), np.stack(C, axis=1)
+        if around.any():  # boîte autour de l'axe : chaque colonne de la grille une fois
+            K[around], C[around] = 0, 0
+            C[around, 0] = nt
         cnt = (i1 - i0) * C.sum(axis=1)
         return p, X, dy, h, phi, i0, K, C, cnt, dlo, dhi
 
@@ -363,6 +368,22 @@ class RadialStock(object):
         pe, cell, dx, sd, cd, Y, H, sa, hi = (v[ok] for v in (pe, cell, dx, sd, cd, Y, H, sa, hi))
         if profile.kind == "flat" or not len(pe):
             return pe, cell, hi, sa
+        if profile.kind == "ball":  # exact : sphère (centre à h + rt sur l'axe de la fraise) et cylindre au-dessus
+            rt = profile.radius
+            c = H + rt
+            half = sd * Y + cd * c
+            disc = half * half - (Y * Y + c * c + dx * dx - rt * rt)
+            root = np.sqrt(np.maximum(disc, 0.0))
+            ball = disc >= 0.0
+            b0, b1 = np.maximum(half - root, 0.0), half + root
+            negc = cd < -1e-9
+            c_hi = np.where(negc, c / np.where(negc, cd, -1.0), np.where(c <= 0.0, hi, -np.inf))
+            c_hi = np.minimum(c_hi, hi)
+            cyl = (c <= 0.0) & (sa <= c_hi)
+            smin = np.minimum(np.where(ball, b0, np.inf), np.where(cyl, sa, np.inf))
+            exit_ = np.maximum(np.where(ball, b1, -np.inf), np.where(cyl, c_hi, -np.inf))
+            found = (smin <= exit_) & (smin < rb[ok])
+            return pe[found], cell[found], exit_[found], smin[found]
         smin, exit_, found = self._bracket(profile, dx, sd, cd, Y, H, sa, hi)
         return pe[found], cell[found], exit_[found], smin[found]
 
@@ -371,9 +392,11 @@ class RadialStock(object):
         """Entrée et sortie du rayon dans la fraise (solide convexe) entre ``lo`` et ``hi`` (bornes finies) :
         échantillons, puis dichotomie de chaque côté (entrée : point dedans ; sortie : point dehors, borne haute)."""
         np = _np()
-        n = 2 * SAMPLES
-        f = np.linspace(0.0, 1.0, n)
-        S = lo[:, None] + (hi - lo)[:, None] * f
+        n = 2 * SAMPLES + 1
+        f = np.linspace(0.0, 1.0, n - 1)
+        # plus le point du rayon le plus proche de l'axe de la fraise (un rayon qui ne fait qu'effleurer le bout)
+        near = np.clip(dy * sd / np.maximum(sd * sd, 1e-12), lo, hi)
+        S = np.sort(np.concatenate([lo[:, None] + (hi - lo)[:, None] * f, near[:, None]], axis=1), axis=1)
         ins = RadialStock._inside(profile, S, dx[:, None], sd[:, None], cd[:, None], dy[:, None], h[:, None])
         found = ins.any(axis=1)
         rows = np.arange(len(lo))
@@ -464,7 +487,8 @@ class RadialStock(object):
         buried = rapid[pe_s] & ~conn & (sb_s - smin_s > tolerance)
         got = None
         if buried.any() and buried_record is not None:
-            got = self._buried_hits(np.nonzero(buried)[0], starts, first, cell_s, sb_s, smin_s, tolerance)
+            got = self._buried_hits(np.nonzero(buried)[0], starts, first, cell_s, sb_s, smin_s, tolerance,
+                                    rapid[pe_s])
             if got is None and halves():  # trop de paires : en deux moitiés dans l'ordre
                 return
         if hit.any():  # avant les cartes : un arrêt entre les deux ne perd pas le rapide
@@ -483,10 +507,11 @@ class RadialStock(object):
         rflat[cells] = np.minimum(rflat[cells], np.minimum.reduceat(np.where(conn, smin_s, np.inf), starts))
         self._dig(cells, cell_s, smin_s, sb_s)
 
-    def _buried_hits(self, cand, starts, first, cell_s, sb_s, smin_s, tolerance):
+    def _buried_hits(self, cand, starts, first, cell_s, sb_s, smin_s, tolerance, rapid_s):
         """Rapides qui ne ressortent pas (indices ``cand`` des entrées triées par cellule) : True si la matière
-        laissée sur ``[s_min, s_sortie]`` avant eux (surface moins les creux du début du paquet et les entrées qui
-        les précèdent sur la cellule) dépasse ``tolerance``. Indices des entrées touchées ; None si trop de paires
+        laissée sur ``[s_min, s_sortie]`` avant eux (surface moins les creux du début du paquet et les coupes en
+        avance qui les précèdent sur la cellule ; pas celles des rapides : un rapide qui avance dans la matière par
+        petites bouchées reste vu) dépasse ``tolerance``. Indices des entrées touchées ; None si trop de paires
         (``PAIRS``)."""
         np = _np()
         g0 = starts[np.cumsum(first)[cand] - 1]
@@ -498,7 +523,8 @@ class RadialStock(object):
         wlo, whi = smin_s[cand], sb_s[cand]
         cid = np.repeat(np.arange(n), counts)
         src = np.repeat(g0, counts) + (np.arange(total) - np.repeat(np.cumsum(counts) - counts, counts))
-        ids, a, b = [cid], [smin_s[src]], [sb_s[src]]
+        feed = ~rapid_s[src]
+        ids, a, b = [cid[feed]], [smin_s[src][feed]], [sb_s[src][feed]]
         if self.holes_a is not None:
             c = cell_s[cand]
             for k in range(self.holes_a.shape[0]):
@@ -726,7 +752,13 @@ class RadialStock(object):
             return part, floor, (np.zeros(shape), np.zeros(shape))
         c, a, b = (np.concatenate([f[i] for f in found]) for i in range(3))
         c, a, b = _merge(c, a, b)
-        fl = floor.reshape(-1)[c]
+        # plusieurs formes : un intervalle réuni qui touche l'intervalle extérieur le prolonge vers l'axe
+        floor = floor.copy()
+        flat = floor.reshape(-1)
+        fl = flat[c]
+        joins = np.isfinite(fl) & (b >= fl - EPS) & (a < fl)
+        np.minimum.at(flat, c[joins], a[joins])
+        fl = flat[c]
         ok = np.isfinite(fl) & (fl > 0.0) & (b < fl - EPS)
         c, a, b = c[ok], a[ok], b[ok]
         if not len(c):
@@ -976,9 +1008,8 @@ class RadialStock(object):
 
     def _hidden_leftover(self, surface):
         """Matière restée dans les creux de la pièce (entre un intervalle plein plus bas et celui du dessus) :
-        épaisseur sur le dessus de l'intervalle du bas (jusqu'au premier vide) ou sous celui du haut (depuis le
-        dernier vide), la plus grande ; ``(épaisseurs, rayon du dessus de l'intervalle du bas)``, None si aucun
-        creux."""
+        longueur de matière dans le creux (îlots compris), le plus grand creux du rayon ; ``(longueurs, rayon du
+        dessus de l'intervalle du bas)``, None si aucun creux."""
         np = _np()
         out = np.full(self.r.shape, -np.inf)
         at = np.full(self.r.shape, np.nan)
@@ -990,15 +1021,12 @@ class RadialStock(object):
             ok = np.isfinite(g_lo) & np.isfinite(g_hi) & (g_hi > g_lo)
             if not ok.any():
                 continue
-            first_air = np.where(flat > g_lo, flat, g_lo)  # vide au-dessus de la surface
-            last_air = np.where(flat < g_hi, g_hi, -np.inf)
+            top = np.minimum(flat, g_hi)
+            mat = np.maximum(top - g_lo, 0.0)  # sous la surface, dans le creux, moins les creux du brut
             for a, b in holes:
                 live = (a < b) & (b < flat - EPS)
-                first_air = np.where(live & (b > g_lo), np.minimum(first_air, np.maximum(a, g_lo)), first_air)
-                last_air = np.where(live & (a < g_hi), np.maximum(last_air, np.minimum(b, g_hi)), last_air)
-            up = np.minimum(first_air, g_hi) - g_lo
-            down = g_hi - np.maximum(last_air, g_lo)
-            th = np.where(ok, np.maximum(up, down), -np.inf).reshape(self.r.shape)
+                mat = mat - np.where(live, np.maximum(np.minimum(b, top) - np.maximum(a, g_lo), 0.0), 0.0)
+            th = np.where(ok, mat, -np.inf).reshape(self.r.shape)
             at = np.where(th > out, self.inner_hi[k], at)
             out = np.maximum(out, th)
         if not np.isfinite(out).any():

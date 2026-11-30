@@ -166,8 +166,8 @@ class TestOverhang(unittest.TestCase):
         self.assertAlmostEqual(float(st.hidden[i, j]), 9.0 - 6.8, delta=0.05)  # sous la coque
 
     def test_clear_pass_and_hidden_leftover(self):
-        """Fraise à z 5,5..7,5 : pas d'entaille ; dans le creux restent 0,5 sur le noyau et 1,5 sous la coque (la
-        plus grande compte)."""
+        """Fraise à z 5,5..7,5 : pas d'entaille ; dans le creux restent 0,5 sur le noyau et 1,5 sous la coque
+        (2 mm de matière dans le creux)."""
         st, part = self._stock()
         before = st.compare(part)
         self.assertAlmostEqual(before["hidden_leftover_max"], 4.0, delta=0.05)  # creux plein
@@ -175,12 +175,17 @@ class TestOverhang(unittest.TestCase):
         st.sweep_states(self._pass(6.5), sim.ToolProfile("flat", 2.0))
         rep = st.compare(part)
         self.assertLessEqual(rep["gouge_max"], 0.02)
-        self.assertAlmostEqual(float(st.hidden[i, j]), 1.5, delta=0.05)
-        # z 5,05..8,4 vidé (la coque descend à 8,46 sur son bord) : 0,05 sur le noyau, 0,6 sous la coque
+        self.assertAlmostEqual(float(st.hidden[i, j]), 2.0, delta=0.05)
+        # z 5,05..8,4 vidé (la coque descend à 8,46 sur son bord) : 0,05 sur le noyau et 0,6 sous la coque
         st.sweep_states(self._pass(6.05) + self._pass(7.4), sim.ToolProfile("flat", 2.0))
         rep = st.compare(part)
         self.assertLessEqual(rep["gouge_max"], 0.02)
-        self.assertAlmostEqual(float(st.hidden[i, j]), 0.6, delta=0.05)
+        self.assertAlmostEqual(float(st.hidden[i, j]), 0.65, delta=0.05)
+        st2, _p = self._stock()
+        for z in (6.0, 8.0):  # Ø1 : 5,5..6,5 et 7,5..8,5
+            st2.sweep_states(self._pass(z), sim.ToolProfile("flat", 1.0))
+        st2.compare(part)
+        self.assertAlmostEqual(float(st2.hidden[i, j]), 2.0, delta=0.05)  # îlot 6,5..7,5 au milieu compté
         self.assertAlmostEqual(rep["hidden_leftover_max"], 4.0, delta=0.05)  # ailleurs (bouts en X) : creux plein
 
     def test_rapid_through_the_material_under_the_overhang(self):
@@ -197,9 +202,65 @@ class TestOverhang(unittest.TestCase):
                                (True, (3.0, -6.5, R + 5.0, math.pi / 2))]
             st.sweep_states(states, flat)
             self.assertEqual(st.rapid_hits, 0, cleared)
-            self.assertEqual(st.buried_hits, 0 if cleared else 2, cleared)  # sur place, puis le long de X
+            if cleared:
+                self.assertEqual(st.buried_hits, 0)
+            else:  # sur place, le long de X (le retour par le même chemin compte aussi : prudent)
+                self.assertGreaterEqual(st.buried_hits, 2)
             if not cleared:
                 self.assertEqual(st.buried_hit_at[1:3], (-6.5, -2.0))
+
+
+class TestAstraReview(unittest.TestCase):
+    def test_no_column_lost_at_the_seam(self):
+        """Plate Ø6 autour de l'axe, pointe 3 sous l'axe, A sur chaque colonne : le rayon opposé est coupé sur
+        [0, 3] (avant : colonne perdue à ±180° pour une orientation sur trois)."""
+        flat = sim.ToolProfile("flat", 6.0)
+        probe = sim_rotary.RadialStock(0.0, 20.0, R, res=0.25)
+        nt = len(probe.ts)
+        i = int(np.argmin(np.abs(probe.xs - 10.0)))
+        for k in range(0, nt, 3):
+            st = sim_rotary.RadialStock(0.0, 20.0, R, res=0.25)
+            phi = float(st.ts[k])
+            st.sweep_states([(False, (float(st.xs[i]), 0.0, -3.0, phi))], flat)
+            j = int(np.argmin(np.abs(np.mod(st.ts - phi - math.pi + math.pi, 2 * math.pi) - math.pi)))
+            got = st.intervals(i, j)
+            self.assertEqual(len(got), 1, (k, got))
+            self.assertAlmostEqual(got[0][0], 3.0, delta=0.02, msg=k)
+
+    def test_rapid_creeping_along_the_ray(self):
+        """Rapide qui avance le long du rayon par bouchées plus petites que la tolérance (grille 0,01) : vu."""
+        flat = sim.ToolProfile("flat", 2.0)
+        st = sim_rotary.RadialStock(9.9, 10.1, R, res=0.01, t0=math.pi / 2 - 0.05, t1=math.pi / 2 + 0.05)
+        x = float(st.xs[len(st.xs) // 2])
+        st.sweep_states([(False, (x, 3.0, -0.5, 0.0))], flat)  # creux [2, 4] sur le rayon horizontal
+        st.sweep_states([(True, (x, 3.0, -0.5, 0.0)), (True, (x, 8.0, -0.5, 0.0))], flat, resume=True)
+        self.assertEqual(st.rapid_hits + st.buried_hits, 1)
+
+    def test_ball_grazing_ray(self):
+        """Boule Ø6, Y 3, pointe à -0,2514 ; rayon à 95° : elle n'occupe que [2,699 ; 2,799] (avant : aucun des
+        échantillons dedans, rien de coupé)."""
+        st = sim_rotary.RadialStock(0.0, 20.0, R, res=0.25)
+        i, j = _cell(st, 10.0, 2.0)
+        phi = float(st.ts[j]) - math.radians(95.0)
+        st.sweep_states([(False, (float(st.xs[i]), 3.0, -0.251424765, phi))], sim.ToolProfile("ball", 6.0))
+        _same_intervals(self, st.intervals(i, j), [(0.0, 2.69903), (2.79903, R)], 2e-4, "graze")
+
+    def test_union_of_shapes_extends_the_outer_interval(self):
+        """Forme A pleine sur [4, 7] et [9, 10], forme B sur [6, 9,5] : réunion [4, 10], plancher 4, rien plus bas
+        (avant : plancher 6, [4, 7] oublié)."""
+        import Part
+
+        v = FreeCAD.Vector
+
+        def tube(a, b):
+            return Part.makeCylinder(b, 20.0, v(0, 0, 0), v(1, 0, 0)).cut(Part.makeCylinder(a, 20.0, v(0, 0, 0),
+                                                                                           v(1, 0, 0)))
+
+        st = sim_rotary.RadialStock(0.0, 20.0, R, res=0.5)
+        part, floor, inner = st.part_intervals([tube(4.0, 7.0).fuse(tube(9.0, 10.0)), tube(6.0, 9.5)], (0.0, 0.0))
+        self.assertAlmostEqual(float(np.nanmax(part)), 10.0, delta=0.02)
+        self.assertAlmostEqual(float(np.nanmax(floor)), 4.0, delta=0.02)
+        self.assertTrue(len(inner[1]) == 0 or not np.isfinite(inner[1]).any())
 
 
 def _xyza(seed=3, n=24):
