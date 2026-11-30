@@ -24,7 +24,9 @@ et dichotomie (profils ``sim.ToolProfile``). Deux cartes :
   figurine) n'enlève rien. Chaque position ne laisse que son intervalle : la pièce est donnée avant le balayage
   (la garder hors du balayage demanderait la réunion des intervalles de chaque rayon).
   **Entaille** = max(dessus − ``deep_part``, ``under``) ; sans pièce donnée : dessus − ``deep`` (pièce pleine
-  depuis l'axe).
+  depuis l'axe). Au-delà de la tolérance, avec les triangles de la pièce (``material_check``), l'entaille est
+  reprise perpendiculairement à la pièce (``_normal_gouge``) : le long du rayon, un flanc pris de biais par une
+  reprise inclinée paraît bien plus entaillé qu'il ne l'est.
 
 Le rayon de la pièce et le plancher par cellule viennent de sa triangulation (section par le demi-plan de chaque
 angle : traversées la plus et la deuxième plus éloignées de l'axe). Limites : seul l'intervalle plein extérieur
@@ -57,6 +59,13 @@ HOLES = 3
 PAIRS = 2_000_000
 #: deux intervalles plus proches que ceci se touchent (mm)
 EPS = 1e-6
+#: entaille perpendiculaire à la pièce (``_normal_gouge``) : pas des échantillons le long du morceau de rayon (mm),
+#: échantillons au plus par morceau, cellules au plus (au-delà : mesure le long du rayon), triangles « grands »
+#: (rayon du cercle circonscrit, mm : comparés à chaque point)
+NORMAL_STEP = 0.004
+NORMAL_SAMPLES = 64
+NORMAL_MAX_CELLS = 2000
+NORMAL_BIG = 1.0
 
 _POOL = []
 
@@ -141,6 +150,7 @@ class RadialStock(object):
         self.part_top = np.asarray(part, dtype=float)
         self.deep_part = np.full(self.r.shape, np.inf)
         self.under = np.zeros(self.r.shape)
+        self.under_lo = np.full(self.r.shape, np.nan)  # bas du morceau de pièce enlevé qui donne ``under``
         if inner is not None and len(inner[0]):
             self.inner_lo = np.where(np.isfinite(inner[0]), inner[0], 0.0).astype(float)
             self.inner_hi = np.asarray(inner[1], dtype=float)
@@ -483,7 +493,16 @@ class RadialStock(object):
             if halves():
                 return
             # une seule position : chaque cellule n'y a qu'une entrée, le premier tour est exact
-        hit = rapid[pe_s] & conn & (smin_s < seen - tolerance)
+        # rapide qui ressort : matière sous la surface vue, mais la vraie surface (``surface``) : un creux qui touche
+        # la surface ``r`` (coupe qui n'en est pas ressortie, puis surface abaissée jusqu'à lui) a déjà enlevé la
+        # matière jusqu'à son bas. Avant : ``r`` seule, fausse alerte pour un rapide qui redescend dans une colonne
+        # ainsi vidée (figurine : 4 rapides). La carte ``r`` ne change pas.
+        top = r0.copy()
+        if self.holes_a is not None:
+            ha, hb = self.holes_a[:, cell_s], self.holes_b[:, cell_s]
+            touch = (ha < hb) & (hb >= r0[None, :] - EPS)
+            top = np.minimum(top, np.where(touch, ha, np.inf).min(axis=0))
+        hit = rapid[pe_s] & conn & (smin_s < np.minimum(seen, top) - tolerance)
         buried = rapid[pe_s] & ~conn & (sb_s - smin_s > tolerance)
         got = None
         if buried.any() and buried_record is not None:
@@ -499,7 +518,15 @@ class RadialStock(object):
         if self.floor is not None:  # dans l'intervalle plein extérieur de la pièce seulement
             pflat, uflat = self.deep_part.reshape(-1), self.under.reshape(-1)
             pflat[cells] = np.minimum(pflat[cells], np.minimum.reduceat(sp[order], starts))
-            uflat[cells] = np.maximum(uflat[cells], np.maximum.reduceat(pen[order], starts))
+            pen_s = pen[order]
+            gmax = np.maximum.reduceat(pen_s, starts)
+            grow = gmax > uflat[cells]
+            if grow.any():  # bas du morceau enlevé dans la pièce (sortie - pen) de l'entrée qui donne le maximum
+                grp = np.cumsum(first) - 1
+                best = np.nonzero((pen_s == gmax[grp]) & grow[grp])[0]
+                g, pos = np.unique(grp[best], return_index=True)
+                self.under_lo.reshape(-1)[cells[g]] = sb_s[best[pos]] - pen_s[best[pos]]
+            uflat[cells] = np.maximum(uflat[cells], gmax)
             for k in range(spi.shape[1]):
                 dk, uk = self.deep_inner[k].reshape(-1), self.under_inner[k].reshape(-1)
                 dk[cells] = np.minimum(dk[cells], np.minimum.reduceat(spi[order, k], starts))
@@ -921,7 +948,7 @@ class RadialStock(object):
         np.logical_or.at(bad, cidx, depth < 0)
         return cidx, cz, first, depth, bad
 
-    def compare(self, part, tolerance=0.02, lateral=sim.WALL_TOLERANCE):
+    def compare(self, part, tolerance=0.02, lateral=sim.WALL_TOLERANCE, triangles=None):
         """Entaille et reste (comme ``sim.compare``) ; ``gouge_at`` / ``leftover_at`` en (X, θ, rayon de la
         pièce). À ``lateral`` mm près (parois) : l'entaille se mesure contre le rayon le plus bas de la pièce, le
         reste contre le plus haut (une lamelle au pied d'une paroi raide ne vaut pas la hauteur de la paroi).
@@ -963,7 +990,13 @@ class RadialStock(object):
                     high = np.maximum(high, shift(base_high, di, dj, -np.inf))
         deep = self.deep if self.deep_part is None else self.deep_part
         gouge = np.where(on_part & np.isfinite(low), low - deep, -np.inf)
+        # parts de l'entaille et morceau du rayon enlevé dans la pièce pour chacune (bas, haut ; NaN : inconnu)
+        # plancher et dessus de l'intervalle de la pièce qui contient le morceau (bornes de la distance à la surface)
+        nan = np.full(part.shape, np.nan)
+        parts = [(gouge, deep, np.where(on_part, part, np.nan), nan, part)]
         if self.under is not None:  # fraise sous la pièce ou dedans : matière de la pièce enlevée sur le rayon
+            parts.append((np.where(on_part, self.under, -np.inf), self.under_lo, self.under_lo + self.under,
+                          self.floor, part))
             gouge = np.where(on_part, np.maximum(gouge, self.under), -np.inf)
         where = low  # rayon de la pièce montré pour chaque cellule
         if self.inner_hi is not None:
@@ -981,8 +1014,13 @@ class RadialStock(object):
                 with np.errstate(invalid="ignore"):  # inf - inf hors de l'intervalle : écarté par ``where``
                     gk = np.where(np.isfinite(top), np.maximum(lowk - self.deep_inner[k], self.under_inner[k]),
                                   -np.inf)
+                    parts.append((np.where(np.isfinite(top), lowk - self.deep_inner[k], -np.inf),
+                                  self.deep_inner[k], top, nan, top))
+                    parts.append((np.where(np.isfinite(top), self.under_inner[k], -np.inf), nan, nan, nan, nan))
                 where = np.where(gk > gouge, lowk, where)
                 gouge = np.maximum(gouge, gk)
+        if triangles is not None and np.max(gouge) > tolerance:
+            gouge = self._normal_gouge(gouge, parts, triangles, tolerance)
         gmax = float(np.max(gouge))
         if gmax > tolerance:
             i, j = np.unravel_index(int(np.argmax(gouge)), gouge.shape)
@@ -1005,6 +1043,79 @@ class RadialStock(object):
                       leftover_at=(float(self.xs[i]), float(self.ts[j]), float(part[i, j])))
         self.gouge = gouge
         return report
+
+    def _normal_gouge(self, gouge, parts, triangles, tolerance):
+        """Entaille des cellules au-delà de ``tolerance`` mesurée perpendiculairement à la pièce : la plus grande
+        distance à la surface (triangles exacts) des points du morceau de rayon enlevé dans la pièce, au lieu de sa
+        longueur le long du rayon. Le long du rayon, une surface prise de biais (flanc attaqué par une reprise
+        inclinée, presque parallèle au rayon) donne bien plus que la profondeur réelle : figurine, 0,042 mm le long
+        du rayon pour 0,004 mm d'entaille. Distance échantillonnée tous les ``NORMAL_STEP`` au plus, majorée du
+        demi-pas (elle varie de 1 mm au plus par mm) ; jamais plus que la mesure le long du rayon (un point du
+        morceau est à moins de cette longueur de la surface). Morceau inconnu : mesure le long du rayon gardée.
+        ``triangles`` : ``(A, B, C, (cy, cz))``, triangles de la pièce et centre de l'axe A. Au-delà de
+        ``NORMAL_MAX_CELLS`` cellules : mesure le long du rayon (plus grande, côté sûr)."""
+        np = _np()
+        A, B, C, (cy, cz) = triangles
+        flagged = np.argwhere(gouge > tolerance)
+        if not len(A) or not len(flagged) or len(flagged) > NORMAL_MAX_CELLS:
+            return gouge
+        out = gouge.copy()
+        fi, fj = flagged[:, 0], flagged[:, 1]
+        new = np.full(len(flagged), -np.inf)
+        for value, lo, hi, fl, tp in parts:
+            v = value[fi, fj]
+            a, b, f0, f1 = lo[fi, fj], hi[fi, fj], fl[fi, fj], tp[fi, fj]
+            known = np.isfinite(a) & np.isfinite(b) & np.isfinite(f1) & (b >= a) & (v > tolerance)
+            exact = v.copy()
+            if known.any():
+                k = np.nonzero(known)[0]
+                depth = self._depth_along(fi[k], fj[k], a[k], b[k], f0[k], f1[k], A, B, C, cy, cz)
+                exact[k] = np.minimum(v[k], depth)
+            new = np.maximum(new, np.where(np.isfinite(v), exact, -np.inf))
+        out[fi, fj] = new
+        return out
+
+    def _depth_along(self, ii, jj, a, b, floor, top, A, B, C, cy, cz):
+        """Plus grande distance aux triangles des points du rayon de chaque cellule ``(ii, jj)`` entre ``a`` et
+        ``b`` (échantillons au plus ``NORMAL_STEP`` près, plus le demi-pas) ; ``floor`` / ``top`` : traversées de
+        la pièce qui entourent le morceau sur le rayon (NaN ou <= 0 : pas de plancher), bornes de la distance."""
+        np = _np()
+        from scipy.spatial import cKDTree
+
+        n = np.clip(np.ceil((b - a) / NORMAL_STEP).astype(int), 1, NORMAL_SAMPLES)
+        seg = np.repeat(np.arange(len(a)), n + 1)
+        f = (np.arange(len(seg)) - np.repeat(np.cumsum(n + 1) - (n + 1), n + 1)) / np.repeat(n, n + 1)
+        s = a[seg] + (b - a)[seg] * f
+        t = self.ts[jj[seg]]
+        P = np.stack([self.xs[ii[seg]], cy + s * np.sin(t), cz + s * np.cos(t)], axis=1)
+        ctr = (A + B + C) / 3.0
+        rad = np.max(np.stack([np.linalg.norm(V - ctr, axis=1) for V in (A, B, C)]), axis=0)
+        big = rad > NORMAL_BIG
+        small = np.nonzero(~big)[0]
+        fl = floor[seg]
+        reach = np.minimum(top[seg] - s, np.where(np.isfinite(fl) & (fl > 0.0), s - fl, np.inf))
+        best = np.full(len(P), np.inf)
+        if len(small):
+            tree = cKDTree(ctr[small])
+            r_small = float(rad[small].max())
+            # le centre d'un triangle est sur lui : distance au plus proche centre = autre borne (petite)
+            near, _k = tree.query(P)
+            reach = np.minimum(reach, near)
+            lists = tree.query_ball_point(P, np.maximum(reach, 0.0) + r_small + 1e-6)
+            cnt = np.array([len(x) for x in lists])
+            if cnt.sum():
+                pi = np.repeat(np.arange(len(P)), cnt)
+                ti = small[np.concatenate([np.asarray(x, dtype=np.int64) for x in lists if len(x)])]
+                for c0 in range(0, len(pi), 2000000):
+                    q, tq = pi[c0:c0 + 2000000], ti[c0:c0 + 2000000]
+                    np.minimum.at(best, q, sim._point_triangle_distance(P[q], A[tq], B[tq], C[tq]))
+        for t_ in np.nonzero(big)[0]:
+            np.minimum(best, sim._point_triangle_distance(P, A[t_][None], B[t_][None], C[t_][None]), out=best)
+        best = np.minimum(best, np.maximum(reach, 0.0))
+        half = (b - a) / (2.0 * n)
+        depth = np.full(len(a), -np.inf)
+        np.maximum.at(depth, seg, best)
+        return depth + half
 
     def _hidden_leftover(self, surface):
         """Matière restée dans les creux de la pièce (entre un intervalle plein plus bas et celui du dessus) :
@@ -1182,7 +1293,8 @@ def material_check(project, resolution=None, tolerance=0.02):
         if profile is not None:
             stock.sweep_states(states, profile, tolerance)
             simulated.append(label)
-    report = stock.compare(part, tolerance)
+    # entaille perpendiculaire à la pièce (triangles exacts) là où la mesure le long du rayon dépasse la tolérance
+    report = stock.compare(part, tolerance, triangles=sim._triangles(shapes, 0.005) + ((cy, cz),))
     for key in ("gouge_at", "leftover_at", "hidden_leftover_at"):  # (X, θ, rayon) -> point du repère pièce
         if report[key]:
             x, t, r = report[key]
