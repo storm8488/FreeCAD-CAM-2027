@@ -5,8 +5,8 @@ au fil de la lecture, donc la même matière enlevée que le contrôle matière 
 
 - ``advance(cible, budget)`` : balaye jusqu'à l'état ``cible`` (exclu), jamais au-delà d'une opération ni d'un
   repère d'instantané, et rend la main après ``budget`` secondes (l'interface reste fluide) ;
-- ``seek(cible)`` : repart de l'instantané le plus proche avant la cible (copie de ``r`` / ``deep`` : un repère tous
-  les 1 / ``snapshots`` de la lecture et après chaque ``SNAPSHOT_SECONDS`` de balayage ; mémoire bornée par
+- ``seek(cible)`` : repart de l'instantané le plus proche avant la cible (copie de ``r`` / ``deep`` et des creux
+  sous la surface : un repère tous les 1 / ``snapshots`` de la lecture et après chaque ``SNAPSHOT_SECONDS`` de balayage ; mémoire bornée par
   ``max_bytes``, les instantanés les moins utiles retirés), la suite se rebalaye par ``advance`` ;
 - ``distance`` : abscisse de lecture de chaque état, longueur parcourue (A compté sur le rayon du brut), les rapides
   comptés 5 fois plus vite : proche du temps machine à avance constante.
@@ -90,10 +90,24 @@ class RotaryPlayer(Player):
         return [self.stock.r, self.stock.deep]
 
     def _values(self):
-        return self.stock.rapid_hits, self.stock.rapid_hit_at
+        """Compteurs et creux (rares : seulement les cellules qui en ont, hors du compte mémoire des cartes)."""
+        st = self.stock
+        holes = None
+        if st.holes_a is not None:
+            np = _np()
+            idx = np.nonzero((st.holes_a < st.holes_b).any(axis=0))[0]
+            holes = (idx, st.holes_a[:, idx].copy(), st.holes_b[:, idx].copy())
+        return st.rapid_hits, st.rapid_hit_at, st.buried_hits, st.buried_hit_at, holes
 
     def _set_values(self, values):
-        self.stock.rapid_hits, self.stock.rapid_hit_at = values
+        st = self.stock
+        st.rapid_hits, st.rapid_hit_at, st.buried_hits, st.buried_hit_at, holes = values
+        if st.holes_a is not None:
+            st.holes_a.fill(float("inf"))
+            st.holes_b.fill(float("-inf"))
+            if holes is not None:
+                idx, a, b = holes
+                st.holes_a[:, idx], st.holes_b[:, idx] = a, b
 
     def _sweep(self, o, j):
         _label, profile, start, _end = self.ops[o]

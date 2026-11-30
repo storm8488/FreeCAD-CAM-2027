@@ -112,7 +112,7 @@ class RotaryScene(object):
         nx, nt = st.r.shape
         f = max(1.0, math.sqrt(float(nx * nt) / DISPLAY_VERTICES))
         self.fx, self.ft = int(math.ceil(f)), int(math.ceil(f))
-        shown = _block_min(st.r, self.fx, self.ft)
+        shown = _block_min(st.surface(), self.fx, self.ft)
         mx, mt = shown.shape
         self.closed = st.full_turn
         xs = np.array([st.xs[min(i * self.fx, nx - 1):(i + 1) * self.fx].mean() for i in range(mx)])
@@ -176,7 +176,7 @@ class RotaryScene(object):
     def refresh_stock(self):
         """Réécrit les rangées (X) dont le rayon affiché a changé ; retourne le nombre de rangées réécrites."""
         np = _np()
-        new = _block_min(self.player.stock.r, self.fx, self.ft)
+        new = _block_min(self.player.stock.surface(), self.fx, self.ft)
         rows = np.nonzero(np.any(new != self.shown, axis=1))[0]
         if not len(rows):
             return 0
