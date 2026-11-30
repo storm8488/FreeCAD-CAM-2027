@@ -1583,7 +1583,7 @@ class Project(object):
         analysis = exportmod.analyze_gcode(text)
         issues = exportmod.verify(analysis, self.machine, self.stock_bounds()) + indexing.order_issues(self) \
             + indexing.stock_axis_issues(self) + self.collision_issues() + keepout.issues(self) \
-            + exportmod.tool_number_issues(self) + self.empty_wrap_issues()
+            + exportmod.tool_number_issues(self) + self.empty_wrap_issues() + rotary4_issues(self)
         if any(level == "error" for level, _m in issues):
             raise ExportBlocked(issues, sections, analysis)
         written = exportmod.write_gcode(sections, path)
@@ -1642,7 +1642,7 @@ class Project(object):
         issues = exportmod.verify(analysis, self.machine, self.stock_bounds() if self.has_job else None) \
             + indexing.order_issues(self) + indexing.stock_axis_issues(self) \
             + (self.collision_issues() if self.has_job else []) + keepout.issues(self) \
-            + exportmod.tool_number_issues(self) + self.empty_wrap_issues()
+            + exportmod.tool_number_issues(self) + self.empty_wrap_issues() + rotary4_issues(self)
         return text, analysis, issues
 
     # -- sauvegarde -----------------------------------------------------------
@@ -1658,6 +1658,13 @@ class Project(object):
 
     def close(self):
         FreeCAD.closeDocument(self.doc.Name)
+
+
+def rotary4_issues(project):
+    """Erreurs d'export des opérations 4 axes (``rotary.export_issues``)."""
+    from . import rotary
+
+    return rotary.export_issues(project)
 
 
 class _JoinedMsg(Msg):

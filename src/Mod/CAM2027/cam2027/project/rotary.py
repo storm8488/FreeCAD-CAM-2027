@@ -703,8 +703,61 @@ def _heights(model, jobs, cutter, reach, spec, bodies=None):
     return out
 
 
+#: entaille tolérée entre deux points calculés d'une passe 4 axes (mm) : au-delà, le point du milieu est inséré
+REFINE_TOL = 0.005
+#: subdivisions successives au plus (un pas d'échantillon de 0,5 mm descend à 0,03 mm)
+REFINE_LEVELS = 4
+
+
+def _path_mid(za, zb, dx):
+    """Hauteur du parcours au milieu de deux points voisins : droite, ou marche à la plus haute (``_stairs``)."""
+    np = _np()
+    steep = np.abs(zb - za) > STEEP_SLOPE * dx
+    return np.where(steep, np.maximum(za, zb), (za + zb) / 2.0)
+
+
+def _refine(model, jobs, hs, cutter, reach, spec, bodies, tol=REFINE_TOL, levels=REFINE_LEVELS):
+    """Passes ``jobs`` (``(theta, xs[, dy])``) de hauteurs ``hs`` subdivisées là où le parcours entre deux points
+    calculés passerait sous la pièce : hauteur exacte au milieu de chaque segment (deux points connus), insérée si
+    elle dépasse le parcours de plus de ``tol`` ; recommencé sur les deux moitiés, ``levels`` fois au plus.
+    Retourne ``[(xs, hauteurs)]`` (X croissants)."""
+    np = _np()
+    out = [(np.asarray(j[1], dtype=float), np.asarray(h, dtype=float)) for j, h in zip(jobs, hs)]
+    todo = [None] * len(out)  # None : tous les segments ; sinon indices des segments à vérifier
+    for _level in range(levels):
+        asks, where = [], []
+        for k, (xs, h) in enumerate(out):
+            if len(xs) < 2:
+                continue
+            seg = np.arange(len(xs) - 1) if todo[k] is None else todo[k]
+            seg = seg[np.isfinite(h[seg]) & np.isfinite(h[seg + 1])]
+            if not len(seg):
+                continue
+            j = jobs[k]
+            asks.append((j[0], (xs[seg] + xs[seg + 1]) / 2.0) + tuple(j[2:]))
+            where.append((k, seg))
+        if not asks:
+            break
+        mids = _heights(model, asks, cutter, reach, spec, bodies)
+        todo = [np.zeros(0, dtype=int)] * len(out)
+        for (k, seg), (_t, xm, *_r), hm in zip(where, asks, mids):
+            xs, h = out[k]
+            hm = np.asarray(hm, dtype=float)
+            dx = xs[seg + 1] - xs[seg]
+            bad = np.isfinite(hm) & (hm > _path_mid(h[seg], h[seg + 1], dx) + tol)
+            if not bad.any():
+                continue
+            ins = seg[bad] + 1  # inséré avant le point suivant du segment
+            xs2, h2 = np.insert(xs, ins, xm[bad]), np.insert(h, ins, hm[bad])
+            # segments à revoir : les deux moitiés de chaque segment coupé (indices dans le nouveau tableau)
+            new_pos = ins + np.arange(len(ins))
+            todo[k] = np.unique(np.r_[new_pos - 1, new_pos])
+            out[k] = (xs2, h2)
+    return out
+
+
 def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, step_down=0.0, leave=0.0,
-                 x_range=None, spiral=False, spec=None, bodies=None, finish=True, start=None):
+                 x_range=None, spiral=False, spec=None, bodies=None, finish=True, start=None, refine=False):
     """Lignes le long de l'axe (aller-retour), une par angle, en repère déroulé ; niveaux d'ébauche depuis le
     brut si ``step_down`` > 0 (pointe jamais sous ``max(modèle, niveau)``) ; ``leave`` : surépaisseur des niveaux
     d'ébauche, et de la finition seulement sans ébauche (``step_down`` = 0 : finition laissant une surépaisseur).
@@ -723,7 +776,8 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
     d'ébauche seuls, sans la passe de finition ; ``start`` (``RotaryStock``) : matière laissée par une ébauche, la
     finition part de là (liaisons au-dessus de cette matière, engagement mesuré depuis elle). Lignes : ``info``
     reçoit la grille des hauteurs (``grid`` : angles, X, profondeurs déroulées), le dernier niveau d'ébauche
-    (``last_floor``) et ce que le bord de la fraise laisse entre deux lignes (``across``)."""
+    (``last_floor``) et ce que le bord de la fraise laisse entre deux lignes (``across``, infini si les lignes ne se
+    recouvrent pas). ``refine`` : lignes subdivisées là où le parcours passerait sous la pièce (``_refine``)."""
     np = _np()
     if stepover <= 0 or sample <= 0:
         raise UserError("rotary finishing: the stepover and the sample interval must be positive")
@@ -751,17 +805,20 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
         # repère déroulé : 0 = surface du brut ; surépaisseur ajoutée par niveau
         rows = []
         all_z = _heights(model, [(t, xs) for t in thetas], cutter, reach, spec, bodies)
+        lines = _refine(model, [(t, xs) for t in thetas], all_z, cutter, reach, spec, bodies) if refine else \
+            [(xs, h) for h in all_z]
         for k, t in enumerate(thetas):
-            z = all_z[k] - stock_radius
+            xk, z = lines[k][0], np.asarray(lines[k][1], dtype=float) - stock_radius
             order = slice(None) if k % 2 == 0 else slice(None, None, -1)
-            rows.append((xs[order], np.full(n_x, t * stock_radius), z[order]))
+            rows.append((xk[order], np.full(len(xk), t * stock_radius), z[order]))
         info = {"lines": n_a, "samples": n_x, "grid": (thetas, xs, np.array(all_z, dtype=float) - stock_radius)}
         row_dy = 2.0 * math.pi * stock_radius / n_a  # écart des lignes voisines au rayon du brut
         rise = _rise_table(cutter)
         # bord de la fraise entre deux lignes, plus la flèche du brut entre elles ; bord inconnu : un rayon d'outil
-        info["across"] = stock_radius * (1.0 / math.cos(math.pi / n_a) - 1.0) + (
-            tool_radius if rise is None else float(np.interp(min(math.hypot(sample / 2.0, row_dy / 2.0), tool_radius),
-                                                             rise[0], rise[1])) + 1e-3)
+        gap = math.hypot(sample / 2.0, row_dy / 2.0)
+        # lignes qui ne se recouvrent pas (ou bord inconnu) : brut intact possible entre elles
+        info["across"] = float("inf") if rise is None or gap >= tool_radius else (
+            stock_radius * (1.0 / math.cos(math.pi / n_a) - 1.0) + float(np.interp(gap, rise[0], rise[1])) + 1e-3)
         if rise is None:
             row_dy = None
         else:
@@ -781,7 +838,8 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
         while z - step_down > low + 1e-9:
             z -= step_down
             floors.append(z)
-        if leave > 1e-9 and z > low + 1e-9:  # dernière ébauche à la surépaisseur : la finition n'enlève qu'elle
+        # dernière ébauche à la surépaisseur (la finition n'enlève qu'elle) ; ébauche seule : jusqu'à la matière
+        if (leave > 1e-9 or not finish) and z > low + 1e-9:
             floors.append(low)
     info["last_floor"] = floors[-1] if floors else None
     if finish:
@@ -789,7 +847,7 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
     finish_leave = 0.0 if step_down > 0 else leave
     # brut donné (ébauche faite) : matière la plus haute restante, au lieu de la surface du brut
     given = start  # (``start`` sert plus bas d'indice de début de passe)
-    top0 = 0.0 if given is None or step_down > 0 else min(0.0, given.top())
+    top0 = 0.0 if given is None or step_down > 0 else given.top(x0 - tool_radius, x1 + tool_radius)
     moves, top, last, engaged = [], top0, None, 0.0
     for level, floor in enumerate(floors):
         level_leave = leave if floor is not None else finish_leave
@@ -831,7 +889,7 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
                         moves.append(("rapid", xa, ya, min(safe_z, max(za + above, top) + 1.0)))
                         moves.append(("plunge", xa, ya, za))
                     moves.extend(("cut", xv, yv, zv) for xv, yv, zv in _stairs(run)[1:])
-                    if top0 < 0.0 and floor is None:  # depuis le brut donné : sa matière au-dessus de chaque point
+                    if given is not None and floor is None:  # depuis le brut donné : sa matière au-dessus du point
                         pr = np.array(run)
                         engaged = max(engaged, float(np.max(given.at(pr[:, 1] / stock_radius, pr[:, 0]) - pr[:, 2])))
                     else:
@@ -875,20 +933,29 @@ class RotaryStock(object):
     radiale d'angle ``thetas[k]`` en ``xs[i]`` ; ``across`` : ce qui peut rester au-dessus entre deux lignes
     voisines (bord de la fraise, flèche du brut). Hors de la grille (au-delà des X de l'ébauche) : surface du brut."""
 
-    def __init__(self, thetas, xs, z, across=0.0):
+    def __init__(self, thetas, xs, z, across=0.0, reach=0.0):
         np = _np()
         self.thetas = np.asarray(thetas, dtype=float)
         self.xs = np.asarray(xs, dtype=float)
         self.z = np.minimum(np.asarray(z, dtype=float), 0.0)
         self.across = float(across)
+        self.reach = float(reach)  # rayon de la fraise d'ébauche : ses lignes coupent jusque-là au-delà des bouts
 
-    def top(self):
-        """Profondeur de la matière restante la plus haute (≤ 0)."""
+    def covers(self, x0, x1):
+        """Toute l'étendue X ``x0..x1`` est passée par l'ébauche (sinon du brut intact y reste)."""
+        return x0 >= self.xs[0] - self.reach - 1e-9 and x1 <= self.xs[-1] + self.reach + 1e-9
+
+    def top(self, x0=None, x1=None):
+        """Profondeur de la matière restante la plus haute (≤ 0) ; 0 (surface du brut) si l'étendue ``x0..x1``
+        dépasse celle de l'ébauche."""
+        if x0 is not None and not self.covers(x0, x1):
+            return 0.0
         return min(0.0, float(self.z.max()) + self.across)
 
     def at(self, theta, x):
         """Matière restante (profondeur déroulée) aux points ``(theta, x)`` (tableaux) : la plus haute des quatre
-        lignes / échantillons qui les entourent, plus ``across`` ; surface du brut (0) hors des X de l'ébauche."""
+        lignes / échantillons qui les entourent, plus ``across`` ; surface du brut (0) hors des X de l'ébauche
+        (élargis du rayon de sa fraise : bout de ligne pris)."""
         np = _np()
         theta, x = np.broadcast_arrays(np.asarray(theta, dtype=float), np.asarray(x, dtype=float))
         n_a = len(self.thetas)
@@ -898,7 +965,7 @@ class RotaryStock(object):
         i1 = np.clip(np.searchsorted(self.xs, x, "left"), 0, len(self.xs) - 1)
         i0 = np.clip(i1 - 1, 0, len(self.xs) - 1)
         out = np.maximum.reduce([self.z[k0, i0], self.z[k0, i1], self.z[k1, i0], self.z[k1, i1]]) + self.across
-        outside = (x < self.xs[0] - 1e-9) | (x > self.xs[-1] + 1e-9)
+        outside = (x < self.xs[0] - self.reach - 1e-9) | (x > self.xs[-1] + self.reach + 1e-9)
         return np.where(outside, 0.0, np.minimum(out, 0.0))
 
 
@@ -916,7 +983,7 @@ def rough_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe
     if leave < 0:
         raise UserError("4-axis roughing: the stock to leave must not be negative")
     moves, info = rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, step_down=step_down,
-                               leave=leave, x_range=x_range, spec=spec, bodies=bodies, finish=False)
+                               leave=leave, x_range=x_range, spec=spec, bodies=bodies, finish=False, refine=True)
     thetas, xs, grid = info.pop("grid")
     floor = info["last_floor"]
     # après tous les niveaux : modèle + surépaisseur, jamais sous le dernier niveau ; rien d'enlevé sans niveau
@@ -924,7 +991,7 @@ def rough_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe
         rest = np.zeros_like(grid)
     else:
         rest = np.where(np.isfinite(grid), np.maximum(grid + leave, floor), floor)
-    return moves, info, RotaryStock(thetas, xs, rest, info["across"])
+    return _plunge_steps(moves), info, RotaryStock(thetas, xs, rest, info["across"], tool_radius)
 
 
 #: angle d'inclinaison des passes de reprise par défaut (degrés, de part et d'autre du rayon)
@@ -949,16 +1016,30 @@ def finish_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
     (``dy`` : décalage Y machine, ``gcode_lines``). ``info`` : celui de la passe radiale, plus ``rest_segments``,
     ``rest_points``, ``rest_depth`` (profondeur la plus grande de la reprise sous la passe radiale), ``tilt_offset``."""
     moves, info = rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, x_range=x_range,
-                               spec=spec, bodies=bodies, start=start)
+                               spec=spec, bodies=bodies, start=start, refine=True)
     grid = info.pop("grid")
     if tilt:
-        top = 0.0 if start is None else start.top()
+        xg = grid[1]
+        # la reprise inclinée balaye les mêmes X (fraise inclinée : son étendue en X ne change pas)
+        top = 0.0 if start is None else start.top(xg[0] - tool_radius, xg[-1] + tool_radius)
         rest, rinfo = tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, tilt_deg,
                                         rest_threshold, top=top, spec=spec, bodies=bodies)
         moves = moves + rest
         info.update(rinfo)
         check_tip_above_axis(moves, stock_radius)
-    return moves, info
+    return _plunge_steps(moves), info
+
+
+def _plunge_steps(moves):
+    """Marches verticales (``_stairs``) qui descendent : à l'avance de plongée (``plunge``), pas de coupe."""
+    out, prev = [], None
+    for m in moves:
+        if (m[0] == "cut" and prev is not None and prev[0] != "rapid" and m[3] < prev[3] - 1e-9
+                and abs(m[1] - prev[1]) < 1e-12 and abs(m[2] - prev[2]) < 1e-12 and m[4:] == prev[4:]):
+            m = ("plunge",) + tuple(m[1:])
+        out.append(m)
+        prev = m
+    return out
 
 
 def tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, tilt_deg=TILT_DEG,
@@ -989,17 +1070,24 @@ def tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, ti
     n_a = len(thetas)
     jobs = [(float(t), xs, side * D) for side in (1.0, -1.0) for t in thetas]
     hs = _heights(model, jobs, cutter, tool_radius + 0.5, spec, bodies)
+    lines = _refine(model, jobs, hs, cutter, tool_radius + 0.5, spec, bodies)
     approach = min(safe_z, top + 1.0)
-    cols = np.arange(len(xs))
     moves = []
-    for j, ((psi, _xs, dy), h) in enumerate(zip(jobs, hs)):
-        h = np.asarray(h, dtype=float)
+    for j, ((psi, _xs, dy), (xs, h)) in enumerate(zip(jobs, lines)):
         c, s = math.cos(psi), math.sin(psi)
         py, pz = dy * c + h * s, -dy * s + h * c  # pointe dans le repère pièce
-        u = np.mod(np.arctan2(py, pz), 2.0 * math.pi) / (2.0 * math.pi / n_a)
-        k0 = np.floor(u).astype(int) % n_a
-        f = u - np.floor(u)
-        h_rad = hr[k0, cols] * (1.0 - f) + hr[(k0 + 1) % n_a, cols] * f  # NaN si une ligne voisine est vide
+        k0 = np.floor(np.mod(np.arctan2(py, pz), 2.0 * math.pi) / (2.0 * math.pi / n_a)).astype(int) % n_a
+        # pointe radiale la plus basse des deux lignes qui entourent l'angle de la pointe inclinée, interpolée
+        # en X (NaN si une ligne est vide) : un point n'est gardé que s'il descend sous les deux
+        fi = np.clip((xs - grid[1][0]) / max(grid[1][-1] - grid[1][0], 1e-12) * (len(grid[1]) - 1), 0.0,
+                     len(grid[1]) - 1.0)
+        i0 = np.minimum(np.floor(fi).astype(int), len(grid[1]) - 2) if len(grid[1]) > 1 else np.zeros(len(xs), int)
+        w = fi - i0
+
+        def along(k):
+            return hr[k, i0] * (1.0 - w) + hr[k, np.minimum(i0 + 1, len(grid[1]) - 1)] * w
+
+        h_rad = np.minimum(along(k0), along((k0 + 1) % n_a))
         depth = h_rad - np.hypot(py, pz)
         good = np.isfinite(h) & np.isfinite(depth)
         keep = good & (depth >= rest_threshold)
@@ -1147,17 +1235,21 @@ class RadialMap(object):
 
 def tool_bodies(tool, assembly=None, holder=None):
     """Corps au-dessus de la pointe plus larges que la partie coupante (``RotaryModel.heights``) :
-    ``[(rayon, hauteur au-dessus de la pointe)]``. Queue plus large que la coupe (au-dessus de l'épaulement ou des
-    goujures), puis chaque tronçon du porte-outil (rayon le plus grand du tronçon) à partir de la sortie d'outil
-    de l'assemblage. Sans porte-outil ni sortie : la queue seule."""
+    ``[(rayon, hauteur au-dessus de la pointe)]``. Tronçons de la queue de l'outil plus larges que la coupe (depuis
+    l'épaulement ou le haut des goujures, jusqu'à la sortie d'outil), puis chaque tronçon du porte-outil (rayon le
+    plus grand du tronçon) à partir de la sortie d'outil de l'assemblage. Sans porte-outil : la queue seule."""
     g = tool.geometry
     cut_r = g.diameter / 2.0
     bodies = []
-    shank_r = (g.shank_diameter or g.diameter) / 2.0
-    neck = g.shoulder_length or g.flute_length or 0.0
-    if shank_r > cut_r + 1e-6 and neck > 0.0:
-        bodies.append((shank_r, float(neck)))
     stickout = getattr(assembly, "stickout", None)
+    z = float(g.shoulder_length or g.flute_length or 0.0)
+    for seg in getattr(tool, "shank_segments", None) or []:  # queue, du haut des goujures vers la pince
+        if stickout and z >= stickout - 1e-9:
+            break
+        r = max(seg.lower_diameter, seg.upper_diameter) / 2.0
+        if r > cut_r + 1e-6:
+            bodies.append((r, z))
+        z += seg.length
     if holder is not None and stickout:
         z = float(stickout)
         for seg in holder.segments:
@@ -1202,9 +1294,10 @@ def _obstacles(zones):
 
 def check_keepout(moves, zones, stock_radius, tool_radius, bodies=()):
     """Contrôle final : refuse (``UserError``) un parcours dont la fraise ou un de ses corps (``tool_bodies``)
-    passe dans une zone interdite (``keepout_zones``), rapides compris. Distance à l'axe prise au plus court
-    (hauteur de la pointe dans le repère tourné, décalage Y ignoré) ; rapide : à sa hauteur la plus basse sur
-    toute son étendue en X."""
+    passe dans une zone interdite (``keepout_zones``) grossie de ``KEEPOUT_MARGIN`` (0,1 mm de tolérance pour la
+    triangulation des obstacles), rapides compris. Distance à l'axe prise au plus court (hauteur de la pointe dans
+    le repère tourné, décalage Y ignoré) ; segment : à sa hauteur la plus basse sur toute son étendue en X ;
+    premier mouvement : arrivée d'une position inconnue (toutes les X)."""
     np = _np()
     if not zones or not moves:
         return
@@ -1213,9 +1306,11 @@ def check_keepout(moves, zones, stock_radius, tool_radius, bodies=()):
     Z = np.array([m[3] for m in moves], dtype=float)
     pX, pZ = np.r_[X[:1], X[:-1]], np.r_[Z[:1], Z[:-1]]  # segment depuis la position précédente
     lo, hi, H = np.minimum(X, pX), np.maximum(X, pX), stock_radius + np.minimum(Z, pZ)
+    lo[0], hi[0] = -np.inf, np.inf
     for x0, x1, r, name in zones:
         for rb, above in shapes:
-            bad = np.flatnonzero((hi + rb > x0 + 1e-6) & (lo - rb < x1 - 1e-6) & (H + above < r - 1e-6))
+            bad = np.flatnonzero((hi + rb > x0 + 1e-6) & (lo - rb < x1 - 1e-6)
+                                 & (H + above < r + KEEPOUT_MARGIN - 0.1))
             if len(bad):
                 x, h = float(X[bad[0]]), float(H[bad[0]])
                 if above == 0.0:
@@ -1364,7 +1459,7 @@ def generate(project, op):
             generated.append(tr_msg(Msg("the tool goes {d:.1f} mm into the material, deeper than its cutting length {f:.1f} mm: set a roughing step down, or rough the part first",  # noqa: E501
                                 d=info["engagement"], f=flute)))
     elif kind in KINDS4:
-        moves, info, hit, extra = _generate4(project, op, rec, p, (cy, cz), radius, tool, safe)
+        moves, info, hit, extra = _generate4(project, op, rec, (cy, cz), radius)
         rec["info"] = info
         generated += [tr_msg(w) for w in extra]  # remplacés à chaque calcul
         flute = tool.geometry.flute_length
@@ -1378,7 +1473,8 @@ def generate(project, op):
         raise UserError("unknown rotary operation {kind}", kind=kind)
     if not moves:
         raise UserError("{op}: no toolpath (nothing to cut)", op=op.Label)
-    values = rec["values"]
+    # 4 axes : surcharges d'avance propres à l'opération comprises
+    values = project.effective_values(rec) if kind in KINDS4 else rec["values"]
     max_a_rate = project.machine.rotary.max_feed_deg_min
     stats = {}
     lines = gcode_lines(moves, radius, (cy, cz), sign, values["feed_mm_min"], values["plunge_feed_mm_min"],
@@ -1408,74 +1504,158 @@ def generate(project, op):
     return lines, moves
 
 
-def _generate4(project, op, rec, p, center, radius, tool, safe):
+def _generate4(project, op, rec, center, radius):
     """Ébauche ou finition 4 axes d'une opération du projet : ``(moves, info, memo trouvé, avertissements)``.
     Corps de l'outil (queue, porte-outil de l'assemblage), mandrin et contre-pointe posés comme obstacles puis
     contrôlés sur tout le parcours ; la finition part du brut de son ébauche (``from_rough``) si elle est donnée."""
-    kind = rec["kind"]
-    shapes = [o.Shape for o in project.job.Model.Group if getattr(o, "Shape", None) is not None]
-    spec, tool_r = cutter_spec(tool)
-    _asm, _tool, holder = project.library.resolve_assembly(rec["assembly_id"])
-    bodies = tool_bodies(tool, _asm, holder)
     zones, warnings = keepout_zones(project.machine, wrapmod.stock_x_range(project.job), radius)
-    start, start_key = None, None
-    if kind == "rotary4_finish" and p.get("from_rough"):
-        rough = project.doc.getObject(p["from_rough"])
-        rrec = project.registry.get(p["from_rough"]) if rough is not None else None
-        if rrec is None or rrec.get("kind") != "rotary4_rough":
-            raise UserError("4-axis finishing {op}: its roughing operation {name} no longer exists", op=op.Label,
-                            name=p["from_rough"])
-        rtool = project.library.tool(rrec["tool_id"])
-        _m, _i, _h, start = _rough4(project, rough, rrec, dict(defaults("rotary4_rough"), **rrec["params"]),
-                                    center, radius, rtool, zones)
-        start_key = (p["from_rough"], json_key(rrec["params"]), rrec["tool_id"])
-    key = _memo_key(project, op, shapes, center, radius, spec,
-                    dict(p, _kind=kind, _bodies=bodies, _zones=zones, _start=start_key))
-    hit = _MEMO.get(key) if key is not None else None
-    if hit is None:
-        model = RotaryModel(shapes, center, obstacles=_obstacles(zones))
-        _check_part_in_stock(model.r_max, radius)
-        cutter = cutter_from_spec(spec)
-        if kind == "rotary4_rough":
-            moves, info, stock = rough_moves(model, radius, cutter, tool_r, p["stepover"], p["sample"], safe,
-                                             p["step_down"], p["leave"], spec=spec, bodies=bodies)
-        else:
-            moves, info = finish_moves(model, radius, cutter, tool_r, p["stepover"], p["sample"], safe,
-                                       tilt_deg=p["tilt_deg"], rest_threshold=p["rest_threshold"], start=start,
-                                       spec=spec, bodies=bodies, tilt=bool(p.get("tilt", True)))
-            stock = None
-        del model
-        info.pop("grid", None)
-        check_keepout(moves, zones, radius, tool_r, bodies)
-        if key is not None:
-            _MEMO[key] = ((), moves, dict(info), stock)
-            while len(_MEMO) > MEMO_MAX:
-                _MEMO.pop(next(iter(_MEMO)))
-    else:
-        moves, info = list(hit[1]), dict(hit[2])
+    moves, info, hit, _stock = _compute4(project, op, rec, center, radius, zones)
+    rec["fp4"] = _fingerprint4(project, rec)
     return moves, info, hit, warnings
 
 
-def _rough4(project, op, rec, p, center, radius, tool, zones):
-    """Ébauche 4 axes (mémoire des calculs) pour la finition qui en part : ``(moves, info, memo, stock)``."""
+def _rough_of(project, op, p):
+    """Opération d'ébauche 4 axes dont part la finition ``op`` : ``(op, record)`` ; refus si elle n'existe plus,
+    n'est plus une ébauche 4 axes, est désactivée ou vient après la finition dans le programme."""
+    from .export import _is_active
+
+    rough = project.doc.getObject(p["from_rough"])
+    rrec = project.registry.get(p["from_rough"]) if rough is not None else None
+    if rrec is None or rrec.get("kind") != "rotary4_rough":
+        raise UserError("4-axis finishing {op}: its roughing operation {name} no longer exists", op=op.Label,
+                        name=p["from_rough"])
+    group = list(project.job.Operations.Group)
+    if not _is_active(rough) or rough not in group or op not in group or group.index(rough) > group.index(op):
+        raise UserError("4-axis finishing {op}: its roughing {name} must be active and come before it in the program",
+                        op=op.Label, name=rough.Label)
+    return rough, rrec
+
+
+def _compute4(project, op, rec, center, radius, zones):
+    """Parcours 4 axes (mémoire des calculs) : ``(moves, info, memo trouvé, brut laissé ou None)``. Contrôles
+    (mandrin, contre-pointe, corps contre la matière restante) faits avant toute mise en mémoire."""
+    kind = rec["kind"]
+    p = dict(defaults(kind), **rec["params"])
+    safe = p["safe_margin"]
+    if not (safe > 0):
+        raise UserError("4-axis machining: the safe height must be above the stock (positive)")
+    tool = project.library.tool(rec["tool_id"])
     shapes = [o.Shape for o in project.job.Model.Group if getattr(o, "Shape", None) is not None]
     spec, tool_r = cutter_spec(tool)
-    _asm, _tool, holder = project.library.resolve_assembly(rec["assembly_id"])
-    bodies = tool_bodies(tool, _asm, holder)
+    asm, _tool, holder = project.library.resolve_assembly(rec["assembly_id"])
+    bodies = tool_bodies(tool, asm, holder)
+    start, start_key = None, None
+    if kind == "rotary4_finish" and p.get("from_rough"):
+        rough, rrec = _rough_of(project, op, p)
+        _m, _i, _h, start = _compute4(project, rough, rrec, center, radius, zones)
+        rasm, rtool, rholder = project.library.resolve_assembly(rrec["assembly_id"])
+        start_key = (rough.Name, json_key(rrec["params"]), rrec["tool_id"], rrec["assembly_id"],
+                     tool_bodies(rtool, rasm, rholder))
     key = _memo_key(project, op, shapes, center, radius, spec,
-                    dict(p, _kind="rotary4_rough", _bodies=bodies, _zones=zones, _start=None))
+                    dict(p, _kind=kind, _bodies=bodies, _zones=zones, _start=start_key))
     hit = _MEMO.get(key) if key is not None else None
     if hit is not None:
         return list(hit[1]), dict(hit[2]), hit, hit[3]
     model = RotaryModel(shapes, center, obstacles=_obstacles(zones))
     _check_part_in_stock(model.r_max, radius)
-    moves, info, stock = rough_moves(model, radius, cutter_from_spec(spec), tool_r, p["stepover"], p["sample"],
-                                     p["safe_margin"], p["step_down"], p["leave"], spec=spec, bodies=bodies)
+    cutter = cutter_from_spec(spec)
+    if kind == "rotary4_rough":
+        moves, info, stock = rough_moves(model, radius, cutter, tool_r, p["stepover"], p["sample"], safe,
+                                         p["step_down"], p["leave"], spec=spec, bodies=bodies)
+        top = 0.0
+    else:
+        moves, info = finish_moves(model, radius, cutter, tool_r, p["stepover"], p["sample"], safe,
+                                   tilt_deg=p["tilt_deg"], rest_threshold=p["rest_threshold"], start=start,
+                                   spec=spec, bodies=bodies, tilt=bool(p.get("tilt", True)))
+        stock, top = None, (0.0 if start is None else start.top())
+    del model
+    for k in ("grid", "across"):  # tableaux, infini : ni dans le registre (JSON) ni utiles après le calcul
+        info.pop(k, None)
+    moves = _clear_entry(moves, zones, radius, safe)
+    check_keepout(moves, zones, radius, tool_r, bodies)
+    check_bodies_clear(moves, bodies, radius, top)
     if key is not None:
         _MEMO[key] = ((), moves, dict(info), stock)
         while len(_MEMO) > MEMO_MAX:
             _MEMO.pop(next(iter(_MEMO)))
     return moves, info, None, stock
+
+
+def _clear_entry(moves, zones, radius, safe):
+    """Entrée et sortie de l'opération au-dessus des zones interdites : la fraise arrive d'une position inconnue
+    (opération précédente) et repart vers une autre ; un rapide à cette hauteur au premier et au dernier point."""
+    if not moves:
+        return moves
+    clear = max([safe] + [r + KEEPOUT_MARGIN - radius for _x0, _x1, r, _n in zones])
+    first, last = moves[0], moves[-1]
+    return ([("rapid", first[1], first[2], max(clear, first[3])) + tuple(first[4:])] + list(moves)
+            + [("rapid", last[1], last[2], max(clear, last[3])) + tuple(last[4:])])
+
+
+def check_bodies_clear(moves, bodies, stock_radius, top=0.0):
+    """Refuse (``UserError``) un parcours où un corps au-dessus de la pointe (queue plus large, porte-outil) descend
+    sous la matière restante la plus haute (rayon ``stock_radius + top``) pendant une coupe ou une plongée : le corps
+    frotterait le brut que la fraise, plus étroite, n'a pas enlevé autour de lui. Distance au plus court (hauteur de
+    la pointe dans le repère tourné)."""
+    np = _np()
+    cuts = [m[3] for m in moves if m[0] != "rapid"]
+    if not cuts or not bodies:
+        return
+    low = float(np.min(cuts)) + stock_radius
+    for rb, above in bodies:
+        if low + above < stock_radius + top - 1e-6:
+            raise UserError("4-axis machining: the tool holder or shank (radius {r:.1f} mm, {a:.1f} mm above the tip) would rub the stock left around the tool, down to {d:.1f} mm from the axis: lengthen the tool stickout, or rough with a bigger tool first",  # noqa: E501
+                            r=rb, a=above, d=low + above)
+
+
+def _fingerprint4(project, rec):
+    """Empreinte de ce dont dépend un parcours 4 axes hors de ses réglages : profil de l'axe A, brut, assemblage
+    (sortie d'outil, porte-outil) et, pour une finition, l'ébauche dont elle part (réglages, outil, empreinte)."""
+    import json
+
+    def one(r):
+        asm = project.library.assembly(r["assembly_id"])
+        holder = project.library.holder(asm.holder_id) if asm.holder_id else None
+        return [r.get("params"), r.get("tool_id"), asm.stickout, holder.to_dict() if holder else None]
+
+    try:
+        bb = project.job.Stock.Shape.BoundBox
+        stock = [round(v, 6) for v in (bb.XMin, bb.XMax, bb.YMin, bb.YMax, bb.ZMin, bb.ZMax)]
+        data = [project.machine.rotary.to_dict(), stock, one(rec)]
+        name = (rec.get("params") or {}).get("from_rough")
+        rrec = project.registry.get(name) if name else None
+        if rrec is not None:
+            data.append(one(rrec))
+        return json.dumps(data, sort_keys=True, default=str)
+    except Exception as exc:  # assemblage disparu... : empreinte introuvable, l'export le dira
+        return "unknown: %s" % exc
+
+
+def export_issues(project):
+    """Erreurs d'export des opérations 4 axes actives : calculées avec un autre axe A, un autre brut, un autre
+    porte-outil ou une autre ébauche que ceux du projet (à recalculer), finition dont l'ébauche est désactivée,
+    absente ou placée après elle."""
+    from .export import _is_active
+
+    if not project.has_job:
+        return []
+    out = []
+    reg = project.registry
+    for op in project.job.Operations.Group:
+        rec = reg.get(op.Name)
+        if not rec or rec.get("kind") not in KINDS4 or not _is_active(op):
+            continue
+        if rec.get("fp4") != _fingerprint4(project, rec):
+            out.append(("error", Msg("4-axis operation {op} was computed for another A axis, stock, tool holder or roughing: recompute it",  # noqa: E501
+                                     op=op.Label)))
+            continue
+        p = rec.get("params") or {}
+        if rec["kind"] == "rotary4_finish" and p.get("from_rough"):
+            try:
+                _rough_of(project, op, p)
+            except UserError as exc:
+                out.append(("error", Msg("{error}", error=str(exc))))
+    return out
 
 
 def json_key(params):

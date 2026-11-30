@@ -387,5 +387,120 @@ class TestRotary4Operations(unittest.TestCase):
         self.assertIn("chuck", str(ctx.exception))
 
 
+class TestReviewFixes(unittest.TestCase):
+    """Relecture Astra : brut intact entre des lignes d'ébauche écartées ou hors de leurs X, corps contre le brut
+    restant, entrée au-dessus du mandrin, marge des zones, hauteur de sécurité, entaille entre deux points
+    calculés, marches verticales à l'avance de plongée, ébauche seule sans surépaisseur, queue étagée."""
+
+    def test_stock_untouched_between_or_beyond_rough_lines(self):
+        from cam2027.project import rotary
+
+        model = _model([_cyl_x(12.0, 0.0, 40.0)])
+        flat, ball = rotary.cutter_from_spec(FLAT), rotary.cutter_from_spec(BALL)
+        # lignes à 12 mm l'une de l'autre au rayon du brut, fraise de 6 : du brut R25 reste entre elles
+        _r, _i, wide = rotary.rough_moves(model, STOCK, flat, 3.0, 12.0, 0.5, 5.0, step_down=12.0,
+                                          x_range=(5.0, 35.0))
+        self.assertEqual(wide.top(), 0.0)
+        _r, _i, st = rotary.rough_moves(model, STOCK, flat, 3.0, 2.0, 0.5, 5.0, step_down=4.0, leave=0.5,
+                                        x_range=(10.0, 30.0))
+        self.assertLess(st.top(), -10.0)
+        self.assertLess(st.top(12.0, 28.0), -10.0)
+        self.assertEqual(st.top(0.0, 40.0), 0.0)  # finition plus large que l'ébauche : brut entier aux bouts
+        moves, _info = rotary.finish_moves(model, STOCK, ball, 3.0, 1.0, 0.5, 5.0, x_range=(0.0, 40.0), start=st,
+                                           tilt=False)
+        self.assertGreaterEqual(min(m[3] for m in moves if m[0] == "rapid"), 0.0)
+
+    def test_rough_without_leave_reaches_the_part(self):
+        from cam2027.project import rotary
+
+        model = _model([_cyl_x(24.0, 0.0, 20.0)])
+        moves, info, _s = rotary.rough_moves(model, STOCK, rotary.cutter_from_spec(FLAT), 3.0, 2.0, 0.5, 5.0,
+                                             step_down=2.0, x_range=(2.0, 18.0))
+        cuts = [m for m in moves if m[0] != "rapid"]
+        self.assertTrue(cuts)
+        self.assertAlmostEqual(min(m[3] for m in cuts), -1.0, delta=0.02)
+
+    def test_no_gouge_between_samples_and_plunge_steps(self):
+        """Échantillon de 2 mm le long de X : avant, la droite entre deux hauteurs entaillait le champignon de
+        0,1 mm ; marches qui descendent : à l'avance de plongée."""
+        from cam2027.project import rotary
+
+        model = _model(_mushroom())
+        ball = rotary.cutter_from_spec(BALL)
+        moves, _i = rotary.finish_moves(model, STOCK, ball, 3.0, 1.0, 2.0, 5.0, x_range=(5.0, 35.0))
+        C = ball_centres(moves, STOCK, 3.0, step=0.05)
+        self.assertGreater(float(_sdf_mushroom(C).min()), 3.0 - 0.01)
+        prev = None
+        for m in moves:
+            if m[0] == "cut" and prev is not None and prev[0] != "rapid":
+                vertical = abs(m[1] - prev[1]) < 1e-12 and abs(m[2] - prev[2]) < 1e-12
+                self.assertFalse(vertical and m[3] < prev[3] - 1e-9, m)
+            prev = m
+        self.assertTrue(any(m[0] == "plunge" for m in moves))
+
+    def test_bodies_against_remaining_stock(self):
+        from cam2027.i18n import UserError
+        from cam2027.project import rotary
+
+        moves = [("rapid", 10.0, 0.0, 5.0), ("plunge", 10.0, 0.0, -17.0), ("cut", 20.0, 0.0, -17.0)]
+        with self.assertRaises(UserError):  # porte-outil R14 à 10 mm de la pointe, pointe à R8, brut R25
+            rotary.check_bodies_clear(moves, [(14.0, 10.0)], STOCK)
+        rotary.check_bodies_clear(moves, [(14.0, 20.0)], STOCK)
+        rotary.check_bodies_clear(moves, [(14.0, 10.0)], STOCK, top=-8.0)  # brut laissé à R17 par l'ébauche
+
+    def test_entry_and_margin_over_the_chuck(self):
+        from cam2027.i18n import UserError
+        from cam2027.project import rotary
+
+        zones = [(-60.0, -10.0, 30.0, "chuck")]
+        moves = [("rapid", 20.0, 0.0, 5.0), ("plunge", 20.0, 0.0, -2.0), ("rapid", 20.0, 0.0, 5.0)]
+        with self.assertRaises(UserError):  # arrivée d'une X inconnue (peut-être au-dessus du mandrin) à R15
+            rotary.check_keepout(moves, zones, 10.0, 3.0)
+        cleared = rotary._clear_entry(moves, zones, 10.0, 5.0)
+        self.assertEqual(cleared[0][3], 30.0 + rotary.KEEPOUT_MARGIN - 10.0)
+        rotary.check_keepout(cleared, zones, 10.0, 3.0)
+        tangent = cleared[:1] + [("rapid", -8.0, 0.0, 20.0)]  # fraise tangente au mandrin (R30) : sans marge
+        with self.assertRaises(UserError):
+            rotary.check_keepout(tangent, zones, 10.0, 3.0)
+
+    def test_stepped_shank_is_a_body(self):
+        from cam2027.project import rotary
+        from cam2027.tools.model import Segment, ToolDefinition
+
+        tool = ToolDefinition("4 mm ball, 12 mm shank", "ballend",
+                              dict(diameter=4, shank_diameter=4, overall_length=60, flute_length=10),
+                              shank_segments=[Segment(4.0, 4.0, 5.0), Segment(12.0, 12.0, 45.0)])
+
+        class Asm(object):
+            stickout = 40.0
+
+        self.assertEqual(rotary.tool_bodies(tool, Asm(), None), [(6.0, 15.0)])
+
+
+class TestRotary4ExportChecks(unittest.TestCase):
+    def test_stale_or_missing_rough_and_safe_height(self):
+        from cam2027.i18n import UserError
+        from cam2027.project import rotary
+
+        proj, lib = _project("V4 checks")
+        self.addCleanup(proj.close)
+        rough, _rrec, finish, _frec = TestRotary4Operations._ops(None, proj, lib)
+
+        def errors():
+            return [str(m) for lvl, m in proj.preview_gcode()[2] if lvl == "error"]
+
+        self.assertEqual(errors(), [])
+        rough.Active = False
+        self.assertTrue(any("must be active" in e for e in errors()), errors())
+        rough.Active = True
+        proj.machine.rotary.chuck_diameter_mm = 90.0  # mandrin changé après le calcul : à recalculer
+        self.assertTrue(any("recompute it" in e for e in errors()), errors())
+        rotary.generate(proj, rough)
+        rotary.generate(proj, finish)
+        self.assertEqual(errors(), [])
+        with self.assertRaises(UserError):
+            rotary.update_operation(proj, finish, safe_margin=-3.0)
+
+
 if __name__ == "__main__":
     unittest.main()
