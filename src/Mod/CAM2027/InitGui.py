@@ -44,8 +44,9 @@ class CAM2027Workbench(FreeCADGui.Workbench):
 
     def Activated(self):
         import FreeCAD
-        from cam2027.gui import panels, prefs, standalone
+        from cam2027.gui import decimalkeys, panels, prefs, standalone
 
+        decimalkeys.install()  # point ou virgule dans toutes les cases de nombre
         if standalone.is_standalone() and not getattr(self.__class__, "_stripped", False):
             standalone.load_gui_modules()
             removed = standalone.strip_workbenches()

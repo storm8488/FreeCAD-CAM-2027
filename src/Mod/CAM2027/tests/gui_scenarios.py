@@ -681,6 +681,35 @@ def scenario_editor(scenario, files):
     pump(0.3)
 
 
+def scenario_decimal_point(scenario):
+    """Rayon du brut rond, interface en français : « 24.5 » et « 24,5 » tapés au clavier donnent 24,5 mm."""
+    from PySide6 import QtTest
+
+    seen = {}
+
+    def stock(page):
+        combo_select(find_combo_with(page, "cylinder"), "cylinder")
+        spin = page.radius
+        spin.setLocale(QtCore.QLocale(QtCore.QLocale.French, QtCore.QLocale.France))
+        for text in ("24.5", "24,5"):
+            spin.setFocus()
+            spin.lineEdit().selectAll()
+            QtTest.QTest.keyClicks(spin, text)
+            spin.interpretText()
+            seen[text] = (spin.value(), spin.text())
+        return False
+
+    driver.texts.append("Decimal")
+    driver.handlers[tr("Stock dimensions")] = stock
+    run_command(scenario, "CAM2027_NewProject")
+    log("  typed in the radius: %s" % seen)
+    for text, (value, shown) in sorted(seen.items()):
+        if abs(value - 24.5) > 1e-9:
+            problem(scenario, "radius typed %r gives %r (%s)" % (text, value, shown))
+    if len(seen) != 2:
+        problem(scenario, "stock dimensions page not reached: %s" % seen)
+
+
 def scenario_machine_and_wrap(scenario, files):
     """Profil machine (axe A renseigné dans le dialogue), brut rond, gravure enroulée, incrustation refusée sans dessin."""
     proj = new_project(scenario, "Rotary")
@@ -936,6 +965,7 @@ def main():
             ("tool-library", lambda: scenario_tool_library("tool-library", tmp)),
             ("editor", lambda: scenario_editor("editor", files)),
             ("machine-wrap", lambda: scenario_machine_and_wrap("machine-wrap", files)),
+            ("decimal-point", lambda: scenario_decimal_point("decimal-point")),
             ("inlay", lambda: scenario_inlay("inlay", files)),
             ("scallop-dome", lambda: scenario_scallop("scallop-dome", tmp)),
             ("projection-dome", lambda: scenario_projection("projection-dome", tmp)),
