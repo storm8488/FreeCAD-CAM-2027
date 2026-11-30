@@ -318,6 +318,8 @@ def apply_display(project):
     """Affiche la face courante seule (sans effet hors interface ou hors recto-verso)."""
     if not FreeCAD.GuiUp or not is_two_sided(project):
         return
+    if project.doc.Name in _display_held:  # simulation ouverte : le panneau Projet refera l'affichage ensuite
+        return
     plan = display_plan(project)
     hidden = _hidden_by_switch.setdefault(project.doc.Name, set())
     for o in plan["part"]:

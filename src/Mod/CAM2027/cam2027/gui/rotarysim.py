@@ -394,6 +394,15 @@ class SimulationPage(Page):
         self.scene = make_scene(view, player) if view is not None else None
         self.hidden = _hide_document(doc) if self.scene is not None else []
         self._held = doc.Name if self.scene is not None and doc is not None else None
+        try:
+            self._build(player, rotary)
+        except Exception:  # page jamais montrée : scène retirée, objets rendus, affichage libéré
+            self.close_simulation()
+            raise
+        self.timer.start()
+
+    def _build(self, player, rotary):
+        """Panneau, horloge et première image (la page est retirée proprement si cela échoue)."""
         self.playing = False
         self.seeking = False  # cible posée par la barre ou « fin » : la lecture la rattrape d'abord
         self.goal = 0.0  # abscisse de lecture visée
@@ -469,7 +478,6 @@ class SimulationPage(Page):
         self._show()
         if self.scene is not None:
             self.scene.fit()
-        self.timer.start()
 
     # -- commandes ------------------------------------------------------------------------------------------------
 
@@ -599,10 +607,11 @@ class SimulationPage(Page):
 
     def close_simulation(self):
         """Arrête l'horloge, retire les nœuds de la vue, rend les objets masqués."""
-        if self._closed:
+        if getattr(self, "_closed", False):  # aussi pour une page dont la construction a échoué
             return
         self._closed = True
-        self.timer.stop()
+        if getattr(self, "timer", None) is not None:
+            self.timer.stop()
         if self.scene is not None:
             self.scene.remove()
         _restore_document(self.doc, self.hidden)

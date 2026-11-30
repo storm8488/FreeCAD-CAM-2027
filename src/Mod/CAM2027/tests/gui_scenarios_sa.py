@@ -7,8 +7,8 @@ par ``gui_scenarios.py``. Chacun ouvre la simulation par « Simulation » (aucun
 - ``sa-two-sided`` : recto-verso (une poche par face) : face A, retournement du brut, face B ;
 - ``sa-indexed`` : barre sur brut rond, poche indexée à A90.
 
-Mesures : ouverture, images/s et plus longue pause en lecture (×100, Max), recul, « Aller à la fin » depuis le début
-(durée, pause) face au contrôle matière (durée), carte finale identique ; captures (``SA_SHOTS`` : dossier).
+Mesures : ouverture, « Aller à la fin » dès l'ouverture (durée, pause) face au contrôle matière (durée), carte finale
+identique, images/s et plus longue pause en lecture (×100, Max, simulation rouverte) ; captures (``SA_SHOTS``).
 Plafonds : images/s ``SA_MIN_FPS`` (20), pause en lecture ``SA_MAX_PAUSE`` (1 s, comme le contrôle matière).
 """
 
@@ -91,7 +91,8 @@ def _shown_objects(proj):
 
 def measure(scenario, proj, tag, flip=False):
     """« Aller à la fin » depuis l'ouverture (durée, pause) face au contrôle matière (durée, carte identique), puis
-    recul au début et lecture ×100 et Max (images/s, pause) ; recto-verso : retournement montré."""
+    lecture ×100 et Max, chacune sur une simulation rouverte (images/s, pause) ; recto-verso : retournement
+    montré."""
     import numpy as np
     from cam2027.gui.rotarysim import SPEEDS
 
@@ -125,26 +126,39 @@ def measure(scenario, proj, tag, flip=False):
         scenario, t_check, t_end / max(t_check, 1e-9), same, rep.get("gouge_max", 0.0)))
     if not same:
         G.problem(scenario, "final map differs from the material check")
-    page.slider.setValue(0)  # recul au début
-    t0 = time.time()
-    while page.seeking and time.time() - t0 < 60:
-        rs._loop(0.1)
-    G.log("  SA %s: back to the start in %.2f s (%d / %d)" % (scenario, time.time() - t0, p.done, p.count))
+    from cam2027.gui import shell
+
+    gaps.timer.stop()
+    shell.inspector().close_page()
+    G.pump(0.3)
+    # lecture : chaque vitesse sur une simulation rouverte (aucun instantané de la fin déjà calculée), mesurée
+    # tant que la lecture dure
     for k, (label, seconds) in enumerate((("x100", 6.0), ("Max", 6.0))):
-        fps, pause, swept = rs._play(page, seconds, [s[0] for s in SPEEDS].index(label), gaps)
-        G.log("  SA %s: %s %.1f images/s, longest pause %.2f s, %d steps, at %.1f %%" % (
-            scenario, label, fps, pause, swept, 100.0 * page.shown / max(p.length, 1e-9)))
+        page, gaps = _open(scenario, proj)
+        if page is None:
+            return
+        p = page.player
+        page.speed.setCurrentIndex([s[0] for s in SPEEDS].index(label))
+        page.play_button.click()
+        gaps.reset()
+        before, frames0, t0 = p.done, page.ticks, time.time()
+        while page.playing and time.time() - t0 < seconds:
+            rs._loop(0.05)
+        dt = time.time() - t0
+        fps, pause, swept = (page.ticks - frames0) / dt, gaps.worst, p.done - before
+        G.log("  SA %s: %s %.1f images/s over %.1f s, longest pause %.2f s, %d steps, at %.1f %%" % (
+            scenario, label, fps, dt, pause, swept, 100.0 * page.shown / max(p.length, 1e-9)))
         if fps < MIN_FPS:
             G.problem(scenario, "%s: %.1f images/s (< %.0f)" % (label, fps, MIN_FPS))
         if pause > MAX_PAUSE:
             G.problem(scenario, "%s: interface paused %.2f s (> %.2f)" % (label, pause, MAX_PAUSE))
         _shot("%s-%02d-%s" % (tag, k + 3, label.lower()))
-        if label == "x100" and page.playing:
+        if page.playing:
             page.play_button.click()
-            page.slider.setValue(0)
-            rs._loop(0.5)
-    if page.playing:
-        page.play_button.click()
+        gaps.timer.stop()
+        if not flip or label != "Max":
+            shell.inspector().close_page()
+            G.pump(0.3)
     if flip:  # recto-verso : face A usinée, au milieu du retournement, puis juste après
         s = p.ops[p.flip_op][2]
         for name, d in (("side-a", p.distance[s - 1]), ("flip", 0.5 * (p.distance[s - 1] + p.distance[s])),
@@ -163,11 +177,8 @@ def measure(scenario, proj, tag, flip=False):
             if _shown_objects(proj):
                 G.problem(scenario, "document objects shown during the simulation (%s)" % name)
             _shot("%s-%s" % (tag, name))
-    gaps.timer.stop()
-    from cam2027.gui import shell
-
-    shell.inspector().close_page()
-    G.pump(0.3)
+        shell.inspector().close_page()
+        G.pump(0.3)
 
 
 def _new(name, shape, stock=None, two_sided=None):

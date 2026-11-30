@@ -331,6 +331,12 @@ def _rotary_project(name, indexed):
     return proj
 
 
+def _app_ok():
+    from tests.test_rot_sim_play import _app as app
+
+    return app()
+
+
 class TestSimulateCommand(_Plate, unittest.TestCase):
     """La commande Simulation ouvre directement la vue de Fraiz, sans message, pour chaque type de job."""
 
@@ -377,6 +383,53 @@ class TestSimulateCommand(_Plate, unittest.TestCase):
         rotarysim._restore_document(proj.doc, seen)
         twosided.sync_display(proj)
         self.assertEqual(calls, [proj])
+
+    def test_side_switch_does_not_show_objects_during_simulation(self):
+        """Relecture Astra 2 : un clic sur une face (``apply_display``) pendant la simulation ne remontre rien."""
+        from cam2027.gui import rotarysim
+        from cam2027.project import twosided
+
+        proj = self._project("Sim side switch", two_sided=True)
+        calls = []
+        saved = (FreeCAD.GuiUp, twosided.display_plan)
+        self.addCleanup(lambda: (setattr(FreeCAD, "GuiUp", saved[0]), setattr(twosided, "display_plan", saved[1])))
+        FreeCAD.GuiUp = True
+        twosided.display_plan = lambda p: calls.append(p) or {"part": [], "show": [], "hide": []}
+        seen = rotarysim._hide_document(proj.doc)
+        twosided.apply_display(proj)
+        self.assertEqual(calls, [])
+        rotarysim._restore_document(proj.doc, seen)
+        twosided.apply_display(proj)
+        self.assertEqual(calls, [proj])
+
+    @unittest.skipIf(_app_ok() is None, "no offscreen Qt application in FreeCADCmd")
+    def test_page_failure_releases_everything(self):
+        """Relecture Astra 2 : une erreur pendant la construction de la page retire la scène et rend l'affichage
+        (plus de suspension de ``sync_display``)."""
+        from pivy import coin
+        from cam2027.gui import rotarysim
+        from cam2027.project import twosided
+
+        proj = self._project("Sim page failure", two_sided=True)
+
+        class View(object):
+            graph = coin.SoSeparator()
+
+            def getSceneGraph(self):
+                return self.graph
+
+        p, _ops = TestZMapPlayer.player(self)
+        saved = rotarysim.SimulationPage._show
+        self.addCleanup(setattr, rotarysim.SimulationPage, "_show", saved)
+
+        def broken(self, lazy=False):
+            raise RuntimeError("test")
+        rotarysim.SimulationPage._show = broken
+        view = View()
+        with self.assertRaises(RuntimeError):
+            rotarysim.SimulationPage(p, view, proj.doc)
+        self.assertEqual(view.graph.getNumChildren(), 0)
+        self.assertNotIn(proj.doc.Name, twosided._display_held)
 
     def test_no_freecad_simulator_left(self):
         from cam2027.gui import commands
