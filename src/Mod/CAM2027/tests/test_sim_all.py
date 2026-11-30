@@ -395,6 +395,17 @@ class TestSimulateCommand(_Plate, unittest.TestCase):
             self.assertEqual(player.done, player.count)
             self.assertTrue(page.where.text())
 
+    def test_two_sided_with_empty_current_side(self):
+        """Relecture Astra : recto-verso dont la face courante (B) est vide : la simulation s'ouvre quand même (face A
+        puis retournement), sans « aucune opération »."""
+        from cam2027.project import twosided
+
+        proj = self._project("Sim empty side B", two_sided=True)
+        self._pocket_a(proj)
+        twosided.set_side(proj, "B")
+        self.assertFalse(proj.operations())
+        self._simulate(proj)
+
 
 def _app():
     from tests.test_rot_sim_play import _app as app
@@ -431,6 +442,43 @@ class TestZMapScene(unittest.TestCase):
         x, y, zt = scene.tool_at.translation.getValue().getValue()
         self.assertAlmostEqual(x, p.pose(p.length * 0.5)[0][0], places=4)
         scene.remove()
+
+    def test_one_cell_wide_block_and_outward_faces(self):
+        """Relecture Astra : carte d'une seule colonne (ou rangée) : le bloc garde la largeur du brut ; côtés et
+        dessous tournés vers l'extérieur (comme le dessus)."""
+        import numpy as np
+        from cam2027.gui import rotarysim
+        from cam2027.project import sim, sim_play
+
+        for x1, y1 in ((0.5, 10.0), (10.0, 0.5), (0.5, 0.5), (10.0, 6.0)):
+            z = sim.ZMap(0.0, 0.0, x1, y1, 10.0, 0.5)
+            p = sim_play.ZMapPlayer(z, [], floor=0.0)
+            scene = rotarysim.make_scene(None, p)
+            block = scene.blocks[0]
+            pts = np.array(block.coords.point.getValues())
+            self.assertAlmostEqual(pts[:, 0].min(), 0.0)
+            self.assertAlmostEqual(pts[:, 0].max(), x1)
+            self.assertAlmostEqual(pts[:, 1].min(), 0.0)
+            self.assertAlmostEqual(pts[:, 1].max(), y1)
+            centre = np.array([x1 / 2.0, y1 / 2.0, 5.0])
+            idx = list(block.sides.coordIndex.getValues())
+            faces, cur = [], []
+            for k in idx:
+                if k < 0:
+                    faces.append(cur)
+                    cur = []
+                else:
+                    cur.append(k)
+            for f in faces:
+                q = pts[f]
+                n = np.zeros(3)
+                for a in range(len(q)):  # normale de Newell (sens des sommets)
+                    b = q[(a + 1) % len(q)]
+                    n += np.cross(q[a], b)
+                if np.linalg.norm(n) < 1e-12:
+                    continue
+                self.assertGreater(float(np.dot(n, q.mean(axis=0) - centre)), 0.0, (x1, y1, f))
+            scene.remove()
 
 
 if __name__ == "__main__":

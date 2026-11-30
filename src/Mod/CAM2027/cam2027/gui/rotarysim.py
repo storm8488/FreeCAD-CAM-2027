@@ -239,6 +239,10 @@ class _Block(object):
         mx, my = -(-nx // self.fx), -(-ny // self.fy)
         xs = np.array([zmap.xs[i * self.fx:(i + 1) * self.fx].mean() for i in range(mx)])
         ys = np.array([zmap.ys[j * self.fy:(j + 1) * self.fy].mean() for j in range(my)])
+        # une seule colonne (ou rangée) affichée : deux sommets, aux deux bords du brut, de même hauteur
+        self.rx, self.ry = (2 if mx == 1 else 1), (2 if my == 1 else 1)
+        xs, ys = np.repeat(xs, self.rx), np.repeat(ys, self.ry)
+        mx, my = len(xs), len(ys)
         xs[0], xs[-1] = zmap.x0, zmap.x0 + nx * zmap.res  # bords réels du brut
         ys[0], ys[-1] = zmap.y0, zmap.y0 + ny * zmap.res
         self.xs, self.ys = xs, ys
@@ -262,18 +266,20 @@ class _Block(object):
         n = len(ring)
         for k in range(n):
             k1 = (k + 1) % n
-            idx += [top[k], base + k, base + k1, top[k1], -1]
-        corners = [base + ring.index(c) for c in ((0, 0), (mx - 1, 0), (mx - 1, my - 1), (0, my - 1))]
+            idx += [top[k1], base + k1, base + k, top[k], -1]  # normales vers l'extérieur, comme le dessus
+        corners = [base + ring.index(c) for c in ((0, 0), (0, my - 1), (mx - 1, my - 1), (mx - 1, 0))]
         idx += corners + [-1]
-        sides = coin.SoIndexedFaceSet()
-        sides.coordIndex.setValues(0, len(idx), idx)
-        self.node.addChild(sides)
+        self.sides = coin.SoIndexedFaceSet()
+        self.sides.coordIndex.setValues(0, len(idx), idx)
+        self.node.addChild(self.sides)
         self.refresh()
 
     def refresh(self):
         """Réécrit les rangées (X) dont la hauteur affichée a changé ; retourne leur nombre."""
         np = _np()
         new = _block_min(self.heights(), self.fx, self.fy)
+        if self.rx > 1 or self.ry > 1:
+            new = np.repeat(np.repeat(new, self.rx, axis=0), self.ry, axis=1)
         rows = np.nonzero(np.any(new != self.shown, axis=1))[0]
         if not len(rows):
             return 0
@@ -654,10 +660,10 @@ def open_simulation(proj, rotary=False):
     import FreeCADGui
 
     from .commands import busy, _warn
-    from ..project import sim_play, sim_rotary_play
+    from ..project import sim_play, sim_rotary_play, twosided
     from . import shell
 
-    if not proj.has_job or not proj.operations():
+    if not proj.has_job or not twosided.all_operations(proj):  # recto-verso : les deux faces
         _warn(tr("No operation to simulate."))
         return None
     current = shell.inspector().page

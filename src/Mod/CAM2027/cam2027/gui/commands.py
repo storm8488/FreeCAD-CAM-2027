@@ -824,7 +824,9 @@ class Simulate(_Base):
         proj = _need_project()
         if proj is None:
             return
-        if not proj.has_job or not proj.operations():
+        from ..project import twosided
+
+        if not proj.has_job or not twosided.all_operations(proj):  # recto-verso : les deux faces
             _warn(tr("No operation to simulate."))
             return
         # simulation animée de Fraiz pour tous les jobs (le simulateur de FreeCAD ignore A, part d'un brut plein en
