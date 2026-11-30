@@ -1283,8 +1283,9 @@ class Project(object):
         base = dressupmod.base_operation(obj)
         rec = self.registry.get(base.Name)
         state = opsmod.compute_state(obj, base, rec)
-        if rec and state in ("computed", "warning") and wrapmod.is_wrap_op(base) and wrapmod.is_stale(self, rec):
-            return "stale"  # dessin ou brut changés depuis le calcul (le dessin n'est pas une dépendance FreeCAD)
+        if rec and state in ("computed", "warning") and wrapmod.is_wrap_op(base) and (
+                wrapmod.is_stale(self, rec) or _rotary().is_stale4(self, rec)):
+            return "stale"  # dessin, brut, axe A ou ébauche changés depuis le calcul (pas des dépendances FreeCAD)
         return state
 
     def update_operation(self, op, params):
@@ -1658,6 +1659,12 @@ class Project(object):
 
     def close(self):
         FreeCAD.closeDocument(self.doc.Name)
+
+
+def _rotary():
+    from . import rotary
+
+    return rotary
 
 
 def rotary4_issues(project):
