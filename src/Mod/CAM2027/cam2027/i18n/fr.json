@@ -2228,5 +2228,9 @@
   "4-axis finishing {op}: its roughing {name} must be active and come before it in the program": "Finition 4 axes {op} : son ébauche {name} doit être active et passer avant elle dans le programme",
   "4-axis machining: the safe height must be above the stock (positive)": "Usinage 4 axes : la hauteur de sécurité doit être au-dessus du brut (positive)",
   "4-axis machining: the tool holder or shank (radius {r:.1f} mm, {a:.1f} mm above the tip) would rub the stock left around the tool, down to {d:.1f} mm from the axis: lengthen the tool stickout, or rough with a bigger tool first": "Usinage 4 axes : le porte-outil ou la queue (rayon {r:.1f} mm, à {a:.1f} mm au-dessus de la pointe) frotterait le brut laissé autour de la fraise, jusqu'à {d:.1f} mm de l'axe : sortez davantage l'outil, ou ébauchez d'abord avec une fraise plus grosse",
-  "4-axis operation {op} was computed for another A axis, stock, tool holder or roughing: recompute it": "L'opération 4 axes {op} a été calculée pour un autre axe A, un autre brut, un autre porte-outil ou une autre ébauche : recalculez-la"
+  "4-axis operation {op} was computed for another A axis, stock, tool holder or roughing: recompute it": "L'opération 4 axes {op} a été calculée pour un autre axe A, un autre brut, un autre porte-outil ou une autre ébauche : recalculez-la",
+  "Stock left under overhangs: max {m} mm (at X {x} Y {y}), {n} cells": "Matière laissée sous les surplombs : max {m} mm (à X {x} Y {y}), {n} cellules",
+  "Stock left under overhangs": "Matière sous les surplombs",
+  "max {m} mm (at X {x} Y {y}), {n} cells": "max {m} mm (à X {x} Y {y}), {n} cellules",
+  "hollows of the part under an overhang": "creux de la pièce sous un surplomb"
 }
