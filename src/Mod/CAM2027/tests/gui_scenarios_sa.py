@@ -148,7 +148,7 @@ def measure(scenario, proj, tag, flip=False):
         fps, pause, swept = (page.ticks - frames0) / dt, gaps.worst, p.done - before
         G.log("  SA %s: %s %.1f images/s over %.1f s, longest pause %.2f s, %d steps, at %.1f %%" % (
             scenario, label, fps, dt, pause, swept, 100.0 * page.shown / max(p.length, 1e-9)))
-        if fps < MIN_FPS:
+        if fps < MIN_FPS and dt >= 2.0:  # lecture finie plus tôt : trop peu d'images pour juger
             G.problem(scenario, "%s: %.1f images/s (< %.0f)" % (label, fps, MIN_FPS))
         if pause > MAX_PAUSE:
             G.problem(scenario, "%s: interface paused %.2f s (> %.2f)" % (label, pause, MAX_PAUSE))

@@ -489,6 +489,51 @@ def _app():
 
 
 @unittest.skipIf(_app() is None, "no offscreen Qt application in FreeCADCmd")
+class TestMaxRedraw(unittest.TestCase):
+    def test_max_speed_redraws_the_stock_less_often(self):
+        """Écran 3 : à « Max », le brut n'est redessiné qu'au plus toutes les ``MAX_REDRAW_S`` secondes (et à la fin) :
+        images/s tenues sur une grande carte ; aux autres vitesses, à chaque image où la carte change."""
+        from cam2027.gui import rotarysim
+
+        p, _ops = TestZMapPlayer.player(self)
+        page = rotarysim.SimulationPage(p, view=None)
+        self.addCleanup(page.close_simulation)
+        redraws = []
+
+        class Scene(object):
+            def place(self, *a):
+                pass
+
+            def refresh_stock(self):
+                redraws.append(p.done)
+
+            def remove(self):
+                pass
+
+        page.scene = Scene()
+        saved = rotarysim.MAX_REDRAW_S
+        rotarysim.MAX_REDRAW_S = 1000.0
+        self.addCleanup(setattr, rotarysim, "MAX_REDRAW_S", saved)
+        real = p.advance
+        p.advance = lambda target, budget=None, **kw: real(min(target, p.done + 1), budget, **kw)
+        page.speed.setCurrentIndex(page.speed.count() - 1)  # Max
+        page.play_button.click()
+        page._drawn = __import__("time").perf_counter()
+        for _ in range(p.count + 5):
+            page.tick()
+        self.assertEqual(p.done, p.count)
+        self.assertLessEqual(len(redraws), 2)
+        self.assertEqual(redraws[-1], p.count)  # la fin est montrée
+        del redraws[:]
+        page.speed.setCurrentIndex(2)  # ×100 : chaque image
+        page.play_button.click()  # relance du début
+        for _ in range(10):
+            page.last -= 0.25  # images de 0,25 s : la lecture avance à chaque image
+            page.tick()
+        self.assertGreaterEqual(len(redraws), 5)
+
+
+@unittest.skipIf(_app() is None, "no offscreen Qt application in FreeCADCmd")
 class TestZMapScene(unittest.TestCase):
     def test_rows_follow_the_map(self):
         """Vue 3 axes (Coin, sans fenêtre) : dessus du bloc = minimum par blocs de la carte (plafond de sommets),

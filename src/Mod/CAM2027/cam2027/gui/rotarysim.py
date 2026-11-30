@@ -32,6 +32,9 @@ BUDGET = 0.030
 #: du brut n'est redessinée qu'au plus toutes les ``REDRAW_S`` secondes, et à la fin
 END_BUDGET = 0.6
 REDRAW_S = 1.0
+#: lecture « Max » : brut redessiné au plus toutes les ``MAX_REDRAW_S`` secondes (le redessin d'une grande carte à
+#: chaque image faisait tomber les images/s sous 20)
+MAX_REDRAW_S = 0.2
 TICK_MS = 15
 SLIDER_STEPS = 1000
 
@@ -556,7 +559,8 @@ class SimulationPage(Page):
         if self.playing and not self.seeking and self.shown >= p.length:
             self.playing = False
             self.play_button.setText(tr("Play"))
-        self._show(lazy=to_end)
+        fast = self.playing and not self.seeking and speed is None  # lecture « Max »
+        self._show(lazy=to_end or fast, every=REDRAW_S if to_end else MAX_REDRAW_S)
         spent = time.perf_counter() - now
         self.worst = max(self.worst, spent)
         self.frames.append(now)
@@ -566,8 +570,8 @@ class SimulationPage(Page):
         f = self.frames
         return (len(f) - 1) / (f[-1] - f[0]) if len(f) > 1 and f[-1] > f[0] else 0.0
 
-    def _show(self, lazy=False):
-        """Vue et panneau ; ``lazy`` : brut redessiné au plus toutes les ``REDRAW_S`` secondes (et à la fin)."""
+    def _show(self, lazy=False, every=REDRAW_S):
+        """Vue et panneau ; ``lazy`` : brut redessiné au plus toutes les ``every`` secondes (et à la fin)."""
         p = self.player
         if not p.count:
             self.where.setText(tr("No operation to simulate."))
@@ -578,7 +582,7 @@ class SimulationPage(Page):
         if self.scene is not None:
             self.scene.place(pose, profile if profile is not None else self._last_profile(i), bool(p.rapid[i]))
             now = time.perf_counter()
-            due = not lazy or p.done >= p.count or now - self._drawn >= REDRAW_S
+            due = not lazy or p.done >= p.count or now - self._drawn >= every
             if due and self._stock_at != (p.done, p.seeks):
                 self._stock_at = (p.done, p.seeks)
                 self._drawn = now
