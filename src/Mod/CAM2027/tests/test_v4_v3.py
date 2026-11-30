@@ -230,6 +230,22 @@ class TestAstraReview(unittest.TestCase):
         proj.library.tool(rrec["tool_id"]).geometry.diameter = 4.0
         self.assertEqual(proj.operation_state(finish), "stale")
 
+    def test_fingerprint_independent_of_the_stock_display(self):
+        """Brut rond triangulé (affiché dans l'interface : sa boîte englobante se resserre, R 24,5 -> 24,48) :
+        l'empreinte des opérations 4 axes ne change pas (sinon « à recalculer » et export refusé après une
+        réouverture ; vu sur la figurine)."""
+        from cam2027.project import rotary
+
+        proj, lib = _project("V3 fp")
+        self.addCleanup(proj.close)
+        flat = lib.search("6 mm flat end mill")[0]
+        rough, rec = rotary.add_operation(proj, "rotary4_rough", "Rough", lib.assemblies_for_tool(flat.id)[0].id,
+                                          flat.presets[0].id, params={"stepover": 3.0, "sample": 1.0,
+                                                                      "step_down": 4.0})
+        before = rotary._fingerprint4(proj, rec)
+        proj.job.Stock.Shape.tessellate(1.0)
+        self.assertEqual(rotary._fingerprint4(proj, rec), before)
+
     def test_links_above_the_crest_between_flat_cuts(self):
         """Fraise plate Ø32, 8 lignes : la liaison angulaire passe au-dessus de la crête laissée entre les deux
         plans de coupe du niveau précédent (rayon du plan / cos(π / 8)), pas seulement au-dessus du plan."""

@@ -1664,8 +1664,14 @@ def _fingerprint4(project, rec):
                 cutter_spec(project.library.tool(r["tool_id"]))[0]]
 
     try:
-        bb = project.job.Stock.Shape.BoundBox
-        stock = [round(v, 6) for v in (bb.XMin, bb.XMax, bb.YMin, bb.YMax, bb.ZMin, bb.ZMax)]
+        # brut rond : ses propriétés (rayon, longueur, placement), pas sa boîte englobante, qui change avec la
+        # triangulation de l'affichage (R 24,5 : 24,4837 dans l'interface, 24,5 rouvert sans) : toute opération 4
+        # axes aurait été « à recalculer » après une réouverture
+        st = project.job.Stock
+        pl = st.Placement
+        height = getattr(st, "Height", 0.0)
+        stock = [round(float(v), 6) for v in (wrapmod.radius_of_stock(project.job), getattr(height, "Value", height),
+                                              pl.Base.x, pl.Base.y, pl.Base.z) + tuple(pl.Rotation.Q)]
         data = [GEN4, project.machine.rotary.to_dict(), stock, one(rec)]
         name = (rec.get("params") or {}).get("from_rough")
         rrec = project.registry.get(name) if name else None
