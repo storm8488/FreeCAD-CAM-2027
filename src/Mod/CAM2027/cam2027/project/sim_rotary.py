@@ -150,13 +150,16 @@ class RadialStock(object):
         self.part_top = np.asarray(part, dtype=float)
         self.deep_part = np.full(self.r.shape, np.inf)
         self.under = np.zeros(self.r.shape)
-        self.under_lo = np.full(self.r.shape, np.nan)  # bas du morceau de pièce enlevé qui donne ``under``
+        # bas et haut des morceaux de pièce enlevés qui donnent ``under`` (enveloppe : ``_note_under``)
+        self.under_lo = np.full(self.r.shape, np.nan)
+        self.under_hi = np.full(self.r.shape, np.nan)
         if inner is not None and len(inner[0]):
             self.inner_lo = np.where(np.isfinite(inner[0]), inner[0], 0.0).astype(float)
             self.inner_hi = np.asarray(inner[1], dtype=float)
             self.deep_inner = np.full(self.inner_hi.shape, np.inf)
             self.under_inner = np.zeros(self.inner_hi.shape)
             self.under_inner_lo = np.full(self.inner_hi.shape, np.nan)
+            self.under_inner_hi = np.full(self.inner_hi.shape, np.nan)
 
     def reserve_holes(self):
         """Couches des creux (``HOLES`` par cellule), vides."""
@@ -519,27 +522,30 @@ class RadialStock(object):
         if self.floor is not None:  # dans l'intervalle plein extérieur de la pièce seulement
             pflat, uflat = self.deep_part.reshape(-1), self.under.reshape(-1)
             pflat[cells] = np.minimum(pflat[cells], np.minimum.reduceat(sp[order], starts))
-            self._note_under(uflat, self.under_lo.reshape(-1), cells, starts, first, sb_s, pen[order])
+            self._note_under(uflat, self.under_lo.reshape(-1), self.under_hi.reshape(-1), cells, starts, first, sb_s,
+                             pen[order])
             for k in range(spi.shape[1]):
                 dk, uk = self.deep_inner[k].reshape(-1), self.under_inner[k].reshape(-1)
                 dk[cells] = np.minimum(dk[cells], np.minimum.reduceat(spi[order, k], starts))
-                self._note_under(uk, self.under_inner_lo[k].reshape(-1), cells, starts, first, sb_s, peni[order, k])
+                self._note_under(uk, self.under_inner_lo[k].reshape(-1), self.under_inner_hi[k].reshape(-1), cells,
+                                 starts, first, sb_s, peni[order, k])
         rflat[cells] = np.minimum(rflat[cells], np.minimum.reduceat(np.where(conn, smin_s, np.inf), starts))
         self._dig(cells, cell_s, smin_s, sb_s)
 
     @staticmethod
-    def _note_under(uflat, loflat, cells, starts, first, sb_s, pen_s):
-        """``under`` (maximum des ``pen``) et, pour ``_normal_gouge``, le bas du morceau de pièce enlevé par l'entrée
-        qui le donne (sortie - pen)."""
+    def _note_under(uflat, loflat, hiflat, cells, starts, first, sb_s, pen_s):
+        """``under`` (maximum des ``pen``) et, pour ``_normal_gouge``, l'enveloppe ``[bas, haut]`` des morceaux de
+        pièce enlevés (``[sortie - pen, sortie]``) : tous, pas seulement le plus long (un morceau plus court peut être
+        plus loin de la surface quand le plus long rase un flanc presque parallèle au rayon). L'enveloppe majore la
+        distance de chaque morceau ; la mesure reste bornée par ``under``."""
         np = _np()
-        gmax = np.maximum.reduceat(pen_s, starts)
-        grow = gmax > uflat[cells]
-        if grow.any():
-            grp = np.cumsum(first) - 1
-            best = np.nonzero((pen_s == gmax[grp]) & grow[grp])[0]
-            g, pos = np.unique(grp[best], return_index=True)
-            loflat[cells[g]] = sb_s[best[pos]] - pen_s[best[pos]]
-        uflat[cells] = np.maximum(uflat[cells], gmax)
+        cut = pen_s > 0.0
+        lo = np.minimum.reduceat(np.where(cut, sb_s - pen_s, np.inf), starts)
+        hi = np.maximum.reduceat(np.where(cut, sb_s, -np.inf), starts)
+        got = hi > -np.inf
+        loflat[cells] = np.where(got, np.fmin(loflat[cells], lo), loflat[cells])
+        hiflat[cells] = np.where(got, np.fmax(hiflat[cells], hi), hiflat[cells])
+        uflat[cells] = np.maximum(uflat[cells], np.maximum.reduceat(pen_s, starts))
 
     def _buried_hits(self, cand, starts, first, cell_s, sb_s, smin_s, tolerance, rapid_s):
         """Rapides qui ne ressortent pas (indices ``cand`` des entrées triées par cellule) : True si la matière
@@ -1000,10 +1006,10 @@ class RadialStock(object):
         # parts de l'entaille et morceau du rayon enlevé dans la pièce pour chacune (bas, haut ; NaN : inconnu)
         # plancher et dessus de l'intervalle de la pièce qui contient le morceau (bornes de la distance à la surface)
         nan = np.full(part.shape, np.nan)
-        parts = [(gouge, deep, np.where(on_part, part, np.nan), nan, part)]
+        # et rayon de la pièce montré (``gouge_at``) si cette part donne l'entaille
+        parts = [(gouge, deep, np.where(on_part, part, np.nan), nan, part, low)]
         if self.under is not None:  # fraise sous la pièce ou dedans : matière de la pièce enlevée sur le rayon
-            parts.append((np.where(on_part, self.under, -np.inf), self.under_lo, self.under_lo + self.under,
-                          self.floor, part))
+            parts.append((np.where(on_part, self.under, -np.inf), self.under_lo, self.under_hi, self.floor, part, low))
             gouge = np.where(on_part, np.maximum(gouge, self.under), -np.inf)
         where = low  # rayon de la pièce montré pour chaque cellule
         if self.inner_hi is not None:
@@ -1022,14 +1028,13 @@ class RadialStock(object):
                     gk = np.where(np.isfinite(top), np.maximum(lowk - self.deep_inner[k], self.under_inner[k]),
                                   -np.inf)
                     parts.append((np.where(np.isfinite(top), lowk - self.deep_inner[k], -np.inf),
-                                  self.deep_inner[k], top, nan, top))
-                    lo_u = self.under_inner_lo[k]
-                    parts.append((np.where(np.isfinite(top), self.under_inner[k], -np.inf), lo_u,
-                                  lo_u + self.under_inner[k], fl, top))
+                                  self.deep_inner[k], top, nan, top, lowk))
+                    parts.append((np.where(np.isfinite(top), self.under_inner[k], -np.inf), self.under_inner_lo[k],
+                                  self.under_inner_hi[k], fl, top, lowk))
                 where = np.where(gk > gouge, lowk, where)
                 gouge = np.maximum(gouge, gk)
         if triangles is not None and np.max(gouge) > tolerance:
-            gouge = self._normal_gouge(gouge, parts, triangles, tolerance)
+            gouge, where = self._normal_gouge(gouge, parts, triangles, tolerance, where)
         gmax = float(np.max(gouge))
         if gmax > tolerance:
             i, j = np.unravel_index(int(np.argmax(gouge)), gouge.shape)
@@ -1053,7 +1058,7 @@ class RadialStock(object):
         self.gouge = gouge
         return report
 
-    def _normal_gouge(self, gouge, parts, triangles, tolerance):
+    def _normal_gouge(self, gouge, parts, triangles, tolerance, where):
         """Entaille des cellules au-delà de ``tolerance`` mesurée perpendiculairement à la pièce : la plus grande
         distance à la surface (triangles exacts) des points du morceau de rayon enlevé dans la pièce, au lieu de sa
         longueur le long du rayon. Le long du rayon, une surface prise de biais (flanc attaqué par une reprise
@@ -1062,16 +1067,18 @@ class RadialStock(object):
         demi-pas (elle varie de 1 mm au plus par mm) ; jamais plus que la mesure le long du rayon (un point du
         morceau est à moins de cette longueur de la surface). Morceau inconnu : mesure le long du rayon gardée.
         ``triangles`` : ``(A, B, C, (cy, cz))``, triangles de la pièce et centre de l'axe A. Au-delà de
-        ``NORMAL_MAX_CELLS`` cellules : mesure le long du rayon (plus grande, côté sûr)."""
+        ``NORMAL_MAX_CELLS`` cellules : mesure le long du rayon (plus grande, côté sûr). Retourne aussi ``where``
+        (rayon de la pièce montré), celui de la part (6e élément) qui donne l'entaille de chaque cellule."""
         np = _np()
         A, B, C, (cy, cz) = triangles
         flagged = np.argwhere(gouge > tolerance)
         if not len(A) or not len(flagged) or len(flagged) > NORMAL_MAX_CELLS:
-            return gouge
-        out = gouge.copy()
+            return gouge, where
+        out, where = gouge.copy(), where.copy()
         fi, fj = flagged[:, 0], flagged[:, 1]
         new = np.full(len(flagged), -np.inf)
-        for value, lo, hi, fl, tp in parts:
+        at = where[fi, fj]
+        for value, lo, hi, fl, tp, shown in parts:
             v = value[fi, fj]
             a, b, f0, f1 = lo[fi, fj], hi[fi, fj], fl[fi, fj], tp[fi, fj]
             known = np.isfinite(a) & np.isfinite(b) & np.isfinite(f1) & (b >= a) & (v > tolerance)
@@ -1080,9 +1087,12 @@ class RadialStock(object):
                 k = np.nonzero(known)[0]
                 depth = self._depth_along(fi[k], fj[k], a[k], b[k], f0[k], f1[k], A, B, C, cy, cz)
                 exact[k] = np.minimum(v[k], depth)
-            new = np.maximum(new, np.where(np.isfinite(v), exact, -np.inf))
+            exact = np.where(np.isfinite(v), exact, -np.inf)
+            at = np.where(exact > new, shown[fi, fj], at)
+            new = np.maximum(new, exact)
         out[fi, fj] = new
-        return out
+        where[fi, fj] = at
+        return out, where
 
     def _depth_along(self, ii, jj, a, b, floor, top, A, B, C, cy, cz):
         """Plus grande distance aux triangles des points du rayon de chaque cellule ``(ii, jj)`` entre ``a`` et
