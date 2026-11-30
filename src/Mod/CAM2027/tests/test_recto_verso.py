@@ -303,23 +303,9 @@ class TestRectoVerso(unittest.TestCase):
         self.assertAlmostEqual(mesh.Mesh.BoundBox.ZMin, -30.0, places=3)
 
 
-def tessellated_mesh(shape):
-    """Maillage des triangles que le simulateur de FreeCAD tire de ``shape`` (chaque face à part, précision 1
-    comme ``DlgCAMSimulator::GetMeshData``) et nombre de sommets qu'il lui donne."""
-    import Mesh
-
-    pts, count = [], 0
-    for f in shape.Faces:
-        p, facets = f.tessellate(1)
-        count += len(p)
-        for i, j, k in facets:
-            pts += [p[i], p[j], p[k]]
-    return Mesh.Mesh([tuple(v) for v in pts]), count
-
-
 class TestSideBSimStock(unittest.TestCase):
-    """Le simulateur de FreeCAD part, pour la face B, du brut laissé par la face A (retourné), plus d'un brut
-    plein : plaque 80 x 60 x 10 avec une poche ronde R12 x 3 en face A à X 25 Y 30, retournée autour de Y."""
+    """La simulation de la face B part du brut laissé par la face A (retourné), plus d'un brut plein : plaque
+    80 x 60 x 10 avec une poche ronde R12 x 3 en face A à X 25 Y 30, retournée autour de Y."""
 
     @classmethod
     def setUpClass(cls):
@@ -341,14 +327,12 @@ class TestSideBSimStock(unittest.TestCase):
 
     def test_side_b_starts_from_side_a_stock(self):
         import math
+        import numpy as np
+        from cam2027.project import sim_play
         from tests.test_nuit_s3 import POCKET_A, planar_face_at
 
         proj, lib = self._project("RV sim stock")
         sb = proj.stock_bounds()
-        box = sb["length"] * sb["width"] * sb["height"]
-        # face A sans opération : le brut plein est le bon
-        res = twosided.side_b_sim_stock(proj)
-        self.assertAlmostEqual(res["shape"].Volume, box, delta=1e-6 * box)
         endmill = lib.search("6 mm flat end mill")[0]
         asm = lib.assemblies_for_tool(endmill.id)[0]
         clone_a = twosided.jobs(proj)["A"].Model.Group[0]
@@ -358,46 +342,26 @@ class TestSideBSimStock(unittest.TestCase):
                                    "ClearingPattern": "Offset"})
         proj.compute()
         twosided.set_side(proj, "B")
-        res = twosided.side_b_sim_stock(proj)
-        zmap_a = res["zmap_A"]
+        player = sim_play.player_for(proj)
+        self.assertIsInstance(player, sim_play.TwoSidedPlayer)
+        player.advance(player.ops[player.flip_op][3])  # face A puis retournement
+        zmap_a, zmap_b = player.zmaps
         removed = zmap_a.removed_volume()
         self.assertGreater(removed, 0.9 * math.pi * POCKET_A[2] ** 2 * POCKET_A[3])
         # repère B : la poche (fond Z 7 en face A) est dessous, en X 2 * 40 - 25 = 55, son fond à Z 10 - 7 = 3
         cx = (sb["xmin"] + sb["xmax"]) / 2.0
-        bottom = res["bottom"]
+        bottom = player.bottom
 
         def at(x, y):
-            return float(bottom[int((x - zmap_a.x0) / zmap_a.res), int((y - zmap_a.y0) / zmap_a.res)])
+            return float(bottom[int((x - zmap_b.x0) / zmap_b.res), int((y - zmap_b.y0) / zmap_b.res)])
 
         self.assertAlmostEqual(at(2 * cx - POCKET_A[0], POCKET_A[1]), 3.0, places=3)
         self.assertAlmostEqual(at(POCKET_A[0], POCKET_A[1]), sb["zmin"], places=6)
-        # forme donnée au simulateur : dans ses 65 535 sommets, fermée et tournée vers l'extérieur (volume du
-        # maillage tiré face par face = brut - matière enlevée par la face A), dans le brut
-        mesh, vertices = tessellated_mesh(res["shape"])
-        self.assertLessEqual(vertices, twosided.SIM_MAX_VERTICES)
-        self.assertEqual(vertices, 3 * res["triangles"])
-        bb = res["shape"].BoundBox
-        for k, v in (("XMin", "xmin"), ("XMax", "xmax"), ("YMin", "ymin"), ("YMax", "ymax"), ("ZMin", "zmin"),
-                     ("ZMax", "zmax")):
-            self.assertAlmostEqual(getattr(bb, k), sb[v], places=3)
-        self.assertAlmostEqual(mesh.Volume, box - removed, delta=0.01 * removed)
-        # sommets du dessous autour de la poche retournée : son fond à Z 3, et rien d'autre au-dessus du dessous plein
-        near = [p.z for p in mesh.Points if math.hypot(p.x - (2 * cx - POCKET_A[0]), p.y - POCKET_A[1]) < POCKET_A[2] + 1
-                and sb["zmin"] + 1e-6 < p.z < sb["zmax"] - 1e-6]
-        self.assertTrue(near)
-        self.assertAlmostEqual(min(near), 3.0, places=3)
-        self.assertAlmostEqual(max(near), 3.0, places=3)
-        # budget plus petit : colonnes regroupées, la matière gardée jamais moindre (le plus bas des dessous)
-        small = twosided.side_b_sim_stock(proj, max_vertices=6000)
-        mesh2, vertices2 = tessellated_mesh(small["shape"])
-        self.assertLessEqual(vertices2, 6000)
-        self.assertGreater(small["cell"], res["cell"])
-        self.assertGreaterEqual(mesh2.Volume, box - removed - 1e-3)
-        self.assertLess(mesh2.Volume, box - 0.3 * removed)
-        print("side B sim stock: %d triangles, columns %.2f mm, volume %.0f (box %.0f, removed by A %.0f); "
-              "budget 6000: %d triangles, columns %.2f mm, volume %.0f"
-              % (res["triangles"], res["cell"], mesh.Volume, box, removed, small["triangles"], small["cell"],
-                 mesh2.Volume))
+        # matière de départ de la face B = brut - matière enlevée par la face A
+        cell = zmap_b.res ** 2
+        volume = float(np.clip(zmap_b.top - bottom, 0, None).sum() * cell)
+        box = zmap_b.nx * zmap_b.ny * cell * sb["height"]
+        self.assertAlmostEqual(volume, box - removed, delta=1e-6 * box)
 
 
 if __name__ == "__main__":

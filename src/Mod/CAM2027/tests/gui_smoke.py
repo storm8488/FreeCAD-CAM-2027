@@ -339,31 +339,23 @@ def run():
     viewm.fitAll()
     QtWidgets.QApplication.processEvents()
     viewm.saveImage(os.path.join(OUT, "view3d_material_check.png"), 1000, 700, "White")
-    before = set(int(w.winId()) for w in QtGui.QGuiApplication.topLevelWindows())
-    ex4 = commands.start_simulator(proj4, play=False)  # opérations sur A décochées (le simulateur ignore A)
-    log("simulator 4 axes: excluded %s" % ex4)
-    assert ex4 == ["Poche flanc"], ex4
-    FreeCADGui.Control.closeDialog()
-    QtWidgets.QApplication.processEvents()
-    excluded = commands.start_simulator(proj)
-    end = time.time() + 3.0
-    while time.time() < end:
+    # simulation de Fraiz (plus le simulateur de FreeCAD) : 4 axes sur le barreau, 3 axes sur le projet principal
+    from cam2027.gui import rotarysim
+    for p in (proj4, proj):
+        FreeCADGui.ActiveDocument = FreeCADGui.getDocument(p.doc.Name)
+        page = rotarysim.open_simulation(p)
+        assert page is not None, "simulation not opened for %s" % p.doc.Name
+        page.go_to_end()
+        end = time.time() + 60.0
+        while (page.player.done < page.player.count or page.seeking) and time.time() < end:
+            QtWidgets.QApplication.processEvents()
+            time.sleep(0.02)
+        log("simulation %s: %s, %d/%d, skipped %s" % (p.doc.Name, type(page.player).__name__, page.player.done,
+                                                      page.player.count, page.player.skipped))
+        grab(mw, "simulation_%s.png" % type(page.player).__name__)
+        from cam2027.gui import shell
+        shell.inspector().close_page()
         QtWidgets.QApplication.processEvents()
-        time.sleep(0.05)
-    new_windows = [w for w in QtGui.QGuiApplication.topLevelWindows()
-                   if int(w.winId()) not in before and w.isVisible() and int(w.winId()) != int(mw.winId())]
-    log("simulator: excluded %s, new windows %s, task panel %s" % (
-        excluded, [(w.title(), w.width(), w.height()) for w in new_windows], FreeCADGui.Control.activeDialog()))
-    for w in new_windows:
-        pix = QtGui.QGuiApplication.primaryScreen().grabWindow(w.winId())
-        pix.save(os.path.join(OUT, "simulator_window.png"))
-        log("screenshot simulator_window.png (%dx%d)" % (pix.width(), pix.height()))
-        break
-    grab(mw, "simulator_main.png")
-    for w in new_windows:
-        w.close()
-    FreeCADGui.Control.closeDialog()
-    QtWidgets.QApplication.processEvents()
     # relief depuis une image : dialogue, création, finition 3D, vue
     import math
     from PySide import QtGui

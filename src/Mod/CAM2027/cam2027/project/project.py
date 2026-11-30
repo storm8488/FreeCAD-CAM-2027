@@ -913,43 +913,13 @@ class Project(object):
         events = []  # (type, opération, n° de commande, position, valeur)
         no_holder = []
         bones = []  # os des dogbones : ((x0, y0), (x1, y1), rayon de la fraise)
-        pos = None
-        for obj in self.operations():
-            if indexing.is_index_op(obj):
-                continue
-            base = dressupmod.base_operation(obj)
-            if getattr(base, "Active", True) is False:
-                continue
-            rec = self.registry.get(base.Name) or {}
-            if wrapmod.is_wrap_op(obj):
-                skipped.append((obj.Label, Msg("uses the A axis (wrapped)")))
-                pos = None
-                continue
-            if rec.get("index_deg") not in (None, 0, 0.0):
-                skipped.append((obj.Label, Msg("indexed at A{a:g}", a=rec["index_deg"])))
-                pos = None
-                continue
-            if rec.get("kind") == "probe":  # palpage : aucune coupe, position inconnue ensuite
-                skipped.append((obj.Label, Msg("probing (no cut)")))
-                pos = None
-                continue
-            if not rec.get("tool_id"):
-                skipped.append((obj.Label, Msg("unknown tool")))
-                continue
-            asm, tool, holder = self.library.resolve_assembly(rec["assembly_id"])
-            profile, note = sim.ToolProfile.from_library_tool(tool)
-            if note:
-                approximations.append((obj.Label, note))
+        for obj, base, rec, asm, tool, holder, profile, segments in self.cut_operations(skipped, approximations):
             envelope = sim.Envelope.from_assembly(asm, tool, holder)
             if holder is None:
                 no_holder.append(obj.Label)
             seen = set()
             # filetage dans la matière (trou pas encore percé) : un seul message qui dit quoi faire
             threading = rec.get("kind") == "threadmill"
-            commands = obj.Path.Commands
-            if rec.get("kind") == "drilling" and holesmod.has_cycles(commands):  # cycles : mouvements équivalents
-                commands = holesmod.expand_cycles(commands)
-            segments, pos = sim.path_segments(commands, pos, with_index=True)
             if getattr(base, "Dogbones", False) is True or any(dressupmod.dressup_kind(d) == "dogbone" for d in dressupmod.dressup_chain(obj)):
                 bones += [(a, b, profile.radius) for a, b in sim.bone_moves(segments, profile.radius)]
             top_max = float(zmap.top.max())  # la matière ne fait que baisser pendant l'opération
@@ -1088,6 +1058,47 @@ class Project(object):
         self.last_heights = low  # affichage des entailles (gouge_mask)
         self._store_check(report)
         return report
+
+    def cut_operations(self, skipped, approximations):
+        """Opérations que le contrôle matière 3 axes balaye, dans l'ordre du job (aussi la simulation animée) :
+        ``(obj, base, rec, asm, tool, holder, profile, segments)``, ``segments`` = ``sim.path_segments`` (numéro de
+        commande compris ; cycles de perçage développés), enchaînés d'une opération à la suivante (position perdue
+        après une opération sur A ou un palpage). Les opérations sautées vont dans ``skipped`` (libellé, raison),
+        les fraises approchées dans ``approximations`` ; les opérations désactivées et les index sont ignorés."""
+        from . import sim
+
+        pos = None
+        for obj in self.operations():
+            if indexing.is_index_op(obj):
+                continue
+            base = dressupmod.base_operation(obj)
+            if getattr(base, "Active", True) is False:
+                continue
+            rec = self.registry.get(base.Name) or {}
+            if wrapmod.is_wrap_op(obj):
+                skipped.append((obj.Label, Msg("uses the A axis (wrapped)")))
+                pos = None
+                continue
+            if rec.get("index_deg") not in (None, 0, 0.0):
+                skipped.append((obj.Label, Msg("indexed at A{a:g}", a=rec["index_deg"])))
+                pos = None
+                continue
+            if rec.get("kind") == "probe":  # palpage : aucune coupe, position inconnue ensuite
+                skipped.append((obj.Label, Msg("probing (no cut)")))
+                pos = None
+                continue
+            if not rec.get("tool_id"):
+                skipped.append((obj.Label, Msg("unknown tool")))
+                continue
+            asm, tool, holder = self.library.resolve_assembly(rec["assembly_id"])
+            profile, note = sim.ToolProfile.from_library_tool(tool)
+            if note:
+                approximations.append((obj.Label, note))
+            commands = obj.Path.Commands
+            if rec.get("kind") == "drilling" and holesmod.has_cycles(commands):  # cycles : mouvements équivalents
+                commands = holesmod.expand_cycles(commands)
+            segments, pos = sim.path_segments(commands, pos, with_index=True)
+            yield obj, base, rec, asm, tool, holder, profile, segments
 
     def _thread_the_holes(self, zmap, heights):
         """La pièce montre l'avant-trou lisse : un filetage enlève forcément la matière jusqu'à son diamètre

@@ -196,84 +196,39 @@ def _gcode_z(path):
     return zs
 
 
-def _sim_mesh(shape):
-    """(volume, sommets) des triangles que le simulateur de FreeCAD tire de ``shape`` (face par face)."""
-    import Mesh
-
-    pts, count = [], 0
-    for f in shape.Faces:
-        p, facets = f.tessellate(1)
-        count += len(p)
-        pts += [p[k] for tri in facets for k in tri]
-    return Mesh.Mesh([tuple(v) for v in pts]).Volume, count
-
-
-def _labels(form):
-    QLabel = __import__("PySide").QtWidgets.QLabel
-    return {name: form.findChild(QLabel, name) if form is not None else None
-            for name in ("Fraiz_SideBNote", "Fraiz_SideBStock")}
-
-
 def check_side_b_simulator(scenario, proj):
-    """« Simuler » sur la face B : brut de départ = brut laissé par la face A (volume = brut - matière enlevée par
-    la face A, dans les 65 535 sommets du simulateur), ligne d'information sans l'avertissement du brut plein ;
-    conversion en échec : brut plein du job et avertissement."""
-    from cam2027.gui import commands
-    from cam2027.project import twosided
+    """« Simuler » d'un recto-verso : simulation de Fraiz (page du panneau, sans message), face A, retournement du
+    brut, face B sur ce que la face A a laissé ; « Aller à la fin » = cartes du contrôle matière recto-verso."""
+    import numpy as np
+    from cam2027.gui import shell
+    from cam2027.gui.rotarysim import SimulationPage
+    from cam2027.project import sim_play
 
     t0 = time.time()
-    G.run_command(scenario, "CAM2027_Simulate")
-    elapsed = time.time() - t0
-    G.pump(1.0)
-    sim = commands._simulation
-    form = getattr(getattr(sim, "taskForm", None), "form", None)
-    labels = _labels(form)
-    note, info = labels["Fraiz_SideBNote"], labels["Fraiz_SideBStock"]
-    shown = {k: (v.text() if v is not None and v.isVisible() else None) for k, v in labels.items()}
-    G.log("  RV simulator (%.1f s): %s" % (elapsed, shown))
-    job_b = twosided.jobs(proj)["B"]
-    full = job_b.Stock.Shape.Volume
-    stock = getattr(sim, "stock", None)
-    if note is None or note.isVisible() or info is None or not info.isVisible():
-        G.problem(scenario, "the simulator of side B does not say it starts from the stock left by side A: %s" % shown)
-    if stock is None or stock is job_b.Stock.Shape or abs(stock.Volume - full) < 1e-6 * full:
-        G.problem(scenario, "the simulator of side B was given the full stock")
-    else:
-        zmap_a = twosided.side_a_zmap(proj)
-        removed = zmap_a.removed_volume()
-        volume, vertices = _sim_mesh(stock)
-        G.log("  RV simulator stock of side B: %d vertices, volume %.0f mm3 (full stock %.0f, removed by side A %.0f)"
-              % (vertices, volume, full, removed))
-        if vertices > twosided.SIM_MAX_VERTICES:
-            G.problem(scenario, "side B stock too big for the simulator: %d vertices" % vertices)
-        # colonnes regroupées : jamais moins de matière que la face A n'en laisse, et la face A s'y voit
-        if not (full - removed - 1.0 <= volume <= full - 0.5 * removed):
-            G.problem(scenario, "side B stock volume %.0f, expected between %.0f and %.0f" % (volume, full - removed, full - 0.5 * removed))
-    FreeCADGui.Control.closeDialog()
+    msgs = G.run_command(scenario, "CAM2027_Simulate")
     G.pump(0.5)
-    # repli : la conversion échoue -> brut plein du job et avertissement
-    original = twosided.side_b_sim_stock
-
-    def broken(*_a, **_k):
-        raise RuntimeError("test")
-
-    twosided.side_b_sim_stock = broken
-    try:
-        G.run_command(scenario, "CAM2027_Simulate")
-        G.pump(1.0)
-    finally:
-        twosided.side_b_sim_stock = original
-    sim = commands._simulation
-    form = getattr(getattr(sim, "taskForm", None), "form", None)
-    labels = _labels(form)
-    note, info = labels["Fraiz_SideBNote"], labels["Fraiz_SideBStock"]
-    G.log("  RV simulator fallback note: %s" % (note.text() if note is not None and note.isVisible() else None))
-    if note is None or not note.isVisible() or (info is not None and info.isVisible()):
-        G.problem(scenario, "failed conversion: the simulator of side B does not say it starts from a full stock")
-    if getattr(sim, "stock", None) is not None and abs(sim.stock.Volume - full) > 1e-6 * full:
-        G.problem(scenario, "failed conversion: the simulator of side B was not given the full stock")
-    FreeCADGui.Control.closeDialog()
-    G.pump(0.5)
+    page = shell.inspector().page
+    G.log("  RV simulation opened in %.1f s, messages %s" % (time.time() - t0, msgs))
+    if msgs:
+        G.problem(scenario, "Simulate showed a message: %s" % msgs)
+    if not isinstance(page, SimulationPage) or not isinstance(page.player, sim_play.TwoSidedPlayer):
+        G.problem(scenario, "Simulate of a two-sided job did not open the two-sided simulation: %r" % page)
+        return
+    player = page.player
+    page.go_to_end()
+    end = time.time() + 120.0
+    while (player.done < player.count or page.seeking) and time.time() < end:
+        G.pump(0.05)
+    top_a, top_b = player.zmaps[0].top.copy(), player.zmaps[1].top.copy()
+    shell.inspector().close_page()
+    G.pump(0.3)
+    proj.material_check()
+    data = proj.last_two_sided
+    same = np.array_equal(top_a, data["zmap_A"].top) and np.array_equal(top_b, data["zmap_B"].top)
+    G.log("  RV simulation at the end: %d/%d steps, maps equal to the two-sided check: %s" % (
+        player.done, player.count, same))
+    if not same:
+        G.problem(scenario, "two-sided simulation at the end differs from the two-sided material check")
 
 
 def scenario_rv_bittray(scenario, tmp):
