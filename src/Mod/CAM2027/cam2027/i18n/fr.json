@@ -2209,5 +2209,9 @@
   "Preparing the simulation...": "Préparation de la simulation...",
   "Simulation failed: {error}": "La simulation a échoué : {error}",
   "The simulation needs a 3D view of the project.": "La simulation a besoin d'une vue 3D du projet.",
-  "animated run of the toolpaths, same material removal as the material check": "parcours joués en animation, même enlèvement de matière que le contrôle matière"
+  "animated run of the toolpaths, same material removal as the material check": "parcours joués en animation, même enlèvement de matière que le contrôle matière",
+  "Stock left under overhangs: max {m} mm (at X {x} Y {y}), {n} cells": "Matière laissée sous les surplombs : max {m} mm (à X {x} Y {y}), {n} cellules",
+  "Stock left under overhangs": "Matière sous les surplombs",
+  "max {m} mm (at X {x} Y {y}), {n} cells": "max {m} mm (à X {x} Y {y}), {n} cellules",
+  "hollows of the part under an overhang": "creux de la pièce sous un surplomb"
 }
