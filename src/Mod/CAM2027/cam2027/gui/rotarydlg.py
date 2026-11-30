@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
-"""Dialogue « Usinage rotatif (4e axe continu) » : contour, poche enroulés et finition 3D rotative."""
+"""Dialogue « Usinage rotatif (4e axe continu) » : contour, poche enroulés, finition 3D rotative, ébauche et
+finition 4 axes (X Y Z A)."""
 
 import math
 
@@ -12,7 +13,13 @@ from .qt import QtWidgets
 from .wrapdlg import drawing_candidates
 
 #: stratégie -> genre d'outil proposé par défaut (stratégie CAM2027 la plus proche)
-TOOL_KIND = {"wrap_contour": "pocket", "wrap_pocket": "pocket", "rotary3d": "surface3d"}
+TOOL_KIND = {"wrap_contour": "pocket", "wrap_pocket": "pocket", "rotary3d": "surface3d",
+             "rotary4_rough": "rough3d", "rotary4_finish": "surface3d"}
+#: stratégies sur la pièce 3D (pas de dessin déroulé)
+SURFACE_KINDS = ("rotary3d",) + tuple(rotary.KINDS4)
+#: 4 axes : pourquoi la bibliothèque refuse un outil
+TOOL_REASON4 = {"rotary4_rough": "4-axis roughing needs a flat, ball or bull nose end mill",
+                "rotary4_finish": "4-axis finishing needs a ball, V or tapered ball end mill"}
 #: contour et poche enroulés : pourquoi pas de fraise conique (rayon compensé à chaque profondeur)
 WRAP_TOOL_NOTE = ("Wrapped contour and pocket compensate a constant tool radius at each depth: they need a flat, "
                   "ball or bull nose end mill. For a V-bit, use Rotary 3D finishing or Wrapped engraving.")
@@ -30,7 +37,7 @@ class RotaryDialog(QtWidgets.QDialog):
         self.setWindowTitle(tr("Rotary machining (continuous A axis)"))
         form = QtWidgets.QFormLayout(self)
         self.kind = QtWidgets.QComboBox()
-        for key, label in rotary.KINDS.items():
+        for key, label in list(rotary.KINDS.items()) + list(rotary.KINDS4.items()):
             self.kind.addItem(tr(label), key)
         kind = rec["kind"] if rec else (kind or "wrap_pocket")
         self.kind.setCurrentIndex(max(0, self.kind.findData(kind)))
@@ -83,8 +90,27 @@ class RotaryDialog(QtWidgets.QDialog):
         self.radial = QtWidgets.QCheckBox(tr("Radial walls (Y moves with A, flat end mill)"))
         self.radial.setToolTip(tr("The side of the tool stays parallel to the radial plane of each wall: X, Y, Z and A move together. Without it the tool points at the axis and the walls lean (a step at the top of each level)."))  # noqa: E501
         self.radial.setChecked(bool(p.get("radial_walls")) if rec else True)
+        # finition 4 axes : brut de départ (ébauche 4 axes du programme), reprise inclinée
+        self.from_rough = QtWidgets.QComboBox()
+        self.from_rough.addItem(tr("None (whole round stock)"), "")
+        for name, label in self._roughings():
+            self.from_rough.addItem(label, name)
+        if rec:
+            self.from_rough.setCurrentIndex(max(0, self.from_rough.findData(p.get("from_rough") or "")))
+        else:
+            self.from_rough.setCurrentIndex(self.from_rough.count() - 1)  # la dernière ébauche du programme
+        self.tilt = QtWidgets.QCheckBox(tr("Tilted rest pass (X, Y, Z and A move together)"))
+        self.tilt.setToolTip(tr("After the radial pass, the tool tilts by the angle on each side (A turned, Y offset) and recuts only where it goes deeper than the radial pass: hidden flanks, hollows between reliefs, steep walls."))  # noqa: E501
+        self.tilt.setChecked(bool(p.get("tilt", True)))
+        self.tilt_deg = self._spin(1.0, rotary.MAX_TILT_DEG, p.get("tilt_deg", rotary.TILT_DEG))
+        self.rest = self._spin(0.0, 10.0, p.get("rest_threshold", rotary.REST_THRESHOLD))
+        self.tilt.toggled.connect(self.tilt_deg.setEnabled)
+        self.tilt.toggled.connect(self.rest.setEnabled)
+        self.tilt_deg.setEnabled(self.tilt.isChecked())
+        self.rest.setEnabled(self.tilt.isChecked())
         self.rows = {}
         for key, label, widget in (
+                ("from_rough", "Start from the roughing", self.from_rough),
                 ("depth", "Depth below the surface (mm)", self.depth),
                 ("step_down", "Step down (mm)", self.step_down),
                 ("side", "Side", self.side),
@@ -93,6 +119,9 @@ class RotaryDialog(QtWidgets.QDialog):
                 ("stepover", "Stepover", self.stepover),
                 ("sample", "Sample interval (mm)", self.sample),
                 ("leave", "Stock to leave (mm)", self.leave),
+                ("tilt", "Rest pass", self.tilt),
+                ("tilt_deg", "Tilt angle (deg)", self.tilt_deg),
+                ("rest", "Rest threshold (mm)", self.rest),
                 ("safe", "Safe height above the surface (mm)", self.safe)):
             lab = QtWidgets.QLabel(tr(label))
             form.addRow(lab, widget)
@@ -129,10 +158,15 @@ class RotaryDialog(QtWidgets.QDialog):
             self.stepover.setValue(d.get("stepover", 0.4) * (100.0 if kind == "wrap_pocket" else 1.0))
             if "rotary3d" in (kind, self._shown_kind):
                 self.step_down.setValue(d.get("step_down", 0.5))
+            if kind in rotary.KINDS4 or self._shown_kind in rotary.KINDS4:  # passe, échantillon, surépaisseur
+                for key, spin in (("step_down", self.step_down), ("sample", self.sample), ("leave", self.leave)):
+                    spin.setValue(d.get(key, rotary.defaults("rotary3d")[key]))
             self._shown_kind = kind
         shown = {"wrap_contour": ("depth", "step_down", "side", "radial", "safe"),
                  "wrap_pocket": ("depth", "step_down", "stepover", "radial", "safe"),
-                 "rotary3d": ("spiral", "step_down", "stepover", "sample", "leave", "safe")}[kind]
+                 "rotary3d": ("spiral", "step_down", "stepover", "sample", "leave", "safe"),
+                 "rotary4_rough": ("step_down", "stepover", "sample", "leave", "safe"),
+                 "rotary4_finish": ("from_rough", "stepover", "sample", "tilt", "tilt_deg", "rest", "safe")}[kind]
         for key, (lab, widget) in self.rows.items():
             lab.setVisible(key in shown)
             widget.setVisible(key in shown)
@@ -140,18 +174,25 @@ class RotaryDialog(QtWidgets.QDialog):
                                          else tr("Stepover along the surface (mm)"))
         self.rows["step_down"][0].setText(tr("Roughing step down (mm, 0 = finishing only)") if kind == "rotary3d"
                                           else tr("Step down (mm)"))
-        self.drawing.setVisible(kind != "rotary3d")
-        self.tool_note.setVisible(kind != "rotary3d")
+        self.drawing.setVisible(kind not in SURFACE_KINDS)
+        self.tool_note.setVisible(kind not in SURFACE_KINDS)
         if self.op is None:  # outil choisi gardé s'il convient à la nouvelle stratégie (fraise V : finition 3D)
             self.asm.set_kind(TOOL_KIND[kind])
             self._fill_presets()
-        if not self.name.text().strip() or self.name.text() in [tr(l) for l in rotary.KINDS.values()]:
-            self.name.setText(tr(rotary.KINDS[kind]))
+        labels = dict(rotary.KINDS, **rotary.KINDS4)
+        if not self.name.text().strip() or self.name.text() in [tr(l) for l in labels.values()]:
+            self.name.setText(tr(labels[kind]))
         ok = True
         try:
             radius = wrapmod.radius_of_stock(self.proj.job)
             if kind == "rotary3d":
                 text = tr("Round stock R {r} mm. Lines along the A axis follow the part (OpenCamLib), the tool pointing at the axis; X, Z and A move together in inverse-time feed (G93).",  # noqa: E501
+                          r="%.2f" % radius)
+            elif kind == "rotary4_rough":
+                text = tr("Round stock R {r} mm. Radial levels around the part, bounded by the material left (OpenCamLib); X, Z and A move together in inverse-time feed (G93). The tool shank and holder, the chuck and the tailstock are checked.",  # noqa: E501
+                          r="%.2f" % radius)
+            elif kind == "rotary4_finish":
+                text = tr("Round stock R {r} mm. Radial pass, then the tilted rest pass where X, Y, Z and A move together (G93). Starting from the roughing, the tool only cuts the material it left.",  # noqa: E501
                           r="%.2f" % radius)
             else:
                 text = tr("Round stock R {r} mm. Draw unrolled: X along the A axis, Y = arc length from 0 to {c} mm (A 0 to 360 deg). The tool radius is compensated at the radius of each depth.",  # noqa: E501
@@ -164,15 +205,37 @@ class RotaryDialog(QtWidgets.QDialog):
 
     def _tool_fits(self, tool):
         """Fraises pour le contour et la poche enroulés ; la finition 3D accepte aussi les fraises coniques."""
-        if self.current_kind() == "rotary3d":
+        kind = self.current_kind()
+        if kind == "rotary3d":
             return tool.tool_type in rotary.WRAP_TOOLS + rotary.CONE_TOOLS
+        if kind == "rotary4_rough":
+            return tool.tool_type in rotary.ROUGH4_TOOLS
+        if kind == "rotary4_finish":
+            return tool.tool_type in rotary.FINISH4_TOOLS
         return tool.tool_type in rotary.WRAP_TOOLS
 
     def _tool_reason(self, tool):
         """Pourquoi la bibliothèque refuse ``tool`` pour cette stratégie (None : raison générale)."""
-        if self.current_kind() != "rotary3d" and tool.tool_type in rotary.CONE_TOOLS:
+        kind = self.current_kind()
+        if kind in TOOL_REASON4:
+            return tr(TOOL_REASON4[kind])
+        if kind != "rotary3d" and tool.tool_type in rotary.CONE_TOOLS:
             return tr(WRAP_TOOL_NOTE)
         return None
+
+    def _roughings(self):
+        """Ébauches 4 axes du programme ``(nom, libellé)``, dans l'ordre ; en modification, celles d'avant
+        l'opération seulement (la finition part du brut qu'elles laissent)."""
+        if not self.proj.has_job:
+            return []
+        reg = self.proj.registry
+        out = []
+        for obj in self.proj.job.Operations.Group:
+            if self.op is not None and obj.Name == self.op.Name:
+                break
+            if reg.get(obj.Name, {}).get("kind") == "rotary4_rough":
+                out.append((obj.Name, obj.Label))
+        return out
 
     def _flat_tool(self):
         if self.asm.currentData() is None:
@@ -191,8 +254,15 @@ class RotaryDialog(QtWidgets.QDialog):
 
     def params(self):
         kind = self.current_kind()
+        if kind == "rotary4_finish":
+            # "" : aucune ébauche (``update_operation`` ignore les None : un None ne l'enlèverait pas)
+            return {"safe_margin": self.safe.value(), "stepover": self.stepover.value(),
+                    "sample": self.sample.value(), "tilt": self.tilt.isChecked(), "tilt_deg": self.tilt_deg.value(),
+                    "rest_threshold": self.rest.value(), "from_rough": self.from_rough.currentData() or ""}
         p = {"safe_margin": self.safe.value(), "step_down": self.step_down.value()}
-        if kind == "rotary3d":
+        if kind == "rotary4_rough":
+            p.update(stepover=self.stepover.value(), sample=self.sample.value(), leave=self.leave.value())
+        elif kind == "rotary3d":
             p.update(stepover=self.stepover.value(), sample=self.sample.value(), leave=self.leave.value(),
                      spiral=bool(self.spiral.currentData()))
         else:
@@ -212,9 +282,10 @@ class RotaryDialog(QtWidgets.QDialog):
             return self.op
         kind = self.current_kind()
         base = None
-        if kind != "rotary3d":
+        if kind not in SURFACE_KINDS:
             base = [(self.proj.doc.getObject(self.drawing.currentData()), [])]
-        op, _rec = rotary.add_operation(self.proj, kind, self.name.text().strip() or tr(rotary.KINDS[kind]),
+        label = dict(rotary.KINDS, **rotary.KINDS4)[kind]
+        op, _rec = rotary.add_operation(self.proj, kind, self.name.text().strip() or tr(label),
                                         self.asm.currentData(), self.preset.currentData(), base=base,
                                         params=self.params())
         return op

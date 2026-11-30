@@ -369,7 +369,7 @@ class WrapEngrave(_Base):
 class RotaryMachining(_Base):
     atelier = "cmd-rotary"
     text = "Rotary machining (A axis)"
-    tooltip = "Wrapped contour or pocket of an unrolled drawing, or rotary 3D finishing of the part: X, Z and A move together (continuous 4th axis, G93)"
+    tooltip = "Wrapped contour or pocket of an unrolled drawing, rotary 3D finishing, or 4-axis roughing and finishing of the part (X, Y, Z and A move together): continuous 4th axis, G93"
 
     @_undoable
     def Activated(self):
@@ -417,7 +417,8 @@ def open_wrap_dialog(proj, op=None, rotary=False):
     from ..project import rotary as rotarymod
 
     selected = [s.Object for s in FreeCADGui.Selection.getSelectionEx() if s.Object.Document.Name == proj.doc.Name]
-    if rotary or (op is not None and proj.registry.get(op.Name, {}).get("kind") in rotarymod.KINDS):
+    kind = proj.registry.get(op.Name, {}).get("kind") if op is not None else None
+    if rotary or kind in rotarymod.KINDS or kind in rotarymod.KINDS4:
         from .rotarydlg import RotaryDialog
 
         dlg = RotaryDialog(proj, None, selected=selected, op=op)

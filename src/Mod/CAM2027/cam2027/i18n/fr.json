@@ -2232,5 +2232,15 @@
   "Stock left under overhangs: max {m} mm (at X {x} Y {y}), {n} cells": "Matière laissée sous les surplombs : max {m} mm (à X {x} Y {y}), {n} cellules",
   "Stock left under overhangs": "Matière sous les surplombs",
   "max {m} mm (at X {x} Y {y}), {n} cells": "max {m} mm (à X {x} Y {y}), {n} cellules",
-  "hollows of the part under an overhang": "creux de la pièce sous un surplomb"
+  "hollows of the part under an overhang": "creux de la pièce sous un surplomb",
+  "None (whole round stock)": "Aucune (brut rond entier)",
+  "Tilted rest pass (X, Y, Z and A move together)": "Reprise inclinée (X, Y, Z et A bougent ensemble)",
+  "After the radial pass, the tool tilts by the angle on each side (A turned, Y offset) and recuts only where it goes deeper than the radial pass: hidden flanks, hollows between reliefs, steep walls.": "Après la passe radiale, la fraise s'incline de l'angle de chaque côté (A tourné, Y décalé) et ne reprend que là où elle descend plus bas que la passe radiale : flancs cachés, creux entre les reliefs, parois raides.",
+  "Start from the roughing": "Partir de l'ébauche",
+  "Rest pass": "Reprise",
+  "Tilt angle (deg)": "Angle d'inclinaison (°)",
+  "Rest threshold (mm)": "Seuil de reprise (mm)",
+  "Round stock R {r} mm. Radial levels around the part, bounded by the material left (OpenCamLib); X, Z and A move together in inverse-time feed (G93). The tool shank and holder, the chuck and the tailstock are checked.": "Brut rond R {r} mm. Niveaux radiaux autour de la pièce, bornés à la matière restante (OpenCamLib) ; X, Z et A bougent ensemble en avance inverse du temps (G93). La queue et le porte-outil, le mandrin et la contre-pointe sont contrôlés.",
+  "Round stock R {r} mm. Radial pass, then the tilted rest pass where X, Y, Z and A move together (G93). Starting from the roughing, the tool only cuts the material it left.": "Brut rond R {r} mm. Passe radiale, puis reprise inclinée où X, Y, Z et A bougent ensemble (G93). En partant de l'ébauche, la fraise ne coupe que la matière qu'elle a laissée.",
+  "Wrapped contour or pocket of an unrolled drawing, rotary 3D finishing, or 4-axis roughing and finishing of the part (X, Y, Z and A move together): continuous 4th axis, G93": "Contour ou poche enroulés d'un dessin déroulé, finition 3D rotative, ou ébauche et finition 4 axes de la pièce (X, Y, Z et A bougent ensemble) : 4e axe continu, G93"
 }
