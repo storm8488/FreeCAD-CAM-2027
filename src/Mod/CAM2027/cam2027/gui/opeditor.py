@@ -1079,11 +1079,12 @@ class OperationEditor(Page):
 def extra_label(kind):
     """Libellé (anglais, traduit par ``tr``) d'une opération CAM2027 hors des stratégies : sinon l'identifiant
     interne (``vcarve_corners``...) s'affichait."""
-    from ..project import inlay, probe, wrap
+    from ..project import inlay, probe, rotary, wrap
     from ..project.bitmap import KIND_LABELS
 
     labels = dict(KIND_LABELS, **{inlay.CORNERS_KIND: inlay.CORNERS_LABEL, wrap.KIND: wrap.LABEL,
                                   probe.KIND: "Probe the origin"})
+    labels.update(rotary.KINDS, **rotary.KINDS4)
     return labels.get(kind, kind)
 
 

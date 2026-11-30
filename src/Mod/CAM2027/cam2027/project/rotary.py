@@ -834,6 +834,8 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
             along = rise_at(sample / 2.0)  # bord de la fraise entre deux points d'une ligne
             across = rise_at(math.hypot(sample / 2.0, row_dy / 2.0))  # entre deux lignes voisines
             near = row_dy <= tool_radius  # pas de brut laissé entre deux lignes voisines
+            if stock_x is not None:  # 4 axes : crête entre deux plans de coupe (flèche au rayon du brut)
+                across += stock_radius * (1.0 / math.cos(math.pi / n_a) - 1.0)
             window = tool_radius + sample
     floors = []
     if step_down > 0:
@@ -1586,16 +1588,16 @@ def _compute4(project, op, rec, center, radius, zones):
         _m, _i, _h, start = _compute4(project, rough, rrec, center, radius, zones)
         rasm, rtool, rholder = project.library.resolve_assembly(rrec["assembly_id"])
         start_key = (rough.Name, json_key(rrec["params"]), rrec["tool_id"], rrec["assembly_id"],
-                     tool_bodies(rtool, rasm, rholder))
+                     tool_bodies(rtool, rasm, rholder), cutter_spec(rtool)[0])
+    stock_x = wrapmod.stock_x_range(project.job)
     key = _memo_key(project, op, shapes, center, radius, spec,
-                    dict(p, _kind=kind, _bodies=bodies, _zones=zones, _start=start_key))
+                    dict(p, _kind=kind, _bodies=bodies, _zones=zones, _start=start_key, _stock_x=stock_x))
     hit = _MEMO.get(key) if key is not None else None
     if hit is not None:
         return list(hit[1]), dict(hit[2]), hit, hit[3]
     model = RotaryModel(shapes, center, obstacles=_obstacles(zones))
     _check_part_in_stock(model.r_max, radius)
     cutter = cutter_from_spec(spec)
-    stock_x = wrapmod.stock_x_range(project.job)
     if kind == "rotary4_rough":
         moves, info, stock = rough_moves(model, radius, cutter, tool_r, p["stepover"], p["sample"], safe,
                                          p["step_down"], p["leave"], spec=spec, bodies=bodies, stock_x=stock_x)
@@ -1645,6 +1647,11 @@ def check_bodies_clear(moves, bodies, stock_radius, top=0.0):
                             r=rb, a=above, d=low + above)
 
 
+#: révision du calcul 4 axes dans l'empreinte : un parcours d'une version d'avant (liaisons des bouts de ligne) est
+#: « à recalculer », l'export le refuse
+GEN4 = 2
+
+
 def _fingerprint4(project, rec):
     """Empreinte de ce dont dépend un parcours 4 axes hors de ses réglages : profil de l'axe A, brut, assemblage
     (sortie d'outil, porte-outil) et, pour une finition, l'ébauche dont elle part (réglages, outil, empreinte)."""
@@ -1653,12 +1660,13 @@ def _fingerprint4(project, rec):
     def one(r):
         asm = project.library.assembly(r["assembly_id"])
         holder = project.library.holder(asm.holder_id) if asm.holder_id else None
-        return [r.get("params"), r.get("tool_id"), asm.stickout, holder.to_dict() if holder else None]
+        return [r.get("params"), r.get("tool_id"), asm.stickout, holder.to_dict() if holder else None,
+                cutter_spec(project.library.tool(r["tool_id"]))[0]]
 
     try:
         bb = project.job.Stock.Shape.BoundBox
         stock = [round(v, 6) for v in (bb.XMin, bb.XMax, bb.YMin, bb.YMax, bb.ZMin, bb.ZMax)]
-        data = [project.machine.rotary.to_dict(), stock, one(rec)]
+        data = [GEN4, project.machine.rotary.to_dict(), stock, one(rec)]
         name = (rec.get("params") or {}).get("from_rough")
         rrec = project.registry.get(name) if name else None
         if rrec is not None:

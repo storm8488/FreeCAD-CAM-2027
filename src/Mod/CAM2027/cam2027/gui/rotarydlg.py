@@ -93,17 +93,22 @@ class RotaryDialog(QtWidgets.QDialog):
         # finition 4 axes : brut de départ (ébauche 4 axes du programme), reprise inclinée
         self.from_rough = QtWidgets.QComboBox()
         self.from_rough.addItem(tr("None (whole round stock)"), "")
-        for name, label in self._roughings():
+        roughs = self._roughings()
+        for name, label, _active in roughs:
             self.from_rough.addItem(label, name)
         if rec:
-            self.from_rough.setCurrentIndex(max(0, self.from_rough.findData(p.get("from_rough") or "")))
-        else:
-            self.from_rough.setCurrentIndex(self.from_rough.count() - 1)  # la dernière ébauche du programme
+            name = p.get("from_rough") or ""
+            if self.from_rough.findData(name) < 0:  # ébauche disparue, déplacée après : gardée, l'export le dira
+                self.from_rough.addItem(tr("{name} (not before this operation)", name=name), name)
+            self.from_rough.setCurrentIndex(self.from_rough.findData(name))
+        else:  # la dernière ébauche active du programme
+            active = [name for name, _l, a in roughs if a]
+            self.from_rough.setCurrentIndex(self.from_rough.findData(active[-1]) if active else 0)
         self.tilt = QtWidgets.QCheckBox(tr("Tilted rest pass (X, Y, Z and A move together)"))
         self.tilt.setToolTip(tr("After the radial pass, the tool tilts by the angle on each side (A turned, Y offset) and recuts only where it goes deeper than the radial pass: hidden flanks, hollows between reliefs, steep walls."))  # noqa: E501
         self.tilt.setChecked(bool(p.get("tilt", True)))
-        self.tilt_deg = self._spin(1.0, rotary.MAX_TILT_DEG, p.get("tilt_deg", rotary.TILT_DEG))
-        self.rest = self._spin(0.0, 10.0, p.get("rest_threshold", rotary.REST_THRESHOLD))
+        self.tilt_deg = self._spin(0.01, rotary.MAX_TILT_DEG, p.get("tilt_deg", rotary.TILT_DEG))
+        self.rest = self._spin(0.0, 100.0, p.get("rest_threshold", rotary.REST_THRESHOLD))
         self.tilt.toggled.connect(self.tilt_deg.setEnabled)
         self.tilt.toggled.connect(self.rest.setEnabled)
         self.tilt_deg.setEnabled(self.tilt.isChecked())
@@ -224,8 +229,10 @@ class RotaryDialog(QtWidgets.QDialog):
         return None
 
     def _roughings(self):
-        """Ébauches 4 axes du programme ``(nom, libellé)``, dans l'ordre ; en modification, celles d'avant
+        """Ébauches 4 axes du programme ``(nom, libellé, active)``, dans l'ordre ; en modification, celles d'avant
         l'opération seulement (la finition part du brut qu'elles laissent)."""
+        from ..project.export import _is_active
+
         if not self.proj.has_job:
             return []
         reg = self.proj.registry
@@ -234,7 +241,7 @@ class RotaryDialog(QtWidgets.QDialog):
             if self.op is not None and obj.Name == self.op.Name:
                 break
             if reg.get(obj.Name, {}).get("kind") == "rotary4_rough":
-                out.append((obj.Name, obj.Label))
+                out.append((obj.Name, obj.Label, _is_active(obj)))
         return out
 
     def _flat_tool(self):

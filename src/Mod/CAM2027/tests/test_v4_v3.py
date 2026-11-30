@@ -3,6 +3,7 @@
 ébauche de départ), création puis modification, enregistrement et réouverture, état « à recalculer », export et
 contrôle matière du programme ébauche + finition."""
 
+import math
 import os
 import tempfile
 import unittest
@@ -193,6 +194,98 @@ class TestRotary4MaterialCheck(unittest.TestCase):
         self.assertEqual(rep["simulated"], [rough.Label, finish.Label])
         self.assertEqual(rep["rapid_hits"], 0)
         self.assertEqual(rep["gouge_cells"], 0, (rep["gouge_max"], rep["gouge_at"]))
+
+
+class TestAstraReview(unittest.TestCase):
+    """Points de la relecture Astra du lot V3, chacun vérifié avant correction."""
+
+    def test_longer_stock_not_taken_from_the_memo(self):
+        """Brut allongé côté X+ (au-delà de la pièce) puis « Calculer » : parcours de l'ébauche = calcul à froid
+        (les liaisons du bout X+ montent au-dessus du brut), pas l'ancien parcours de la mémoire des calculs."""
+        from cam2027.project import rotary
+
+        proj, lib = _project("V3 memo")
+        self.addCleanup(proj.close)
+        proj.job.Stock.Height = 50.0  # brut X -10..40 : il s'arrête au bout de la pièce
+        proj.doc.recompute()
+        flat = lib.search("6 mm flat end mill")[0]
+        rough, _r = rotary.add_operation(proj, "rotary4_rough", "Rough", lib.assemblies_for_tool(flat.id)[0].id,
+                                         flat.presets[0].id, params={"stepover": 2.0, "sample": 1.0,
+                                                                     "step_down": 3.0})
+        proj.job.Stock.Height = 70.0  # X -10..60
+        proj.doc.recompute()
+        _l, cached = rotary.generate(proj, rough)
+        rotary._MEMO.clear()
+        _l, cold = rotary.generate(proj, rough)
+        self.assertEqual(cached, cold)
+
+    def test_finish_stale_when_the_roughing_tool_changes(self):
+        """Même outil d'ébauche (même identifiant) au diamètre changé dans le projet : finition à recalculer."""
+        from tests.test_v4_v1 import TestRotary4Operations
+
+        proj, lib = _project("V3 tool")
+        self.addCleanup(proj.close)
+        rough, rrec, finish, _f = TestRotary4Operations._ops(None, proj, lib)
+        self.assertIn(proj.operation_state(finish), ("computed", "warning"))
+        proj.library.tool(rrec["tool_id"]).geometry.diameter = 4.0
+        self.assertEqual(proj.operation_state(finish), "stale")
+
+    def test_links_above_the_crest_between_flat_cuts(self):
+        """Fraise plate Ø32, 8 lignes : la liaison angulaire passe au-dessus de la crête laissée entre les deux
+        plans de coupe du niveau précédent (rayon du plan / cos(π / 8)), pas seulement au-dessus du plan."""
+        import Part
+
+        from cam2027.project import rotary
+
+        R, step = 20.0, 0.25
+        model = rotary.RotaryModel([Part.makeCylinder(15.0, 40.0, FreeCAD.Vector(0, 0, 0),
+                                                      FreeCAD.Vector(1, 0, 0))], (0.0, 0.0))
+        spec = ("cyl", 32.0, 24.0)
+        moves, info, _s = rotary.rough_moves(model, R, rotary.cutter_from_spec(spec), 16.0, 12.0, 2.0, 5.0, step,
+                                             spec=spec, stock_x=(0.0, 40.0))
+        n_a = info["lines"]
+        last_cut, checked = None, 0
+        for a, b in zip(moves, moves[1:]):
+            if a[0] != "rapid":
+                last_cut = a[3]
+            elif b[0] == "rapid" and abs(a[3] - b[3]) < 1e-9 and abs(a[2] - b[2]) > 1e-6 and last_cut is not None:
+                prev_floor = min(0.0, last_cut + step)  # niveau d'avant : son plan au rayon R + prev_floor
+                crest = (R + prev_floor) / math.cos(math.pi / n_a)
+                self.assertGreaterEqual(R + a[3], min(R, crest) - 1e-6, (a, last_cut))
+                checked += 1
+        self.assertGreater(checked, 0)
+
+
+class TestAstraDialog(unittest.TestCase):
+    def setUp(self):
+        if _app() is None:
+            self.skipTest("Qt offscreen unavailable")
+
+    def test_reopened_finish_keeps_its_values(self):
+        """Finition rouverte : angle 0,5° et seuil 12 mm gardés ; ébauche déplacée après la finition : gardée (pas
+        remplacée par « Aucune ») ; une ébauche désactivée n'est pas proposée d'office."""
+        from tests.test_v4_v1 import TestRotary4Operations
+
+        proj, lib = _project("V3 reopen")
+        self.addCleanup(proj.close)
+        rough, _r, finish, _f = TestRotary4Operations._ops(None, proj, lib, {"tilt_deg": 0.5,
+                                                                              "rest_threshold": 12.0})
+        dlg = _dialog(proj, finish)
+        self.addCleanup(dlg.deleteLater)
+        p = dlg.params()
+        self.assertEqual((p["tilt_deg"], p["rest_threshold"], p["from_rough"]), (0.5, 12.0, rough.Name))
+        group = list(proj.job.Operations.Group)
+        group.remove(rough)
+        group.append(rough)
+        proj.job.Operations.Group = group
+        dlg2 = _dialog(proj, finish)
+        self.addCleanup(dlg2.deleteLater)
+        self.assertEqual(dlg2.params()["from_rough"], rough.Name)
+        rough.Active = False
+        dlg3 = _dialog(proj)
+        self.addCleanup(dlg3.deleteLater)
+        dlg3.kind.setCurrentIndex(dlg3.kind.findData("rotary4_finish"))
+        self.assertEqual(dlg3.from_rough.currentData(), "")
 
 
 if __name__ == "__main__":
