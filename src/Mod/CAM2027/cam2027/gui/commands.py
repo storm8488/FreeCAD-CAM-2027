@@ -818,45 +818,22 @@ class Simulate(_Base):
     atelier = "cmd-simulate"
     accel = "Ctrl+Shift+S"
     text = "Simulate"
-    tooltip = "Simulate material removal with the FreeCAD CAM simulator"
+    tooltip = "Animated simulation: the tool follows the program and removes the material, as the material check does (3 axes, two-sided, round stock and A axis)"
 
     def Activated(self):
         proj = _need_project()
         if proj is None:
             return
-        if not proj.has_job or not proj.operations():
+        from ..project import twosided
+
+        if not proj.has_job or not twosided.all_operations(proj):  # recto-verso : les deux faces
             _warn(tr("No operation to simulate."))
             return
-        uses_a = a_axis_operations(proj)
-        if uses_a:
-            # le simulateur de FreeCAD ignore A et se fige sur un parcours G93 de 180 000 lignes (finition 3D
-            # rotative de la figurine) : la simulation 4 axes de Fraiz, elle, enlève la matière autour de l'axe A
-            from .rotarysim import open_rotary_simulation
+        # simulation animée de Fraiz pour tous les jobs (le simulateur de FreeCAD ignore A, part d'un brut plein en
+        # face B et se figeait sur les gros parcours)
+        from . import rotarysim
 
-            _info(tr("The FreeCAD simulator does not handle the A axis ({ops}): Fraiz opens its 4-axis simulation instead, which removes the material around the A axis.",  # noqa: E501
-                     ops=", ".join(uses_a)))
-            return open_rotary_simulation(proj)
-        for module in ("Path.Main.Gui.SimulatorGL", "Path.Main.Gui.Simulator"):  # l'atelier CAM peut être absent
-            try:
-                __import__(module)
-            except Exception:
-                pass
-        commands = FreeCADGui.listCommands()
-        name = next((c for c in ("CAM_SimulatorGL", "CAM_Simulator") if c in commands), None)
-        if name is None:
-            _warn(tr("No simulator command is available in this FreeCAD (expected CAM_SimulatorGL or CAM_Simulator)."))
-            return
-        proj.doc.recompute()
-        FreeCADGui.Selection.clearSelection()
-        FreeCADGui.Selection.addSelection(proj.job)
-        if not free_task_panel():
-            return
-        if name == "CAM_SimulatorGL":
-            excluded = start_simulator(proj)
-            if excluded:
-                _info(tr("Not simulated (the FreeCAD simulator ignores the A axis): {ops}", ops=", ".join(excluded)))
-            return
-        FreeCADGui.runCommand(name)
+        return rotarysim.open_simulation(proj)
 
 
 class RotarySimulation(_Base):
@@ -884,122 +861,6 @@ def a_axis_operations(proj):
         if wrap.is_wrap_op(op) or indexing.is_index_op(op) or rec.get("index_deg") not in (None, 0, 0.0):
             out.append(op.Label)
     return out
-
-
-_simulation = None  # garde le simulateur en vie (sinon le ramasse-miettes ferme sa fenêtre)
-
-
-def free_task_panel():
-    """FreeCAD n'ouvre qu'un panneau de tâches à la fois : « Active task dialog found » au lancement du
-    simulateur si un autre est ouvert. Le simulateur précédent est fermé ; un autre panneau (édition d'une
-    opération FreeCAD...) n'est fermé qu'avec l'accord de l'utilisateur. Retourne True si la place est libre."""
-    dialog = FreeCADGui.Control.activeDialog()
-    if not dialog:
-        return True
-    previous = _simulation
-    if previous is not None and getattr(previous, "taskForm", None) is not None:
-        try:
-            FreeCADGui.Control.closeDialog()
-            QtWidgets.QApplication.processEvents()
-            if not FreeCADGui.Control.activeDialog():
-                return True
-        except Exception:
-            pass
-    answer = QtWidgets.QMessageBox.question(
-        FreeCADGui.getMainWindow(), "Fraiz",
-        tr("Another task panel is open. Close it (unsaved changes in it are lost) and start the simulation?"),
-        QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
-    if answer != QtWidgets.QMessageBox.Yes:
-        return False
-    FreeCADGui.Control.closeDialog()
-    QtWidgets.QApplication.processEvents()
-    return not FreeCADGui.Control.activeDialog()
-
-
-def start_simulator(proj, play=True):
-    """Simulateur d'enlèvement de matière de FreeCAD (fenêtre avec lecture / pause / pas à pas), réglé :
-    opérations qui utilisent A décochées, lecture lancée. Retourne les libellés exclus."""
-    global _simulation
-    from Path.Main.Gui import SimulatorGL
-    from ..project import indexing, wrap
-
-    FreeCAD.setActiveDocument(proj.doc.Name)  # le simulateur liste les jobs de FreeCAD.ActiveDocument
-    FreeCADGui.ActiveDocument = FreeCADGui.getDocument(proj.doc.Name)
-    FreeCADGui.Selection.clearSelection()
-    FreeCADGui.Selection.addSelection(proj.job)
-    sim = SimulatorGL.CAMSimulation()
-    sim.Activate()
-    form = sim.taskForm.form
-    reg = proj.registry
-    excluded = []
-    for i, op in enumerate(sim.operations):
-        rec = reg.get(proj.base_operation(op).Name, {})
-        uses_a = wrap.is_wrap_op(op) or indexing.is_index_op(op) or rec.get("index_deg") not in (None, 0, 0.0)
-        if uses_a:
-            form.listOperations.item(i).setCheckState(QtCore.Qt.CheckState.Unchecked)
-            if not indexing.is_index_op(op):
-                excluded.append(op.Label)
-    _simulation = sim
-    side_b_note(proj, sim)
-    if play and form.toolButtonPlay.isEnabled():
-        sim.SimPlay()
-    return excluded
-
-
-def side_b_note(proj, sim):
-    """Recto-verso : quand le job choisi est celui de la face B, le simulateur de FreeCAD part du brut laissé
-    par la face A, retourné (``twosided.side_b_sim_stock`` : solide en colonnes qui tient dans ses 65 535
-    sommets), à la place du brut plein du job ; une ligne en tête de sa fenêtre le dit. Si cette conversion
-    échoue, le brut plein reste et l'avertissement le dit (le contrôle matière, lui, enchaîne A puis B)."""
-    from ..project import twosided
-
-    if not twosided.is_two_sided(proj):
-        return None
-    form = sim.taskForm.form
-    note = QtWidgets.QLabel(tr("Side B simulated on a full stock: what side A left is not shown here. The material check machines side A, then side B on what side A left."))
-    note.setWordWrap(True)
-    note.setObjectName("Fraiz_SideBNote")
-    note.setStyleSheet("color: %s; font-weight: bold;" % theme.status_color("warning"))
-    info = QtWidgets.QLabel()
-    info.setWordWrap(True)
-    info.setObjectName("Fraiz_SideBStock")
-    form.layout().insertWidget(0, note)
-    form.layout().insertWidget(0, info)
-    job_b = twosided.jobs(proj)["B"].Name
-    stock = {}  # brut de départ de la face B, calculé une fois par fenêtre du simulateur
-    setup = sim.SetupSimulation
-
-    def on_side_b():
-        job = getattr(sim, "job", None)
-        return job is not None and job.Name == job_b
-
-    def setup_b():  # appelé par « Lecture » : brut du job, remplacé sur la face B
-        setup()
-        if on_side_b() and stock.get("shape") is not None:
-            sim.stock = stock["shape"]
-
-    sim.SetupSimulation = setup_b
-
-    def follow(_i=None):
-        if on_side_b() and stock.get("shape") is None:
-            try:
-                with busy(tr("Stock left by side A...")) as b:
-                    res = twosided.side_b_sim_stock(proj)
-                if not b.stopped:
-                    stock.update(res)
-            except Exception as exc:
-                FreeCAD.Console.PrintWarning("Fraiz: %s\n" % tr("Stock left by side A not available: {error}",
-                                                                error=tr_msg(exc)))
-        ok = on_side_b() and stock.get("shape") is not None
-        note.setVisible(on_side_b() and not ok)
-        info.setVisible(ok)
-        if ok:
-            info.setText(tr("Side B starts from the stock left by side A, turned over (columns of {cell:.1f} mm).",
-                            cell=stock["cell"]))
-
-    form.comboJobs.currentIndexChanged.connect(follow)
-    follow()
-    return note
 
 
 class MaterialCheck(_Base):

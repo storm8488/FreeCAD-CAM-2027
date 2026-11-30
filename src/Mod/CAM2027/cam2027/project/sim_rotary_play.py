@@ -13,16 +13,12 @@ au fil de la lecture, donc la même matière enlevée que le contrôle matière 
 """
 
 import math
-import time
 
 from . import sim_rotary
+from .sim_play import CLEARANCE, RAPID_FACTOR, Player
 
-#: vitesse des rapides face aux avances de coupe, pour l'abscisse de lecture
-RAPID_FACTOR = 5.0
 #: un instantané au plus tard après ce temps de balayage (s) : un recul rebalaye peu
 SNAPSHOT_SECONDS = 1.0
-#: hauteur affichée et comptée au-dessus du brut au plus (premier état sans Z : à l'infini)
-CLEARANCE = 30.0
 
 
 def _np():
@@ -31,7 +27,7 @@ def _np():
     return numpy
 
 
-class RotaryPlayer(object):
+class RotaryPlayer(Player):
     """``ops`` : (libellé, profil ou None, états, numéros de commande ou None) par opération, parcouru une fois ;
     profil None = positionnement de A (montré, aucune coupe)."""
 
@@ -55,7 +51,6 @@ class RotaryPlayer(object):
         self.P = np.concatenate(parts) if parts else np.zeros((0, 4))
         self.rapid = np.concatenate(rapids) if rapids else np.zeros(0, dtype=bool)
         self.numbers = np.concatenate(numbers) if numbers else np.zeros(0, dtype=np.int64)
-        self.starts = np.array([o[2] for o in self.ops], dtype=np.int64)
         R = stock.radius
         H = np.minimum(self.P[:, 2], R + CLEARANCE)
         if n:
@@ -65,7 +60,6 @@ class RotaryPlayer(object):
             self.distance = np.concatenate([[0.0], np.cumsum(step)])
         else:
             self.distance = np.zeros(0)
-        self.length = float(self.distance[-1]) if n else 0.0
         # coût estimé du balayage de chaque état (positions de coupe du segment qui y arrive, comme
         # ``sweep_states`` ; 0 au-dessus du brut) : une tranche se choisit en coût, pas en nombre d'états (une
         # tranche agrandie sur des rapides au-dessus du brut durait des secondes dans la matière)
@@ -76,16 +70,7 @@ class RotaryPlayer(object):
             low = np.minimum(self.P[:-1, 2], self.P[1:, 2]) < R
             cuts[1:] = np.where(low, np.maximum(1.0, np.ceil(span / pas)), 0.0) + 1.0
         self.cost = np.concatenate([[0.0], np.cumsum(cuts)])
-        self._rate = 1000.0  # positions de coupe balayées par seconde (mesuré)
-        self.done = 0  # états déjà balayés : 0 .. done - 1
-        per = stock.r.nbytes + stock.deep.nbytes
-        self.limit = max(1, int(max_bytes // max(per, 1)))  # instantanés gardés au plus
-        keep = max(1, min(int(snapshots or 1), self.limit))
-        self.marks = sorted({int(k * n // keep) for k in range(keep)})
-        self.work = 0.0  # secondes de balayage cumulées jusqu'à l'état ``done`` (reprises par un instantané)
-        self.seeks = 0  # instantanés repris (la carte a changé sans balayage)
-        self.snapshots = {}  # état -> (r, deep, rapides, premier rapide, travail cumulé)
-        self._store()
+        self._setup(snapshots, max_bytes, SNAPSHOT_SECONDS)
 
     @classmethod
     def from_project(cls, project, resolution=None, tolerance=0.02, **kw):
@@ -99,90 +84,29 @@ class RotaryPlayer(object):
         ops = sim_rotary.operation_states(project, center, sign, skipped, approximations, index=True)
         return cls(stock, ops, center, sign, tolerance, skipped=skipped, approximations=approximations, **kw)
 
-    # -- instantanés --------------------------------------------------------------------------------------------
+    # -- cartes et balayage (``sim_play.Player``) ------------------------------------------------------------------
 
-    def snapshot_marks(self):
-        return list(self.marks)
+    def _arrays(self):
+        return [self.stock.r, self.stock.deep]
 
-    def _store(self):
-        st = self.stock
-        self.snapshots[self.done] = (st.r.copy(), st.deep.copy(), st.rapid_hits, st.rapid_hit_at, self.work)
-        self._last_snap = self.work
-        while len(self.snapshots) > self.limit and len(self.snapshots) > 1:
-            # mémoire pleine : retire l'instantané (ni le premier ni le dernier) dont l'absence coûte le moins de
-            # rebalayage ; deux seulement : le plus ancien après le premier
-            keys = sorted(self.snapshots)
-            if len(keys) < 3:
-                del self.snapshots[keys[-1]]
-                continue
-            work = [self.snapshots[k][4] for k in keys]
-            gaps = [work[i + 1] - work[i - 1] for i in range(1, len(keys) - 1)]
-            del self.snapshots[keys[1 + gaps.index(min(gaps))]]
+    def _values(self):
+        return self.stock.rapid_hits, self.stock.rapid_hit_at
 
-    def seek(self, target):
-        """Va à l'instantané le plus proche avant ``target`` : en arrière toujours, en avant s'il évite du
-        balayage (instantané pris lors d'une lecture précédente)."""
-        np = _np()
-        target = max(0, min(int(target), self.count))
-        k = max(m for m in self.snapshots if m <= target)
-        if target >= self.done and k <= self.done:
-            return
-        r, deep, hits, at, self.work = self.snapshots[k]
-        self.seeks += 1
-        self._last_snap = self.work
-        np.copyto(self.stock.r, r)
-        np.copyto(self.stock.deep, deep)
-        self.stock.rapid_hits, self.stock.rapid_hit_at = hits, at
-        self.done = k
+    def _set_values(self, values):
+        self.stock.rapid_hits, self.stock.rapid_hit_at = values
 
-    # -- balayage -------------------------------------------------------------------------------------------------
-
-    def op_at(self, i):
-        np = _np()
-        return int(np.searchsorted(self.starts, i, "right") - 1)
-
-    def advance(self, target, budget=None, stop=None):
-        """Balaye les états jusqu'à ``target`` (exclu) ; ``budget`` (s) : rend la main dès qu'il est dépassé (au
-        moins une tranche) ; ``stop`` : rend aussi la main après la tranche où il devient vrai. Retourne ``done``."""
-        import bisect
-
-        np = _np()
-        target = max(0, min(int(target), self.count))
-        stop_at = None if budget is None else time.perf_counter() + budget
-        while self.done < target:
-            o = self.op_at(self.done)
-            _label, profile, start, end = self.ops[o]
-            m = bisect.bisect_right(self.marks, self.done)
-            j = min(target, end, self.marks[m] if m < len(self.marks) else self.count)
-            if budget is not None:  # tranche d'environ 1/4 du budget au rythme mesuré, un état au moins
-                limit = self.cost[self.done] + max(1.0, self._rate * budget / 4.0)
-                j = max(self.done + 1, min(j, int(np.searchsorted(self.cost, limit, "right")) - 1))
-            if profile is not None:
-                resume = self.done > start  # repart du dernier état balayé, sans le recouper
-                a = self.done - 1 if resume else self.done
-                rows = self.P[a:j].tolist()
-                states = list(zip(self.rapid[a:j].tolist(), map(tuple, rows)))
-                t = time.perf_counter()
-                self.stock.sweep_states(states, profile, self.tolerance, resume=resume)
-                dt = time.perf_counter() - t
-                self.work += dt
-                if dt > 0.002:  # rythme lissé (une tranche trop courte mesure surtout le surcoût)
-                    rate = (self.cost[j] - self.cost[self.done]) / dt
-                    self._rate = max(50.0, 0.7 * self._rate + 0.3 * rate)
-            self.done = j
-            due = self.done in self.marks or self.work - self._last_snap >= SNAPSHOT_SECONDS
-            if due and self.done not in self.snapshots:
-                self._store()
-            if stop_at is not None and time.perf_counter() >= stop_at or stop is not None and stop():
-                break
-        return self.done
+    def _sweep(self, o, j):
+        _label, profile, start, _end = self.ops[o]
+        if profile is None:  # positionnement de A : aucune coupe
+            return False
+        resume = self.done > start  # repart du dernier état balayé, sans le recouper
+        a = self.done - 1 if resume else self.done
+        rows = self.P[a:j].tolist()
+        states = list(zip(self.rapid[a:j].tolist(), map(tuple, rows)))
+        self.stock.sweep_states(states, profile, self.tolerance, resume=resume)
+        return True
 
     # -- position de la fraise --------------------------------------------------------------------------------------
-
-    def index_at(self, d):
-        """Nombre d'états appliqués quand la lecture est à l'abscisse ``d``."""
-        np = _np()
-        return int(min(self.count, np.searchsorted(self.distance, d, "right")))
 
     def pose(self, d):
         """``((X, dy, h, φ), i)`` : fraise à l'abscisse ``d`` (interpolée entre deux états, comme la machine) ;
@@ -201,14 +125,6 @@ class RotaryPlayer(object):
     def _clip(self, p):
         x, dy, h, phi = (float(v) for v in p)
         return x, dy, min(h, self.stock.radius + CLEARANCE), phi
-
-    def operation(self, i):
-        """``(libellé, profil)`` de l'opération de l'état ``i``."""
-        label, profile, _s, _e = self.ops[self.op_at(i)]
-        return label, profile
-
-    def command_number(self, i):
-        return int(self.numbers[i])
 
     def machine_line(self, i):
         """Position machine de l'état ``i`` en G-code (A en degrés, signe du profil)."""

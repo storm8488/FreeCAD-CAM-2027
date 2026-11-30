@@ -719,7 +719,7 @@ class Navigator(QtWidgets.QWidget):
         if pending:
             detail += ", %s" % tr("{n} to recompute", n=pending)
         self.vrows["paths"].set_state(bool(ops) and bad == 0 and not pending, detail if ops else tr("no operation yet"))
-        self.vrows["sim"].set_state(None, tr("preview run of the toolpaths in the FreeCAD simulator (A axis excluded)"))
+        self.vrows["sim"].set_state(None, tr("animated run of the toolpaths, same material removal as the material check"))
         last = proj.last_check() if proj.has_job else None
         # l'empreinte des parcours resérialise tout le G-code : seulement dans l'espace Vérifier et exporter
         fresh = (last is not None and last.get("fingerprint") == proj._paths_fingerprint()) if self.space == "verify"             else (last is not None)
