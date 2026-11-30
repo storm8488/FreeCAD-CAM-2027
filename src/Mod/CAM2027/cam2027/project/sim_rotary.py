@@ -156,6 +156,7 @@ class RadialStock(object):
             self.inner_hi = np.asarray(inner[1], dtype=float)
             self.deep_inner = np.full(self.inner_hi.shape, np.inf)
             self.under_inner = np.zeros(self.inner_hi.shape)
+            self.under_inner_lo = np.full(self.inner_hi.shape, np.nan)
 
     def reserve_holes(self):
         """Couches des creux (``HOLES`` par cellule), vides."""
@@ -518,21 +519,27 @@ class RadialStock(object):
         if self.floor is not None:  # dans l'intervalle plein extérieur de la pièce seulement
             pflat, uflat = self.deep_part.reshape(-1), self.under.reshape(-1)
             pflat[cells] = np.minimum(pflat[cells], np.minimum.reduceat(sp[order], starts))
-            pen_s = pen[order]
-            gmax = np.maximum.reduceat(pen_s, starts)
-            grow = gmax > uflat[cells]
-            if grow.any():  # bas du morceau enlevé dans la pièce (sortie - pen) de l'entrée qui donne le maximum
-                grp = np.cumsum(first) - 1
-                best = np.nonzero((pen_s == gmax[grp]) & grow[grp])[0]
-                g, pos = np.unique(grp[best], return_index=True)
-                self.under_lo.reshape(-1)[cells[g]] = sb_s[best[pos]] - pen_s[best[pos]]
-            uflat[cells] = np.maximum(uflat[cells], gmax)
+            self._note_under(uflat, self.under_lo.reshape(-1), cells, starts, first, sb_s, pen[order])
             for k in range(spi.shape[1]):
                 dk, uk = self.deep_inner[k].reshape(-1), self.under_inner[k].reshape(-1)
                 dk[cells] = np.minimum(dk[cells], np.minimum.reduceat(spi[order, k], starts))
-                uk[cells] = np.maximum(uk[cells], np.maximum.reduceat(peni[order, k], starts))
+                self._note_under(uk, self.under_inner_lo[k].reshape(-1), cells, starts, first, sb_s, peni[order, k])
         rflat[cells] = np.minimum(rflat[cells], np.minimum.reduceat(np.where(conn, smin_s, np.inf), starts))
         self._dig(cells, cell_s, smin_s, sb_s)
+
+    @staticmethod
+    def _note_under(uflat, loflat, cells, starts, first, sb_s, pen_s):
+        """``under`` (maximum des ``pen``) et, pour ``_normal_gouge``, le bas du morceau de pièce enlevé par l'entrée
+        qui le donne (sortie - pen)."""
+        np = _np()
+        gmax = np.maximum.reduceat(pen_s, starts)
+        grow = gmax > uflat[cells]
+        if grow.any():
+            grp = np.cumsum(first) - 1
+            best = np.nonzero((pen_s == gmax[grp]) & grow[grp])[0]
+            g, pos = np.unique(grp[best], return_index=True)
+            loflat[cells[g]] = sb_s[best[pos]] - pen_s[best[pos]]
+        uflat[cells] = np.maximum(uflat[cells], gmax)
 
     def _buried_hits(self, cand, starts, first, cell_s, sb_s, smin_s, tolerance, rapid_s):
         """Rapides qui ne ressortent pas (indices ``cand`` des entrées triées par cellule) : True si la matière
@@ -1016,7 +1023,9 @@ class RadialStock(object):
                                   -np.inf)
                     parts.append((np.where(np.isfinite(top), lowk - self.deep_inner[k], -np.inf),
                                   self.deep_inner[k], top, nan, top))
-                    parts.append((np.where(np.isfinite(top), self.under_inner[k], -np.inf), nan, nan, nan, nan))
+                    lo_u = self.under_inner_lo[k]
+                    parts.append((np.where(np.isfinite(top), self.under_inner[k], -np.inf), lo_u,
+                                  lo_u + self.under_inner[k], fl, top))
                 where = np.where(gk > gouge, lowk, where)
                 gouge = np.maximum(gouge, gk)
         if triangles is not None and np.max(gouge) > tolerance:

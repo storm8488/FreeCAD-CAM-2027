@@ -51,13 +51,15 @@ class TestGougeNormalToThePart(unittest.TestCase):
     """Entaille perpendiculaire à la pièce, pas le long du rayon : la boule d'une reprise inclinée prend un flanc
     presque parallèle aux rayons (figurine : 0,042 mm le long du rayon pour 0,004 mm d'entaille, export bloqué)."""
 
-    def _run(self, depth):
+    def _run(self, depth, overhang=False):
         import FreeCAD
         import Part
 
         st = sim_rotary.RadialStock(0.0, 20.0, 12.0, res=0.25)
         # pièce : y dans [2, 6] ; les rayons proches de θ = 0 entrent par la face y = 2 presque de biais
         shapes = [Part.makeBox(20.0, 4.0, 22.0, FreeCAD.Vector(0.0, 2.0, -11.0))]
+        if overhang:  # un surplomb plus loin sur les mêmes rayons : la face y = 2 est dans l'intervalle du bas
+            shapes.append(Part.makeBox(20.0, 0.4, 0.4, FreeCAD.Vector(0.0, 2.1, 11.2)))
         part, floor, inner = st.part_intervals(shapes, (0.0, 0.0))
         st.set_part(part, floor, inner)
         # boule Ø6 contre la face y = 2, enfoncée de ``depth`` perpendiculairement à la face (axe de la fraise
@@ -70,6 +72,13 @@ class TestGougeNormalToThePart(unittest.TestCase):
     def test_grazing_flank_within_tolerance(self):
         along, normal = self._run(0.008)
         self.assertGreater(along["gouge_max"], 0.02)  # le long du rayon : 0,008 / sin θ
+        self.assertEqual(normal["gouge_cells"], 0, normal["gouge_max"])
+
+    def test_grazing_flank_under_an_overhang(self):
+        """Même flanc sous un surplomb (intervalle plein plus bas sur le rayon) : figurine, X -34,8 à 2,9 mm de
+        l'axe, 0,032 mm le long du rayon."""
+        along, normal = self._run(0.008, overhang=True)
+        self.assertGreater(along["gouge_max"], 0.02)
         self.assertEqual(normal["gouge_cells"], 0, normal["gouge_max"])
 
     def test_real_gouge_still_reported(self):
