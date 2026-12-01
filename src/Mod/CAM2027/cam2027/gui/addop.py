@@ -17,6 +17,18 @@ from . import opblocks, state, theme
 from .inspector import Page
 from .labels import preset_label
 
+#: (clé, libellé, icône) des opérations 4 axes proposées quand le job a un axe A ; la clé est la stratégie du
+#: dialogue rotatif (« rotary » : le dialogue sans stratégie imposée, « wrap_engrave » : celui de la gravure enroulée)
+FOUR_AXIS = (
+    ("rotary4_rough", "4-axis roughing", "cmd-rotary"),
+    ("rotary4_finish", "4-axis finishing", "cmd-rotary"),
+    ("rotary4_rest", "4-axis rest machining", "cmd-rotary"),
+    ("rotary", "Rotary machining (A axis)", "cmd-rotary"),
+    ("wrap_engrave", "Wrapped engraving (A axis)", "cmd-wrap-engrave"),
+    ("wrap_contour", "Wrapped contour (continuous A axis)", "cmd-rotary"),
+    ("wrap_pocket", "Wrapped pocket (continuous A axis)", "cmd-rotary"),
+)
+
 
 class AddOperationPage(Page):
     def __init__(self, proj, base, parent=None):
@@ -49,6 +61,7 @@ class AddOperationPage(Page):
 
         # 1. résultat : une famille par bouton
         b1 = block("result", "1. What result do you want?", "cmd-add-operation")
+        self._build_four_axis(b1)
         self.family_buttons = {}
         grid = QtWidgets.QGridLayout()
         grid.setSpacing(4)
@@ -141,6 +154,36 @@ class AddOperationPage(Page):
             # faces / arêtes sélectionnées : le contour est le résultat le plus courant
             first = "contour"
         self._pick_family(first)
+
+    def _build_four_axis(self, b1):
+        """Groupe « 4 axes », en premier, quand le job a un axe A : chaque bouton ouvre le dialogue de l'opération."""
+        self.four_axis_buttons = {}
+        self.four_axis_group = None
+        if not self.proj.machine.rotary.present:
+            return
+        group = QtWidgets.QGroupBox(tr("4 axes"))
+        grid = QtWidgets.QGridLayout(group)
+        grid.setSpacing(4)
+        for i, (key, label, icon) in enumerate(FOUR_AXIS):
+            b = QtWidgets.QToolButton()
+            b.setText(tr(label))
+            b.setIcon(theme.icon(icon))
+            b.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+            b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+            b.clicked.connect(lambda _c=False, k=key: self._open_four_axis(k))
+            grid.addWidget(b, i // 2, i % 2)
+            self.four_axis_buttons[key] = b
+        b1.body_layout.addWidget(group)
+        self.four_axis_group = group
+
+    def _open_four_axis(self, key):
+        from . import commands
+
+        with undo.transaction(self.proj.doc, tr("Add operation")):
+            if key == "wrap_engrave":
+                commands.open_wrap_dialog(self.proj)
+            else:
+                commands.open_wrap_dialog(self.proj, rotary=True, kind=None if key == "rotary" else key)
 
     # -- choix ---------------------------------------------------------------------------------------
 

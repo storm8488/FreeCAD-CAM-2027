@@ -2218,6 +2218,7 @@
   "Simulation failed: {error}": "La simulation a échoué : {error}",
   "The simulation needs a 3D view of the project.": "La simulation a besoin d'une vue 3D du projet.",
   "animated run of the toolpaths, same material removal as the material check": "parcours joués en animation, même enlèvement de matière que le contrôle matière",
+  "4 axes": "4 axes",
   "4-axis roughing": "Ébauche 4 axes",
   "4-axis finishing": "Finition 4 axes",
   "4-axis rest machining": "Reprise 4 axes",
