@@ -24,10 +24,14 @@ type  fraise Vectric           géométrie -> outil Fraiz
 Les angles stockés sont des angles inclus (base réelle : conique « R0,5 5,4° » -> ``included_angle`` = 10,8).
 Unités (``units``) : 0 = mm, 1 = pouces. Vectric ne stocke pas la longueur de coupe : elle est déduite de la
 forme (hauteur du cône pour une V, montée du cône jusqu'au diamètre de queue pour une conique, 3 diamètres
-sinon) ; la longueur totale ajoute 25 mm de queue, la sortie d'outil 5 mm au-dessus de la coupe.
+sinon) ; la longueur totale ajoute 25 mm de queue, la sortie d'outil 5 mm au-dessus de la coupe ; ces
+valeurs déduites sont signalées (rapport d'import, description, étiquette ``ESTIMATED_TAG``) et chaque parcours rotatif
+avec une telle fraise avertit que le dégagement de la queue et du porte-outil n'est pas vérifié.
 """
 
 import math
+import os
+import pathlib
 import sqlite3
 
 from ..i18n import UserError
@@ -49,6 +53,8 @@ VECTRIC_TYPES = {
 SHANK_LENGTH = 25.0
 #: sortie d'outil au-dessus de la longueur de coupe (mm), assemblage créé à l'import
 STICKOUT_MARGIN = 5.0
+#: étiquette des fraises dont la longueur de coupe (et donc la sortie d'outil) est déduite, pas lue dans la base
+ESTIMATED_TAG = "lengths-estimated"
 _COLUMNS = ("tool_type", "units", "diameter", "included_angle", "flat_diameter", "num_flutes", "flute_length",
             "tip_radius")
 
@@ -65,13 +71,21 @@ def _text(raw):
         return raw.decode("cp1252", errors="replace")
 
 
-def read_vtdb(path):
-    """Géométries de la base ``path`` (lecture seule) : liste de dicts (colonnes ``_COLUMNS`` + ``name``)."""
-    uri = "file:%s?mode=ro" % path.replace("\\", "/")
+def connect_ro(path):
+    """Connexion SQLite en lecture seule à la base ``path`` : URI ``file:`` encodée (« # », « ? », « % » du chemin
+    ne coupent pas ``mode=ro``), base jamais créée ni modifiée ; ``ValueError`` si elle ne s'ouvre pas."""
+    if not os.path.isfile(path):
+        raise ValueError("base Vectric introuvable : %s" % path)
+    uri = pathlib.Path(path).resolve().as_uri() + "?mode=ro"
     try:
-        con = sqlite3.connect(uri, uri=True)
+        return sqlite3.connect(uri, uri=True)
     except sqlite3.Error as exc:
         raise ValueError("base Vectric illisible : %s" % exc)
+
+
+def read_vtdb(path):
+    """Géométries de la base ``path`` (lecture seule) : liste de dicts (colonnes ``_COLUMNS`` + ``name``)."""
+    con = connect_ro(path)
     try:
         con.text_factory = bytes
         cols = ", ".join("g." + c for c in _COLUMNS)
@@ -101,7 +115,7 @@ def tool_name(raw):
     name = (raw.get("name") or "").strip()
     if name and "{" not in name:
         return name
-    label = VECTRIC_TYPES.get(int(raw["tool_type"]), "Vectric tool")
+    label = VECTRIC_TYPES.get(raw.get("tool_type"), "Vectric tool")
     scale = 25.4 if raw.get("units") == 1 else 1.0
     text = "%s %g mm" % (label, round(float(raw.get("diameter") or 0.0) * scale, 3))
     if raw.get("included_angle"):
@@ -112,6 +126,8 @@ def tool_name(raw):
 def geometry_of(raw):
     """Fraise Vectric (dict d'une ligne ``tool_geometry``) -> ``(type Fraiz, champs de ToolGeometry, notes)``.
     ``ValueError`` pour un type sans équivalent (laser, outil de forme, filetage...)."""
+    if raw.get("tool_type") is None:
+        raise ValueError("tool type missing")
     t = int(raw["tool_type"])
     scale = 25.4 if raw.get("units") == 1 else 1.0
     d = (_f(raw, "diameter") or 0.0) * scale
@@ -120,6 +136,7 @@ def geometry_of(raw):
     tip_r = (_f(raw, "tip_radius") or 0.0) * scale
     flute = _f(raw, "flute_length")
     flute = flute * scale if flute else None
+    estimated = flute is None
     notes = []
     if d <= 0:
         raise ValueError("diameter missing")
@@ -159,15 +176,21 @@ def geometry_of(raw):
     g["flute_length"] = flute
     g["overall_length"] = flute + SHANK_LENGTH
     g["body_length"] = flute + STICKOUT_MARGIN  # sortie d'outil par défaut des assemblages
+    if estimated:
+        notes.append("cutting length %g mm, overall length %g mm and stickout %g mm estimated (not in the Vectric "
+                     "database): check them before trusting the shank and holder clearance"
+                     % (flute, g["overall_length"], g["body_length"]))
     return kind, g, notes
 
 
 def vectric_tool(raw):
     """Outil Fraiz d'une ligne ``tool_geometry`` (sans préréglage ni assemblage)."""
-    kind, g, _notes = geometry_of(raw)
+    kind, g, notes = geometry_of(raw)
     flutes = raw.get("num_flutes")
+    estimated = not raw.get("flute_length")
     return ToolDefinition(tool_name(raw), kind, ToolGeometry(**g), flute_count=int(flutes) if flutes else 2,
-                          vendor="Vectric", tags=["aspire"])
+                          vendor="Vectric", tags=["aspire"] + ([ESTIMATED_TAG] if estimated else []),
+                          description="; ".join(notes))
 
 
 def import_vectric_library(path, library):
@@ -176,11 +199,13 @@ def import_vectric_library(path, library):
     report = ConversionReport()
     existing = {_same_tool_key(t) for t in library.tools.values()}
     for index, raw in enumerate(read_vtdb(path), 1):
-        name = tool_name(raw) if raw.get("diameter") else "#%d" % index
+        name = "#%d" % index
         try:
+            if raw.get("diameter"):
+                name = tool_name(raw)
             _kind, _g, notes = geometry_of(raw)
             tool = vectric_tool(raw)
-        except (ValueError, UserError) as exc:
+        except (ValueError, TypeError, UserError) as exc:  # ligne incomplète ou abîmée : les autres continuent
             report.skipped.append((name, str(exc)))
             continue
         if _same_tool_key(tool) in existing:

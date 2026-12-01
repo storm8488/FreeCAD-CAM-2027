@@ -150,6 +150,7 @@
   "Import Aspire / VCarve tools...": "Importer les fraises Aspire / VCarve...",
   "Import Aspire / VCarve tools": "Importer les fraises Aspire / VCarve",
   "Aspire import report": "Rapport d'import Aspire",
+  "tool {name}: cutting length and stickout were estimated at the Aspire import, not measured: the shank and holder clearance is not verified, check them in the tool library": "fraise {name} : longueur de coupe et sortie d'outil estimées à l'import Aspire, pas mesurées : le dégagement de la queue et du porte-outil n'est pas vérifié, contrôlez-les dans la bibliothèque d'outils",
   "Imported {n} tool(s). This importer is not yet validated on a real Fusion export.": "{n} outil(s) importé(s). Cet importateur n'est pas encore validé sur un export Fusion réel.",
   "Export the library": "Exporter la bibliothèque",
   "Open a library": "Ouvrir une bibliothèque",

@@ -30,6 +30,7 @@ import math
 
 from ..i18n import Msg, UserError, tr, tr_msg
 from ..tools.model import tapered_ball_cutter, taper_cutter
+from ..tools.vectric_import import ESTIMATED_TAG
 from . import wrap as wrapmod
 
 KINDS = {
@@ -1505,6 +1506,9 @@ def generate(project, op):
         tool_r = wrapmod.engrave_reach(tool, p["depth"])
     safe = p["safe_margin"]
     warnings, generated = [], []
+    if ESTIMATED_TAG in (tool.tags or ()):  # longueurs déduites à l'import Aspire : rien de mesuré
+        generated.append(tr_msg(Msg("tool {name}: cutting length and stickout were estimated at the Aspire import, not measured: the shank and holder clearance is not verified, check them in the tool library",  # noqa: E501
+                                    name=tool.name)))
     if kind in ("wrap_contour", "wrap_pocket"):
         wrapmod.check_depth(p["depth"], radius)
         base = []
