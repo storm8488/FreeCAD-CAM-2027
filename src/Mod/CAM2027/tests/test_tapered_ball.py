@@ -93,9 +93,33 @@ class TestTaperedBallCutter(unittest.TestCase):
         self.addCleanup(proj.close)
         dlg = RotaryDialog(proj, None)
         self.addCleanup(dlg.deleteLater)
-        self.assertFalse(dlg.asm.fits(tool))
+        # nuit 6 : acceptée aussi en contour / poche enroulés, décalée de sa demi-largeur réelle à la profondeur
+        self.assertTrue(dlg.asm.fits(tool))
         dlg.kind.setCurrentIndex(dlg.kind.findData("rotary3d"))
         self.assertTrue(dlg.asm.fits(tool))
+        import Part
+
+        from cam2027.project import rotary, wrap
+        from tests.test_n6_tools4 import wrap_clearance
+
+        depth = -3.0  # sous la boule (0,5 mm) : le cône coupe, plus large que la boule
+        drw = proj.doc.addObject("Part::Feature", "Drw")
+        drw.Shape = Part.makePolygon([FreeCAD.Vector(10, 10, 0), FreeCAD.Vector(30, 10, 0),
+                                      FreeCAD.Vector(30, 30, 0), FreeCAD.Vector(10, 30, 0),
+                                      FreeCAD.Vector(10, 10, 0)])
+        proj.doc.recompute()
+        asm = proj.library.assemblies_for_tool(tool.id)[0].id
+        reach = wrap.engrave_reach(tool, depth)
+        self.assertGreater(reach, 0.5 + 0.1)  # plus que la boule seule
+        self.assertAlmostEqual(rotary._edge_rise(rotary.make_cutter(tool)[0], reach * 0.999), -depth, delta=0.01)
+        for kind, want_inside in (("wrap_contour", False), ("wrap_pocket", True)):
+            op, _rec = rotary.add_operation(proj, kind, kind, asm, tool.presets[0].id, base=[(drw, [])],
+                                            params={"depth": depth, "step_down": 1.0})
+            _l, moves = rotary.generate(proj, op)
+            inside, dist = wrap_clearance(moves, (10.0, 10.0, 30.0, 30.0), 20.0, depth)
+            self.assertTrue(len(dist), kind)
+            self.assertTrue((inside == want_inside).all(), kind)
+            self.assertGreaterEqual(float(dist.min()), reach - 0.02, kind)
 
     def test_toolbit_and_3d_finishing_cutter(self):
         """ToolBit FreeCAD : angle inclus (2 x 5,4°) et diamètre en haut du cône ; la finition 3D (OCL_Tool de

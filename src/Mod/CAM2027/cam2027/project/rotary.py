@@ -29,7 +29,8 @@ coupe) et tracés par ``wrap.preview_polylines``.
 import math
 
 from ..i18n import Msg, UserError, tr, tr_msg
-from ..tools.model import tapered_ball_cutter
+from ..tools.model import tapered_ball_cutter, taper_cutter
+from ..tools.vectric_import import ESTIMATED_TAG
 from . import wrap as wrapmod
 
 KINDS = {
@@ -42,7 +43,7 @@ SIDES = ("outside", "inside", "on")
 WRAP_TOOLS = ("endmill", "ballend", "bullnose")
 #: fraises coniques (V, gravure, chanfrein, conique à bout rond) : la finition 3D rotative les accepte (cône
 #: d'OpenCamLib)
-CONE_TOOLS = ("vbit", "engrave", "chamfer", "taperedball")
+CONE_TOOLS = ("vbit", "engrave", "chamfer", "taperedball", "taper")
 #: écart de discrétisation des contours déroulés (mm)
 DEFLECTION = 0.01
 #: longueur maximale d'un morceau de passe de paroi radiale (le contact est recalculé à chaque point, mm)
@@ -1165,6 +1166,18 @@ def cutter_spec(tool):
         if half <= 1e-6 or top <= ball + 1e-6:
             return ("drop", ball, ball / 2.0, length), ball / 2.0
         return ("ballcone", ball, top, math.radians(half)), top / 2.0
+    if tool.tool_type == "taper":  # conique à bout plat, torique ou rond (``taper_cutter``)
+        _tip, d, rc, top, half = taper_cutter(g)
+        a = math.radians(half)
+        if half <= 1e-6 or top <= d + 1e-6:  # sans cône
+            if rc > 1e-9:
+                return ("drop", d, rc, length), d / 2.0
+            return ("cyl", d, length), d / 2.0
+        if rc >= d / 2.0 - 1e-9:
+            return ("ballcone", d, top, a), top / 2.0
+        if rc > 1e-9:
+            return ("bullcone", d, rc, top, a), top / 2.0
+        return ("cylcone", d, top, a), top / 2.0
     if tool.tool_type in CONE_TOOLS and g.tip_included_angle_deg:
         half = math.radians(g.tip_included_angle_deg / 2.0)
         tip = g.tip_diameter or 0.0
@@ -1183,7 +1196,7 @@ def cutter_from_spec(spec):
         return ball_or_bull(*args)
     ocl = ocl_module()
     return {"cyl": ocl.CylCutter, "cylcone": ocl.CylConeCutter, "cone": ocl.ConeCutter,
-            "ballcone": ocl.BallConeCutter}[kind](*args)
+            "ballcone": ocl.BallConeCutter, "bullcone": ocl.BullConeCutter}[kind](*args)
 
 
 def make_cutter(tool):
@@ -1415,9 +1428,11 @@ KINDS4 = {
     "rotary4_rough": "4-axis roughing",
     "rotary4_finish": "4-axis finishing",
 }
-#: fraises de l'ébauche 4 axes (plate, boule, torique) et de la finition 4 axes (boule, V, conique à bout rond)
-ROUGH4_TOOLS = ("endmill", "ballend", "bullnose")
-FINISH4_TOOLS = ("ballend", "vbit", "engrave", "taperedball")
+#: fraises de l'ébauche et de la finition 4 axes : toute fraise dont OpenCamLib a la forme (``cutter_spec`` : plate,
+#: boule, torique, V, gravure à méplat, chanfrein, conique à bout plat, torique ou rond) ; calcul, simulation et
+#: contrôle prennent sa forme réelle
+ROUGH4_TOOLS = WRAP_TOOLS + CONE_TOOLS
+FINISH4_TOOLS = WRAP_TOOLS + CONE_TOOLS
 
 
 # -- opérations du projet -------------------------------------------------------------------------------------------
@@ -1485,8 +1500,15 @@ def generate(project, op):
     wrapmod.check_stock_axis(project.job, (cy, cz))
     tool = project.library.tool(rec["tool_id"])
     tool_r = tool.geometry.diameter / 2.0
+    if kind in ("wrap_contour", "wrap_pocket"):
+        # demi-largeur réelle de la fraise à la profondeur finale (boule peu profonde, V, conique...) ; les passes
+        # moins profondes, au même décalage, restent dans la saignée de la dernière
+        tool_r = wrapmod.cut_reach(tool, p["depth"])
     safe = p["safe_margin"]
     warnings, generated = [], []
+    if ESTIMATED_TAG in (tool.tags or ()):  # longueurs déduites à l'import Aspire : rien de mesuré
+        generated.append(tr_msg(Msg("tool {name}: cutting length and stickout were estimated at the Aspire import, not measured: the shank and holder clearance is not verified, check them in the tool library",  # noqa: E501
+                                    name=tool.name)))
     if kind in ("wrap_contour", "wrap_pocket"):
         wrapmod.check_depth(p["depth"], radius)
         base = []
@@ -1508,7 +1530,7 @@ def generate(project, op):
                                   radial_walls=radial)
         else:
             check_pocket_contours(wires, base)
-            moves = pocket_moves(wires, radius, tool_r, p["stepover"] * tool.geometry.diameter, p["depth"],
+            moves = pocket_moves(wires, radius, tool_r, p["stepover"] * 2.0 * tool_r, p["depth"],
                                  p["step_down"], safe, p["start"], radial_walls=radial)
     elif kind == "rotary3d":
         shapes = [o.Shape for o in project.job.Model.Group if getattr(o, "Shape", None) is not None]
@@ -1876,13 +1898,13 @@ def add_operation(project, kind, name, assembly_id, preset_id, base=None, params
     job = project.job
     asm, tool, holder = project.library.resolve_assembly(assembly_id)
     if kind == "rotary4_rough" and tool.tool_type not in ROUGH4_TOOLS:
-        raise UserError("4-axis roughing needs a flat, ball or bull nose end mill")
+        raise UserError("4-axis roughing needs a milling cutter (flat, ball, bull nose, V, engraving or tapered)")
     if kind == "rotary4_finish" and tool.tool_type not in FINISH4_TOOLS:
-        raise UserError("4-axis finishing needs a ball, V or tapered ball end mill")
+        raise UserError("4-axis finishing needs a milling cutter (flat, ball, bull nose, V, engraving or tapered)")
     if surface:
         make_cutter(tool)
-    elif tool.tool_type not in WRAP_TOOLS:
-        raise UserError("wrapped contour and pocket need an end mill (flat, ball or bull nose)")
+    elif tool.tool_type not in WRAP_TOOLS + CONE_TOOLS:
+        raise UserError("wrapped contour and pocket need a milling cutter (flat, ball, bull nose, V, engraving or tapered)")
     preset = tool.preset(preset_id)
     values = preset.resolve(tool)
     toolbit, bit_warnings = bridge.create_toolbit(project.doc, tool, label="%s (T%d)" % (tool.name, asm.output.tool_number))

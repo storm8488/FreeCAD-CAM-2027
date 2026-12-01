@@ -38,9 +38,10 @@ class TestRotary4Dialog(unittest.TestCase):
             self.skipTest("Qt offscreen unavailable")
 
     def test_two_operations_offered_with_their_tools_and_settings(self):
-        """Les deux opérations sont dans la liste (l'ancienne finition 3D rotative aussi) ; ébauche : fraise plate,
-        boule ou torique, réglages passe / pas / échantillon / surépaisseur ; finition : boule ou V (plate refusée
-        avec la raison), ébauche de départ, reprise inclinée ; ni dessin déroulé ni note du contour enroulé."""
+        """Les deux opérations sont dans la liste (l'ancienne finition 3D rotative aussi) ; ébauche : toute fraise de
+        fraisage (plate, boule, V...), réglages passe / pas / échantillon / surépaisseur ; finition : toute fraise de
+        fraisage (boule, V, plate...), ébauche de départ, reprise inclinée ; ni dessin déroulé ni note du contour
+        enroulé."""
         from cam2027.i18n import tr
 
         proj, lib = _project("V3 dialog")
@@ -54,8 +55,9 @@ class TestRotary4Dialog(unittest.TestCase):
         dlg.kind.setCurrentIndex(dlg.kind.findData("rotary4_rough"))
         self.assertEqual(dlg.name.text(), tr("4-axis roughing"))
         self.assertTrue(dlg.asm.fits(flat) and dlg.asm.fits(ball))
-        self.assertFalse(dlg.asm.fits(vbit))
-        self.assertEqual(dlg.asm.reject_reason(vbit), tr("4-axis roughing needs a flat, ball or bull nose end mill"))
+        # nuit 6 (accord de l'utilisateur) : toute fraise de fraisage, V comprise, avec sa forme réelle
+        # (parcours vérifié : TestRotary4AllCutters)
+        self.assertTrue(dlg.asm.fits(vbit))
         self.assertIn(dlg.asm.tool().tool_type, ("endmill", "ballend", "bullnose"))
         for key in ("step_down", "stepover", "sample", "leave", "safe"):
             self.assertTrue(_shown(dlg, key), key)
@@ -67,8 +69,7 @@ class TestRotary4Dialog(unittest.TestCase):
         dlg.kind.setCurrentIndex(dlg.kind.findData("rotary4_finish"))
         self.assertEqual(dlg.name.text(), tr("4-axis finishing"))
         self.assertTrue(dlg.asm.fits(ball) and dlg.asm.fits(vbit))
-        self.assertFalse(dlg.asm.fits(flat))
-        self.assertEqual(dlg.asm.reject_reason(flat), tr("4-axis finishing needs a ball, V or tapered ball end mill"))
+        self.assertTrue(dlg.asm.fits(flat))  # nuit 6 : plate et torique acceptées (TestRotary4AllCutters)
         self.assertIn(dlg.asm.tool().tool_type, ("ballend", "vbit", "engrave", "taperedball"))
         for key in ("from_rough", "stepover", "sample", "tilt", "tilt_deg", "rest", "safe"):
             self.assertTrue(_shown(dlg, key), key)
@@ -194,6 +195,41 @@ class TestRotary4MaterialCheck(unittest.TestCase):
         self.assertEqual(rep["simulated"], [rough.Label, finish.Label])
         self.assertEqual(rep["rapid_hits"], 0)
         self.assertEqual(rep["gouge_cells"], 0, (rep["gouge_max"], rep["gouge_at"]))
+
+
+class TestRotary4AllCutters(unittest.TestCase):
+    """Nuit 6 (accord de l'utilisateur) : V en ébauche 4 axes, plate en finition 4 axes, sur le champignon : parcours
+    calculés avec la forme réelle de la fraise (cône OpenCamLib, rayon effectif à la profondeur = celui de la
+    simulation), contrôle matière sans entaille ni rapide dans la matière, sans approximation de forme."""
+
+    def test_vbit_rough_then_flat_finish(self):
+        from cam2027.project import rotary, sim
+
+        proj, lib = _project("V3 all cutters")
+        self.addCleanup(proj.close)
+        flat, vbit = (lib.search(n)[0] for n in ("6 mm flat end mill", "60° V-bit"))
+        spec, _r = rotary.cutter_spec(vbit)
+        self.assertIn(spec[0], ("cone", "cylcone"))  # V (pointe éventuellement plate), pas une boule ni un cylindre
+        cutter = rotary.make_cutter(vbit)[0]
+        profile = sim.ToolProfile.from_library_tool(vbit)[0]
+        tip = (vbit.geometry.tip_diameter or 0.0) / 2.0
+        for depth in (0.5, 1.0, 2.0):  # rayon effectif : pointe + tan(30°) x profondeur, OCL = simulation
+            reach = profile.reach(depth)
+            self.assertAlmostEqual(reach, min(tip + depth * math.tan(math.radians(30.0)), profile.radius), places=6)
+            self.assertAlmostEqual(rotary._edge_rise(cutter, reach * 0.999), depth, delta=0.01)
+        rough, _r = rotary.add_operation(proj, "rotary4_rough", "Rough V", lib.assemblies_for_tool(vbit.id)[0].id,
+                                         vbit.presets[0].id, params={"stepover": 2.0, "sample": 1.0,
+                                                                     "step_down": 3.0, "leave": 0.5})
+        finish, _f = rotary.add_operation(proj, "rotary4_finish", "Finish flat", lib.assemblies_for_tool(flat.id)[0].id,
+                                          flat.presets[0].id, params={"stepover": 2.0, "sample": 1.0,
+                                                                      "from_rough": rough.Name})
+        self.assertTrue(list(rough.Gcode) and list(finish.Gcode))
+        rep = proj.material_check()
+        self.assertEqual(rep["simulated"], [rough.Label, finish.Label])
+        self.assertEqual(rep["approximations"], [])
+        self.assertEqual(rep["rapid_hits"], 0)
+        self.assertEqual(rep["gouge_cells"], 0, (rep["gouge_max"], rep["gouge_at"]))
+        self.assertGreater(rep["removed_volume"], 0.0)
 
 
 class TestAstraReview(unittest.TestCase):

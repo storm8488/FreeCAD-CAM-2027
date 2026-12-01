@@ -92,7 +92,28 @@ def tapered_ball_cutter(g):
     r = g.corner_radius or g.diameter / 2.0
     a = math.radians(g.taper_half_angle_deg)
     top = 2.0 * (r * math.cos(a) + (g.flute_length - r * (1.0 - math.sin(a))) * math.tan(a))
-    return 2.0 * r, max(min(top, g.shank_diameter), 2.0 * r), g.taper_half_angle_deg
+    return 2.0 * r, max(min(top, _taper_shank(g, top)), 2.0 * r), g.taper_half_angle_deg
+
+
+def taper_cutter(g):
+    """Fraise conique (« taper ») selon sa pointe : ``(pointe, diamètre du bout, rayon de coin, diamètre en haut du
+    cône, demi-angle en degrés)``. Pointe ``flat`` : méplat du diamètre saisi puis cône ; ``bullnose`` : méplat et
+    coin torique tangent au cône ; ``ball`` : boule du diamètre saisi tangente au cône. Le cône monte jusqu'à la
+    longueur de coupe sans dépasser le diamètre de queue."""
+    tip = g.taper_tip or ("bullnose" if g.corner_radius else "flat")
+    d = g.diameter
+    rc = d / 2.0 if tip == "ball" else (min(g.corner_radius or 0.0, d / 2.0) if tip == "bullnose" else 0.0)
+    a = math.radians(g.taper_half_angle_deg or 0.0)
+    flat = d / 2.0 - rc
+    top = 2.0 * (flat + rc * math.cos(a) + (g.flute_length - rc * (1.0 - math.sin(a))) * math.tan(a))
+    return tip, d, rc, max(min(top, _taper_shank(g, top)), d), g.taper_half_angle_deg or 0.0
+
+
+def _taper_shank(g, top):
+    """Diamètre de queue qui borne le cône d'une fraise conique ; queue pas plus large que le bout (non saisie :
+    ``validate`` la met au diamètre du bout) : cône entier jusqu'à la longueur de coupe, jamais coupé au bout."""
+    shank = g.shank_diameter
+    return shank if shank and shank > g.diameter + 1e-9 else top
 
 
 def geometry_fields_for(tool_type):

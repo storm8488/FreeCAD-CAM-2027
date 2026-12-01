@@ -21,7 +21,7 @@ import math
 import FreeCAD
 
 from ..i18n import Msg, UserError
-from ..tools.model import tapered_ball_cutter
+from ..tools.model import tapered_ball_cutter, taper_cutter
 
 DEFAULT_RESOLUTION = 0.5
 MAX_CELLS = 2_000_000
@@ -72,9 +72,34 @@ class ToolProfile(object):
             if half <= 1e-6 or top <= ball + 1e-6:
                 return cls("ball", ball), None
             return cls("taperball", top, corner_radius=ball / 2.0, included_angle_deg=2.0 * half), None
+        if t == "taper":
+            _tip, d, rc, top, half = taper_cutter(g)
+            if half <= 1e-6 or top <= d + 1e-6:  # sans cône : plate, torique ou boule du diamètre du bout
+                if rc >= d / 2.0 - 1e-9:
+                    return cls("ball", d), None
+                return (cls("bull", d, corner_radius=rc), None) if rc > 1e-9 else (cls("flat", d), None)
+            return cls("taperbull", top, corner_radius=rc, tip_diameter=d - 2.0 * rc,
+                       included_angle_deg=2.0 * half), None
         if t in ("endmill", "facemill"):
             return cls("flat", g.diameter), None
         return cls("flat", g.diameter), Msg("tool type {t} simulated as a flat end mill", t=t)
+
+    def reach(self, h):
+        """Demi-largeur coupée par la fraise enfoncée de ``h`` mm (pointe à ``h`` sous la surface) : distance à
+        l'axe où le dessous de la fraise remonte à ``h``, bornée au rayon (dichotomie, le dessous monte avec la
+        distance)."""
+        np = _np()
+        r = self.radius
+        if float(self.lift(np.array([r]))[0]) <= h:
+            return r
+        a, b = 0.0, r
+        for _ in range(60):
+            m = (a + b) / 2.0
+            if float(self.lift(np.array([m]))[0]) <= h:
+                a = m
+            else:
+                b = m
+        return a
 
     def lift(self, d):
         """Hauteur du dessous de la fraise à la distance ``d`` (tableau numpy, d <= rayon)."""
@@ -96,6 +121,13 @@ class ToolProfile(object):
             dt = rc * math.cos(half)
             ball = rc - np.sqrt(np.maximum(rc * rc - np.minimum(d, dt) ** 2, 0.0))
             return ball + np.maximum(d - dt, 0.0) / math.tan(half)
+        if self.kind == "taperbull":  # méplat (rayon ``tip_radius``), coin torique tangent au cône (BullConeCutter)
+            rc, f = self.corner_radius, self.tip_radius
+            half = math.radians(self.included_angle_deg / 2.0)
+            dt = f + rc * math.cos(half)
+            e = np.clip(d, f, dt) - f
+            corner = rc - np.sqrt(np.maximum(rc * rc - e * e, 0.0))
+            return corner + np.maximum(d - dt, 0.0) / math.tan(half)
         return np.zeros_like(d)
 
 

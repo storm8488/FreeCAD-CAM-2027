@@ -18,11 +18,13 @@ TOOL_KIND = {"wrap_contour": "pocket", "wrap_pocket": "pocket", "rotary3d": "sur
 #: stratégies sur la pièce 3D (pas de dessin déroulé)
 SURFACE_KINDS = ("rotary3d",) + tuple(rotary.KINDS4)
 #: 4 axes : pourquoi la bibliothèque refuse un outil
-TOOL_REASON4 = {"rotary4_rough": "4-axis roughing needs a flat, ball or bull nose end mill",
-                "rotary4_finish": "4-axis finishing needs a ball, V or tapered ball end mill"}
-#: contour et poche enroulés : pourquoi pas de fraise conique (rayon compensé à chaque profondeur)
-WRAP_TOOL_NOTE = ("Wrapped contour and pocket compensate a constant tool radius at each depth: they need a flat, "
-                  "ball or bull nose end mill. For a V-bit, use Rotary 3D finishing or Wrapped engraving.")
+TOOL_REASON4 = {"rotary4_rough": "4-axis roughing needs a milling cutter (flat, ball, bull nose, V, engraving or tapered)",
+                "rotary4_finish": "4-axis finishing needs a milling cutter (flat, ball, bull nose, V, engraving or tapered)"}
+#: contour et poche enroulés : une fraise conique est décalée de son rayon réel à la profondeur finale
+WRAP_TOOL_NOTE = ("Wrapped contour and pocket: a V-bit, engraving or tapered cutter is offset by its real radius at "
+                  "the final depth (sloped walls, V grooves left on a pocket floor).")
+#: contour et poche enroulés : pourquoi la bibliothèque refuse un outil (foret, fraise à fileter...)
+WRAP_TOOL_REASON = "wrapped contour and pocket need a milling cutter (flat, ball, bull nose, V, engraving or tapered)"
 
 
 class RotaryDialog(QtWidgets.QDialog):
@@ -217,15 +219,15 @@ class RotaryDialog(QtWidgets.QDialog):
             return tool.tool_type in rotary.ROUGH4_TOOLS
         if kind == "rotary4_finish":
             return tool.tool_type in rotary.FINISH4_TOOLS
-        return tool.tool_type in rotary.WRAP_TOOLS
+        return tool.tool_type in rotary.WRAP_TOOLS + rotary.CONE_TOOLS
 
     def _tool_reason(self, tool):
         """Pourquoi la bibliothèque refuse ``tool`` pour cette stratégie (None : raison générale)."""
         kind = self.current_kind()
         if kind in TOOL_REASON4:
             return tr(TOOL_REASON4[kind])
-        if kind != "rotary3d" and tool.tool_type in rotary.CONE_TOOLS:
-            return tr(WRAP_TOOL_NOTE)
+        if kind != "rotary3d":
+            return tr(WRAP_TOOL_REASON)
         return None
 
     def _roughings(self):

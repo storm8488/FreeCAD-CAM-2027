@@ -352,10 +352,20 @@ class TestRotary4Operations(unittest.TestCase):
         with self.assertRaises(UserError):
             rotary.add_operation(proj, "rotary4_finish", "F2", lib.assemblies_for_tool(drill.id)[0].id,
                                  drill.presets[0].id)
+        # nuit 6 : finition 4 axes avec une fraise plate acceptée, sa forme réelle (cylindre OpenCamLib) dans le
+        # calcul et la simulation : aucune entaille mesurée, aucun rapide dans la matière, aucune approximation
         flat = lib.search("6 mm flat end mill")[0]
-        with self.assertRaises(UserError):  # finition : boule, V ou conique à bout rond
-            rotary.add_operation(proj, "rotary4_finish", "F3", lib.assemblies_for_tool(flat.id)[0].id,
-                                 flat.presets[0].id)
+        _op.Active = False
+        f3, _r3 = rotary.add_operation(proj, "rotary4_finish", "F3", lib.assemblies_for_tool(flat.id)[0].id,
+                                       flat.presets[0].id, params={"stepover": 2.0, "sample": 1.0, "tilt": False})
+        self.assertEqual(rotary.cutter_spec(flat)[0][0], "cyl")
+        self.assertTrue(list(f3.Gcode))
+        rep = proj.material_check()
+        self.assertEqual(rep["simulated"], [f3.Label])
+        self.assertEqual(rep["approximations"], [])
+        self.assertEqual(rep["rapid_hits"], 0)
+        self.assertEqual(rep["gouge_cells"], 0, (rep["gouge_max"], rep["gouge_at"]))
+        self.assertGreater(rep["removed_volume"], 0.0)
 
     def test_chuck_lifts_holder_and_refuses_rapids(self):
         """Mandrin Ø 120 à 10 mm du bout de la pièce : le nez du porte-outil (ER20 R14, à la sortie d'outil au-dessus
