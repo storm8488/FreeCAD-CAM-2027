@@ -141,6 +141,29 @@ class TestKeepoutToolShape(unittest.TestCase):
         with self.assertRaises(UserError):
             rotary.check_keepout(moves, ZONES, 20.0, 6.35, cutter=cutter)
 
+    def test_segment_along_its_length(self):
+        """Figurine (brut R25, mandrin jusqu'à X -50) : coupe de X -46,823 (pointe à 21,529) à X -47,073 (pointe
+        0,03 au-dessus de ce que le bord demande), chaque bout dégagé ; le contrôle prenait la pointe la plus basse
+        d'un bout avec l'écart le plus petit de l'autre (« vers X -47.1 (à 21.5 mm de l'axe) »). Accepté ; un
+        segment dont les deux bouts sont dégagés mais qui plonge au milieu (cône raide) : refusé."""
+        from cam2027.i18n import UserError
+        from cam2027.project import rotary
+
+        spec, radius = rotary.cutter_spec(_tool())
+        cutter = rotary.cutter_from_spec(spec)
+        zones = [(-110.0, -50.0, 25.0, "chuck")]
+        need = 27.0 - 0.1
+        z_end = need - rotary._edge_rise(cutter, 0.927) + 0.03 - 25.0
+        moves = [("rapid", -46.823, 0.0, 10.0), ("plunge", -46.823, 0.0, -3.471), ("cut", -47.073, 0.0, z_end),
+                 ("rapid", -47.073, 0.0, 10.0)]
+        rotary.check_keepout(moves, zones, 25.0, radius, cutter=cutter)
+        a = need + 0.05 - 25.0  # X -48 (bout de la zone grossie), bord nul
+        b = need - rotary._edge_rise(cutter, 1.0) + 0.05 - 25.0  # X -47, bord du cône à 1 mm
+        dip = [("rapid", -48.0, 0.0, 10.0), ("plunge", -48.0, 0.0, a), ("cut", -47.0, 0.0, b),
+               ("rapid", -47.0, 0.0, 10.0)]
+        with self.assertRaises(UserError):
+            rotary.check_keepout(dip, zones, 25.0, radius, cutter=cutter)
+
     def test_four_axis_finishing_with_tapered_ball_next_to_the_chuck(self):
         """Pièce R15 à 2 mm du mandrin : ébauche 4 axes (plate 6) puis finition 4 axes avec la fraise conique,
         calculée ; chaque position garde la marge au mandrin grossi (bord exact de la fraise, tolérance 0,1)."""

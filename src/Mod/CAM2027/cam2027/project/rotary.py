@@ -1360,6 +1360,38 @@ def _fine_rise(cutter, n=512):
     return (ds, hs) if np.isfinite(hs).all() else None
 
 
+def _cutter_clear(rise, need, xa, ha, xb, hb, dy, x0, x1):
+    """La fraise (bord ``rise``, ``_fine_rise``) qui va de (X ``xa``, pointe à ``ha`` de l'axe) à (``xb``, ``hb``),
+    décalée de ``dy`` en Y, reste-t-elle à ``need`` au moins de l'axe au-dessus de la zone ``[x0, x1]`` grossie de
+    la marge ? Segment découpé en morceaux de 0,002 mm en X au plus (2000 au plus) ; sur chaque morceau, minorant :
+    pointe la plus basse et bord pris à l'écart le plus petit à la zone. Décalé en Y : le dessous de la fraise par
+    bandes de Y (Y le plus proche de l'axe, bord le plus bas) pour les morceaux encore trop bas."""
+    np = _np()
+    n = max(1, min(2000, int(math.ceil(abs(xb - xa) / 0.002))))
+    xs, hs = np.linspace(xa, xb, n + 1), np.linspace(ha, hb, n + 1)
+    a, b = np.minimum(xs[:-1], xs[1:]), np.maximum(xs[:-1], xs[1:])
+    lo_z, hi_z = x0 - KEEPOUT_MARGIN, x1 + KEEPOUT_MARGIN
+    gmin = np.where((b >= lo_z) & (a <= hi_z), 0.0, np.maximum(lo_z - b, a - hi_z))
+    hmin = np.minimum(hs[:-1], hs[1:])
+    low = np.flatnonzero(hmin + _rise_below(rise, gmin) < need)
+    if not len(low):
+        return True
+    if dy <= 0.0:  # sans décalage, le point du dessous sous l'axe de la fraise est le plus proche de l'axe A
+        return False
+    R = rise[0][-1]
+    for g, h in zip(gmin[low].tolist(), hmin[low].tolist()):
+        w = math.sqrt(max(R * R - g * g, 0.0))
+        vs = np.linspace(-w, w, 4001)
+        va, vb = vs[:-1], vs[1:]
+        ya, yb = dy + va, dy + vb
+        ymin = np.where((ya <= 0.0) & (yb >= 0.0), 0.0, np.minimum(np.abs(ya), np.abs(yb)))
+        vmin = np.where((va <= 0.0) & (vb >= 0.0), 0.0, np.minimum(np.abs(va), np.abs(vb)))
+        zmin = h + _rise_below(rise, np.hypot(g, vmin))
+        if np.min(np.hypot(ymin, np.maximum(zmin, 0.0))) < need:
+            return False
+    return True
+
+
 def check_keepout(moves, zones, stock_radius, tool_radius, bodies=(), cutter=None):
     """Contrôle final : refuse (``UserError``) un parcours dont la fraise ou un de ses corps (``tool_bodies``)
     passe dans une zone interdite (``keepout_zones``) grossie de ``KEEPOUT_MARGIN`` (0,1 mm de tolérance pour la
@@ -1369,10 +1401,10 @@ def check_keepout(moves, zones, stock_radius, tool_radius, bodies=(), cutter=Non
 
     ``cutter`` (fraise OpenCamLib) : sa vraie forme, comme le calcul qui la pose sur le mandrin grossi de la marge
     (``_obstacles``, grossi aussi en X) ; la boule et la fraise conique à bout rond y descendent plus bas qu'un
-    cylindre. La pointe peut descendre sous la zone de la hauteur du bord de la fraise à la distance en X de son
-    axe à la zone grossie (bord minoré, ``_rise_below``) ; une position encore refusée est mesurée point par point du
-    dessous de la fraise, avec son décalage Y (passes inclinées, 5e élément du mouvement). Sans ``cutter`` : un
-    cylindre du rayon de la fraise posé sur la pointe. Les corps restent des cylindres."""
+    cylindre. Un segment que le cylindre refuse est repris le long de son étendue (``_cutter_clear``) : la pointe
+    peut descendre sous la zone de la hauteur du bord de la fraise à la distance en X de son axe à la zone grossie
+    (bord minoré, ``_rise_below``), avec le décalage Y des passes inclinées (5e élément du mouvement). Sans
+    ``cutter`` : un cylindre du rayon de la fraise posé sur la pointe. Les corps restent des cylindres."""
     np = _np()
     if not zones or not moves:
         return
@@ -1392,28 +1424,10 @@ def check_keepout(moves, zones, stock_radius, tool_radius, bodies=(), cutter=Non
             bad = np.flatnonzero((hi + rb > x0 + 1e-6) & (lo - rb < x1 - 1e-6) & (H + above < need))
             if cutter is not None and k == 0 and len(bad):  # la fraise par sa forme
                 rise = rise or _fine_rise(cutter)
-            if rise is not None and k == 0 and len(bad):
-                # bord de la fraise à l'écart en X de son axe à la zone grossie, puis son dessous point par point en
-                # Y, décalage compris
-                gap = np.maximum(np.maximum(x0 - KEEPOUT_MARGIN - hi[bad], lo[bad] - x1 - KEEPOUT_MARGIN), 0.0)
-                low = H[bad] + _rise_below(rise, gap) < need
-                bad, gap = bad[low], gap[low]
-                R = rise[0][-1]
-                keep = []
-                for i, g in zip(bad.tolist(), gap.tolist()):
-                    # dessous de la fraise par bandes de Y [va, vb] : minorant de la distance à l'axe sur chaque
-                    # bande (Y le plus proche de l'axe, bord le plus bas : au plus près de l'axe de la fraise)
-                    w = math.sqrt(max(R * R - g * g, 0.0))
-                    vs = np.linspace(-w, w, 4001)
-                    va, vb = vs[:-1], vs[1:]
-                    ya, yb = dy[i] + va, dy[i] + vb
-                    ymin = np.where((ya <= 0.0) & (yb >= 0.0), 0.0, np.minimum(np.abs(ya), np.abs(yb)))
-                    vmin = np.where((va <= 0.0) & (vb >= 0.0), 0.0, np.minimum(np.abs(va), np.abs(vb)))
-                    zmin = H[i] + _rise_below(rise, np.hypot(g, vmin))
-                    if np.min(np.hypot(ymin, np.maximum(zmin, 0.0))) < need:
-                        keep.append(i)
-                        break
-                bad = keep
+            if rise is not None and k == 0 and len(bad):  # la fraise par sa forme, le long de chaque segment
+                first = next((i for i in bad.tolist() if i == 0 or not _cutter_clear(
+                    rise, need, pX[i], stock_radius + pZ[i], X[i], stock_radius + Z[i], dy[i], x0, x1)), None)
+                bad = [] if first is None else [first]
             if len(bad):
                 x, h = float(X[bad[0]]), float(H[bad[0]])
                 if above == 0.0:
