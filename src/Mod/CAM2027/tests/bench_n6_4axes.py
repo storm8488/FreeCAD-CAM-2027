@@ -200,6 +200,26 @@ def _check_and_play(proj, out, key):
     _timed(key + " play", play, out["times"])
 
 
+def run_fig3d(tmp):
+    """Figurine : finition 3D rotative seule (sans l'ébauche et la finition 4 axes)."""
+    from cam2027.project import rotary
+
+    out = {"times": {}, "ops": {}}
+    proj = _timed("fig import", lambda: _figurine_project(tmp), out["times"])
+    if proj is None:
+        return None
+    ball = _tool(proj, "6 mm ball end mill")
+    _clear_memo()
+    extra = json.loads(os.environ.get("BENCH_FIG_PARAMS", "{}")).get("r3d", {})
+    r3d, _3 = _timed("fig rotary3d", lambda: rotary.add_operation(
+        proj, "rotary3d", "R3D", ball[0], ball[1], params=dict(rotary.defaults("rotary3d"), **extra)), out["times"])
+    out["ops"]["rotary3d"] = path_metrics(r3d)
+    proj.doc.recompute()
+    _check_and_play(proj, out, "fig r3d")
+    proj.close()
+    return out
+
+
 def run_fig(tmp):
     from cam2027.project import rotary
 
