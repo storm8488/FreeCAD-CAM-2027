@@ -209,12 +209,13 @@ class TestRotary4AllCutters(unittest.TestCase):
         self.addCleanup(proj.close)
         flat, vbit = (lib.search(n)[0] for n in ("6 mm flat end mill", "60° V-bit"))
         spec, _r = rotary.cutter_spec(vbit)
-        self.assertEqual(spec[0], "cone")  # pas une boule ni un cylindre
+        self.assertIn(spec[0], ("cone", "cylcone"))  # V (pointe éventuellement plate), pas une boule ni un cylindre
         cutter = rotary.make_cutter(vbit)[0]
         profile = sim.ToolProfile.from_library_tool(vbit)[0]
-        for depth in (0.5, 1.0, 2.0):  # rayon effectif à la profondeur : tan(30°) x profondeur, OCL = simulation
+        tip = (vbit.geometry.tip_diameter or 0.0) / 2.0
+        for depth in (0.5, 1.0, 2.0):  # rayon effectif : pointe + tan(30°) x profondeur, OCL = simulation
             reach = profile.reach(depth)
-            self.assertAlmostEqual(reach, min(depth * math.tan(math.radians(30.0)), profile.radius), places=6)
+            self.assertAlmostEqual(reach, min(tip + depth * math.tan(math.radians(30.0)), profile.radius), places=6)
             self.assertAlmostEqual(rotary._edge_rise(cutter, reach * 0.999), depth, delta=0.01)
         rough, _r = rotary.add_operation(proj, "rotary4_rough", "Rough V", lib.assemblies_for_tool(vbit.id)[0].id,
                                          vbit.presets[0].id, params={"stepover": 2.0, "sample": 1.0,
