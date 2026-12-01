@@ -1300,7 +1300,9 @@ def keepout_zones(machine, x_range, stock_radius):
     """Zones interdites autour de l'axe A : ``([(x0, x1, rayon, nom)], avertissements)``.
 
     Mandrin côté X min du brut rond (de ``X min - longueur`` à ``X min``), rayon = diamètre du mandrin du profil / 2 ;
-    contre-pointe côté X max (si le profil en a une), même rayon que le brut. Mandrin de diamètre inconnu : rayon du
+    avec une longueur de mors (``chuck_jaw_length_mm``) : les mors de ``X min - mors`` à ``X min`` (diamètre de leur
+    enveloppe, sinon celui du corps), puis le corps de la longueur du mandrin derrière eux. Contre-pointe côté X max
+    (si le profil en a une), du diamètre et de la longueur du profil (sinon : rayon du brut, 60 mm). Mandrin de diamètre inconnu : rayon du
     brut, avec un avertissement (ses mors dépassent le brut, à renseigner dans le profil)."""
     rot = machine.rotary
     xmin, xmax = x_range
@@ -1311,9 +1313,18 @@ def keepout_zones(machine, x_range, stock_radius):
         chuck_r = stock_radius
         warnings.append(Msg("chuck diameter unknown in the machine profile: only the stock radius is kept clear on the chuck side"))  # noqa: E501
     length = float(rot.chuck_length_mm or KEEPOUT_LENGTH)
-    zones = [(xmin - length, xmin, chuck_r, "chuck")]
+    jaws = float(getattr(rot, "chuck_jaw_length_mm", None) or 0.0)
+    if jaws > 0.0:  # mors devant la face du mandrin (jusqu'au brut), puis le corps
+        jaw_d = getattr(rot, "chuck_jaw_diameter_mm", None)
+        jaw_r = max(float(jaw_d) / 2.0, stock_radius) if jaw_d else chuck_r
+        zones = [(xmin - jaws, xmin, jaw_r, "chuck jaws"), (xmin - jaws - length, xmin - jaws, chuck_r, "chuck")]
+    else:
+        zones = [(xmin - length, xmin, chuck_r, "chuck")]
     if rot.tailstock:
-        zones.append((xmax, xmax + KEEPOUT_LENGTH, stock_radius, "tailstock"))
+        tail_d = getattr(rot, "tailstock_diameter_mm", None)
+        tail_r = max(float(tail_d) / 2.0, stock_radius) if tail_d else stock_radius
+        zones.append((xmax, xmax + float(getattr(rot, "tailstock_length_mm", None) or KEEPOUT_LENGTH), tail_r,
+                      "tailstock"))
     return zones, warnings
 
 
@@ -1347,7 +1358,8 @@ def _fine_rise(cutter, n=512):
     return (ds, hs) if np.isfinite(hs).all() else None
 
 
-def check_keepout(moves, zones, stock_radius, tool_radius, bodies=(), cutter=None):
+def check_keepout(moves, zones, stock_radius, tool_radius, bodies=(), cutter=None, margin=KEEPOUT_MARGIN,
+                  cuts_only=False):
     """Contrôle final : refuse (``UserError``) un parcours dont la fraise ou un de ses corps (``tool_bodies``)
     passe dans une zone interdite (``keepout_zones``) grossie de ``KEEPOUT_MARGIN`` (0,1 mm de tolérance pour la
     triangulation des obstacles), rapides compris. Distance à l'axe prise au plus court (hauteur de la pointe dans
@@ -1359,7 +1371,10 @@ def check_keepout(moves, zones, stock_radius, tool_radius, bodies=(), cutter=Non
     cylindre. La pointe peut descendre sous la zone de la hauteur du bord de la fraise à la distance en X de son
     axe à la zone grossie (bord minoré, ``_rise_below``) ; une position encore refusée est mesurée point par point du
     dessous de la fraise, avec son décalage Y (passes inclinées, 5e élément du mouvement). Sans ``cutter`` : un
-    cylindre du rayon de la fraise posé sur la pointe. Les corps restent des cylindres."""
+    cylindre du rayon de la fraise posé sur la pointe. Les corps restent des cylindres.
+
+    ``margin`` 0 et ``cuts_only`` : vraies collisions des seuls mouvements de coupe et de plongée (finition 3D
+    rotative, dont le calcul ne contourne pas le mandrin) ; les rapides à la hauteur de sécurité n'y comptent pas."""
     np = _np()
     if not zones or not moves:
         return
@@ -1373,16 +1388,20 @@ def check_keepout(moves, zones, stock_radius, tool_radius, bodies=(), cutter=Non
     # décalage Y le plus petit du segment (0 s'il change de côté)
     dy = np.where(D * pD > 0.0, np.minimum(np.abs(D), np.abs(pD)), 0.0)
     lo[0], hi[0], dy[0] = -np.inf, np.inf, 0.0
+    checked = np.ones(len(moves), dtype=bool)
+    if cuts_only:  # segments parcourus en coupe ; le premier vient d'une position inconnue
+        checked = np.array([m[0] != "rapid" for m in moves], dtype=bool)
+        checked[0] = False
     for x0, x1, r, name in zones:
-        need = r + KEEPOUT_MARGIN - 0.1
+        need = r + margin - 0.1
         for k, (rb, above) in enumerate(shapes):
-            bad = np.flatnonzero((hi + rb > x0 + 1e-6) & (lo - rb < x1 - 1e-6) & (H + above < need))
+            bad = np.flatnonzero(checked & (hi + rb > x0 + 1e-6) & (lo - rb < x1 - 1e-6) & (H + above < need))
             if cutter is not None and k == 0 and len(bad):  # la fraise par sa forme
                 rise = rise or _fine_rise(cutter)
             if rise is not None and k == 0 and len(bad):
                 # bord de la fraise à l'écart en X de son axe à la zone grossie, puis son dessous point par point en
                 # Y, décalage compris
-                gap = np.maximum(np.maximum(x0 - KEEPOUT_MARGIN - hi[bad], lo[bad] - x1 - KEEPOUT_MARGIN), 0.0)
+                gap = np.maximum(np.maximum(x0 - margin - hi[bad], lo[bad] - x1 - margin), 0.0)
                 low = H[bad] + _rise_below(rise, gap) < need
                 bad, gap = bad[low], gap[low]
                 R = rise[0][-1]
@@ -1408,6 +1427,50 @@ def check_keepout(moves, zones, stock_radius, tool_radius, bodies=(), cutter=Non
                                     zone=tr(name), x=x, d=h, r=r)
                 raise UserError("4-axis machining: the tool holder or shank would hit the {zone} near X {x:.1f} ({d:.1f} mm from the axis, {zone} radius {r:.1f} mm): move the part away from it, raise the safe height or shorten the tool stickout",  # noqa: E501
                                 zone=tr(name), x=x, d=h + above, r=r)
+
+
+#: distance (mm) au mandrin, à ses mors ou à la contre-pointe sous laquelle une coupe est signalée (frôlement)
+NEAR_MISS_MM = 5.0
+
+
+def keepout_near_misses(moves, zones, stock_radius, tool_radius, bodies=(), cutter=None, limit=NEAR_MISS_MM):
+    """Frôlements : pour chaque zone interdite (cotes réelles, sans la marge), la coupe ou plongée la plus proche
+    à moins de ``limit`` mm, en ``Msg`` (avertissement, jamais un refus). Distance dans le plan (X, distance à
+    l'axe) entre la zone et la fraise (bord de sa vraie forme au-dessus de la zone si ``cutter`` est donné,
+    sinon un cylindre) ou un corps (cylindre). Décalage Y ignoré : distance minorée."""
+    np = _np()
+    if not zones or len(moves) < 2:
+        return []
+    X = np.array([m[1] for m in moves], dtype=float)
+    Z = np.array([m[3] for m in moves], dtype=float)
+    cut = np.array([m[0] != "rapid" for m in moves], dtype=bool)
+    cut[0] = False  # arrivée d'une position inconnue
+    pX, pZ = np.r_[X[:1], X[:-1]], np.r_[Z[:1], Z[:-1]]
+    idx = np.flatnonzero(cut)
+    if not len(idx):
+        return []
+    lo, hi = np.minimum(X, pX)[idx], np.maximum(X, pX)[idx]
+    H = stock_radius + np.minimum(Z, pZ)[idx]
+    rise = _fine_rise(cutter) if cutter is not None else None
+    out = []
+    for x0, x1, r, name in zones:
+        gap = np.maximum(np.maximum(x0 - hi, lo - x1), 0.0)  # axe de l'outil -> face de la zone, en X
+        best = None
+        for k, (rb, above) in enumerate([(tool_radius, 0.0)] + list(bodies or ())):
+            lift = _rise_below(rise, np.minimum(gap, rise[0][-1])) if (k == 0 and rise is not None) else 0.0
+            over = np.maximum(H + above + np.where(gap < rb, lift, 0.0) - r, 0.0)
+            d = np.where(gap >= rb, np.hypot(gap - rb, over), over)
+            i = int(np.argmin(d))
+            if best is None or d[i] < best[0] - 1e-12:
+                best = (float(d[i]), float(X[idx[i]]), k)
+        if best is not None and best[0] < limit:
+            if best[2] == 0:
+                out.append(Msg("4-axis machining: the tool passes {d:.1f} mm from the {zone} near X {x:.1f} (cutting move): check the {zone} dimensions in the machine profile and the part position",  # noqa: E501
+                               d=best[0], zone=Msg(name), x=best[1]))
+            else:
+                out.append(Msg("4-axis machining: the tool holder or shank passes {d:.1f} mm from the {zone} near X {x:.1f} (cutting move): check the {zone} dimensions in the machine profile, or lengthen the tool stickout",  # noqa: E501
+                               d=best[0], zone=Msg(name), x=best[1]))
+    return out
 
 
 #: opérations du vrai 4 axes (même enregistrement que ``KINDS`` ; le dialogue les ajoute à sa liste)
@@ -1543,6 +1606,8 @@ def generate(project, op):
                     _MEMO.pop(next(iter(_MEMO)))
         else:
             moves, info = list(hit[1]), dict(hit[2])
+        # son calcul ne contourne pas le mandrin : une coupe dedans est refusée, un frôlement signalé
+        generated += [tr_msg(w) for w in _chuck_check(project, rec, tool, moves, radius, spec, refuse_cuts=True)]
         rec["info"] = info
         flute = tool.geometry.flute_length
         if flute and info.get("engagement", 0.0) > flute + 1e-6:
@@ -1608,7 +1673,35 @@ def _generate4(project, op, rec, center, radius):
     zones, warnings = keepout_zones(project.machine, wrapmod.stock_x_range(project.job), radius)
     moves, info, hit, _stock = _compute4(project, op, rec, center, radius, zones)
     rec["fp4"] = _fingerprint4(project, rec)
+    tool = project.library.tool(rec["tool_id"])
+    warnings = list(warnings) + _chuck_check(project, rec, tool, moves, radius, cutter_spec(tool)[0])
     return moves, info, hit, warnings
+
+
+def _chuck_check(project, rec, tool, moves, radius, spec, refuse_cuts=False):
+    """Mandrin (mors compris) et contre-pointe du profil contre la fraise (vraie forme), la queue et le porte-outil
+    de l'assemblage : frôlements des coupes (``keepout_near_misses``) ; ``refuse_cuts`` : refus d'une coupe qui y
+    entre (cotes réelles, sans marge ; les rapides ne comptent pas), seulement avertie si le diamètre du mandrin
+    n'est pas dans le profil (zone supposée au rayon du brut)."""
+    zones, _notes = keepout_zones(project.machine, wrapmod.stock_x_range(project.job), radius)
+    if not zones:
+        return []
+    asm, _tool, holder = project.library.resolve_assembly(rec["assembly_id"])
+    bodies = tool_bodies(tool, asm, holder)
+    try:
+        cutter = cutter_from_spec(spec)
+    except UserError:
+        cutter = None  # forme non prise en charge : cylindre (prudent)
+    tool_r = tool.geometry.diameter / 2.0
+    if refuse_cuts:
+        try:
+            check_keepout(moves, zones, radius, tool_r, bodies, cutter=cutter, margin=0.0, cuts_only=True)
+        except UserError as exc:
+            if project.machine.rotary.chuck_diameter_mm:
+                raise
+            # mandrin inconnu : sa zone n'est que le rayon du brut (supposée) ; signalé, pas refusé
+            return [exc]
+    return keepout_near_misses(moves, zones, radius, tool_r, bodies, cutter=cutter)
 
 
 def _rough_of(project, op, p):
