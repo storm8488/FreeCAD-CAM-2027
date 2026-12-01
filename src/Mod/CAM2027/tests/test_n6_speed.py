@@ -28,6 +28,76 @@ class TestOclModuleCached(unittest.TestCase):
         self.assertEqual([n for n in seen if n in ("ocl", "opencamlib")], [])
 
 
+class TestRestLinksOnTheSameLine(unittest.TestCase):
+    """Reprise inclinée de la finition 4 axes : deux morceaux d'une même ligne reliés au-dessus de la matière
+    restante (comme la passe radiale) au lieu de remonter au plan de sécurité entre les deux. Mêmes coupes."""
+
+    @classmethod
+    def setUpClass(cls):
+        from cam2027.project import rotary
+        from tests.test_v4_v1 import BALL, FLAT, STOCK, _model, _mushroom
+
+        cls.stock_r = STOCK
+        cls.model = _model(_mushroom())
+        cls.ball = rotary.cutter_from_spec(BALL)
+        _r, _i, cls.rough = rotary.rough_moves(cls.model, STOCK, rotary.cutter_from_spec(FLAT), 3.0, 2.0, 0.5, 5.0,
+                                               step_down=4.0, leave=0.5, x_range=(5.0, 35.0))
+
+    def _both(self, start):
+        from cam2027.project import rotary
+
+        def run():
+            return rotary.finish_moves(self.model, self.stock_r, self.ball, 3.0, 1.0, 0.5, 5.0, x_range=(5.0, 35.0),
+                                       start=start)[0]
+
+        new = run()
+        real = rotary._rest_link
+        rotary._rest_link = lambda *a, **k: None
+        try:
+            old = run()
+        finally:
+            rotary._rest_link = real
+        return old, new
+
+    def _check(self, start):
+        import numpy as np
+
+        from cam2027.project import sim, sim_rotary
+
+        old, new = self._both(start)
+        self.assertEqual([m for m in old if m[0] != "rapid"], [m for m in new if m[0] != "rapid"])
+        safe = [m for m in old if m[0] == "rapid" and m[3] >= 5.0 - 1e-9]
+        safe_new = [m for m in new if m[0] == "rapid" and m[3] >= 5.0 - 1e-9]
+        self.assertLess(len(safe_new), len(safe) - 10, (len(safe_new), len(safe)))
+        top = 0.0 if start is None else start.top(5.0 - 3.0, 35.0 + 3.0)
+        self.assertGreaterEqual(min(m[3] for m in new if m[0] == "rapid"), top + 1.0 - 1e-9)
+        # balayées sur le brut (rond, ou laissé par l'ébauche) : pas de rapide de plus dans la matière, même brut final
+        stocks, hits = [], []
+        for moves in (old, new):
+            st = sim_rotary.RadialStock(0.0, 40.0, self.stock_r, res=0.25)
+            if start is not None:
+                st.sweep_moves(self._rough_moves, sim.ToolProfile("flat", 6.0))
+            before = (st.rapid_hits, st.buried_hits)
+            st.sweep_moves(moves, sim.ToolProfile("ball", 6.0))
+            hits.append((st.rapid_hits - before[0], st.buried_hits - before[1], before, st.rapid_hit_at))
+            stocks.append(st.r.copy())
+        # appel direct sans étendue du brut : quelques rapides de la passe radiale déjà comptés avant ; aucun de plus
+        self.assertEqual(hits[1][:2], hits[0][:2], hits)
+        if start is None:
+            self.assertEqual(hits[1][:2], (0, 0), hits)
+        self.assertTrue(np.array_equal(stocks[0], stocks[1]))
+
+    def test_from_round_stock(self):
+        self._check(None)
+
+    def test_from_the_roughing(self):
+        from cam2027.project import rotary
+        from tests.test_v4_v1 import FLAT
+
+        self._rough_moves = rotary.rough_moves(self.model, self.stock_r, rotary.cutter_from_spec(FLAT), 3.0, 2.0,
+                                               0.5, 5.0, step_down=4.0, leave=0.5, x_range=(5.0, 35.0))[0]
+        self._check(self.rough)
+
 class TestRefineComputedWithTheLine(unittest.TestCase):
     """Milieux des premiers niveaux de ``_refine`` calculés dans l'appel de la ligne (``REFINE_PRE``) : parcours de
     la finition 4 axes identique au bit près, moins d'appels d'OpenCamLib (un appel coûte surtout sa surface)."""

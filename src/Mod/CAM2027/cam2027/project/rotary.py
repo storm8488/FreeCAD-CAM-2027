@@ -1182,6 +1182,7 @@ def tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, ti
     hs, pre = _heights_pre(model, jobs, cutter, tool_radius + 0.5, spec, bodies)
     lines = _refine(model, jobs, hs, cutter, tool_radius + 0.5, spec, bodies, pre=pre)
     approach = min(safe_z, top + 1.0)
+    rise = _rise_table(cutter)
     moves = []
     for j, ((psi, _xs, dy), (xs, h)) in enumerate(zip(jobs, lines)):
         c, s = math.cos(psi), math.sin(psi)
@@ -1210,7 +1211,7 @@ def tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, ti
         # lignes d'un côté sur deux parcourues à l'envers : la suivante repart du bout où la précédente s'arrête
         order = list(range(len(xs))) if j % 2 == 0 else list(range(len(xs) - 1, -1, -1))
         y = psi * stock_radius
-        run = []
+        run, prev = [], None
         for i in order + [None]:
             if i is not None and grown[i]:
                 run.append(i)
@@ -1219,15 +1220,47 @@ def tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, ti
                 pts = [(float(xs[q]), y, float(h[q]) - stock_radius) for q in run]
                 x0, _y0, z0 = pts[0]
                 down = max(approach, z0 + 1.0, 1.0 if near_end is not None and near_end(x0) else -float("inf"))
-                moves += [("rapid", x0, y, safe_z, dy), ("rapid", x0, y, min(safe_z, down), dy),
-                          ("plunge", x0, y, z0, dy)]
+                link = None if prev is None else _rest_link(prev, run[0], xs, h, stock_radius, rise, down, near_end)
+                if link is not None and link < safe_z:  # morceau suivant de la même ligne : par-dessus l'écart
+                    moves[-1] = ("rapid", moves[-1][1], y, link, dy)
+                    moves.append(("rapid", x0, y, link, dy))
+                    if down < link - 1e-9:
+                        moves.append(("rapid", x0, y, down, dy))
+                    moves.append(("plunge", x0, y, z0, dy))
+                else:
+                    moves += [("rapid", x0, y, safe_z, dy), ("rapid", x0, y, min(safe_z, down), dy),
+                              ("plunge", x0, y, z0, dy)]
                 moves += [("cut", px, py_, pz_, dy) for px, py_, pz_ in _stairs(pts)[1:]]
                 moves.append(("rapid", pts[-1][0], y, safe_z, dy))
                 info["rest_segments"] += 1
                 info["rest_points"] += len(run)
                 info["rest_depth"] = max(info["rest_depth"], float(depth[run][keep[run]].max()))
+                prev = (run[-1], pts[-1][2])
             run = []
     return moves, info
+
+
+def _rest_link(prev, first, xs, h, stock_radius, rise, down, near_end):
+    """Hauteur de liaison (repère déroulé) entre deux morceaux d'une même ligne de reprise inclinée, ``prev`` =
+    ``(indice, hauteur)`` du dernier point du morceau d'avant, ``first`` : indice du premier point du suivant ; None
+    si la fraise doit remonter au plan de sécurité (bord de fraise inconnu, points trop écartés). Au moins
+    ``down`` (au-dessus de la matière la plus haute restante, de la plongée suivante), 1 mm au-dessus de la fin du
+    morceau d'avant et des hauteurs de la fraise sur tout l'écart (pièce, zones interdites) plus ce que son bord
+    peut perdre entre deux points calculés ; au-dessus du brut des bouts là où la fraise les dépasse."""
+    np = _np()
+    if rise is None:
+        return None
+    q, lz = prev
+    lo, hi = min(q, first), max(q, first)
+    gap = h[lo:hi + 1]
+    spacing = float(np.max(np.diff(xs[lo:hi + 1]))) if hi > lo else 0.0
+    if spacing / 2.0 >= rise[0][-1]:
+        return None
+    edge = float(np.interp(spacing / 2.0, rise[0], rise[1])) + 1e-3
+    known = gap[np.isfinite(gap)]
+    top = float(known.max()) - stock_radius + edge + 1.0 if len(known) else -float("inf")
+    ends = 1.0 if near_end is not None and near_end(float(xs[q])) else -float("inf")
+    return max(down, lz + 1.0, top, ends)
 
 
 def cutter_spec(tool):
