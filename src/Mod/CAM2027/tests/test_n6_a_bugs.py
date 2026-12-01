@@ -235,6 +235,17 @@ class TestLevelsNoProgress(unittest.TestCase):
         self.assertLess(time.time() - t, 1.0)
         self.assertIn(cm.exception.template, _fr_catalog())
 
+    def test_tiny_step_refused(self):
+        """Relecture gpt-6-astra (2) : pas de 1e-320, nombre de passes infini : OverflowError brute de
+        ``math.ceil``."""
+        from cam2027.i18n import UserError
+        from cam2027.project import rotary
+        from tests.test_n6_matrix4 import _fr_catalog
+
+        with self.assertRaises(UserError) as cm:
+            rotary.levels(0.0, -1.0, 1e-320)
+        self.assertIn(cm.exception.template, _fr_catalog())
+
 
 if __name__ == "__main__":
     unittest.main()

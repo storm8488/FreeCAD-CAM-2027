@@ -63,6 +63,8 @@ def levels(start, depth, step_down):
         raise UserError("wrapped machining: the depth must be below the start (negative, under the surface)")
     if not (step_down > 0):
         raise UserError("wrapped machining: the step down must be positive")
+    if not math.isfinite((start - depth) / step_down):  # pas infime (1e-320) : nombre de passes infini
+        raise UserError("wrapped machining: the passes do not go down with this step down at these depths: check the start and the depth, or raise the step down")  # noqa: E501
     if (start - depth) / step_down > MAX_LEVELS:  # départ démesuré : un million de passes, calcul sans fin
         raise UserError("wrapped machining: {n:.0f} passes from the start to the depth (at most {m}): check the start and the depth, or raise the step down",  # noqa: E501
                         n=math.ceil((start - depth) / step_down), m=MAX_LEVELS)
