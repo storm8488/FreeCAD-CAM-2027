@@ -113,6 +113,7 @@ def scenario_figurine(scenario, tmp):
 
     def finish_fill(dlg, seen):
         seen["from_rough"] = dlg.from_rough.currentData()
+        dlg.manual_stepover.setChecked(True)  # pas saisi : « Pas manuel » coché (sinon pas tiré de la crête)
         dlg.stepover.setValue(FINISH_STEPOVER)
         dlg.sample.setValue(FINISH_SAMPLE)
 

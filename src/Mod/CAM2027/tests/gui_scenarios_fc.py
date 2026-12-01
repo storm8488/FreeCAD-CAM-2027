@@ -83,6 +83,8 @@ def scenario(scenario, tmp, tool_name, kind="rotary3d"):
         if kind == "rotary3d" and os.environ.get("FC_SPIRAL"):  # « Motif » : hélice
             dlg.spiral.setCurrentIndex(dlg.spiral.findData(True))
         if os.environ.get("FC_STEPOVER"):  # pas et échantillon plus grossiers (calcul plus court)
+            if hasattr(dlg, "manual_stepover"):  # pas saisi : « Pas manuel » coché (sinon pas tiré de la crête)
+                dlg.manual_stepover.setChecked(True)
             dlg.stepover.setValue(float(os.environ["FC_STEPOVER"]))
             dlg.sample.setValue(float(os.environ["FC_SAMPLE"]))
 
