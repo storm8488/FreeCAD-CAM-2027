@@ -391,9 +391,21 @@ class TestRotary4Operations(unittest.TestCase):
         proj2, lib2 = _project("V4 chuck touching", chuck_d=120.0, x_start=0.0)
         self.addCleanup(proj2.close)
         ball2 = lib2.search("6 mm ball end mill")[0]
+        # Depuis la nuit 6 (lot A) : les rapides au plan de sécurité montent au-dessus du mandrin (rayon + marge)
+        # au lieu d'être refusés ; le parcours est accepté et aucun rapide ne passe sous le mandrin.
+        op2, _rec2 = rotary.add_operation(proj2, "rotary4_finish", "Finish",
+                                          lib2.assemblies_for_tool(ball2.id)[0].id, ball2.presets[0].id,
+                                          params={"stepover": 1.0, "sample": 0.5, "tilt": False})
+        _l2, moves2 = rotary.generate(proj2, op2)
+        rapids = [m for m in moves2 if m[0] == "rapid" and m[1] < 2.0 + 3.0]  # fraise au-dessus du mandrin
+        self.assertTrue(rapids)
+        self.assertGreaterEqual(min(m[3] for m in rapids) + STOCK, 60.0 + 2.0 - 1e-6)
+        rep = proj2.material_check()
+        self.assertEqual(rep["rapid_hits"], 0)
+        self.assertEqual(rep["gouge_cells"], 0, (rep["gouge_max"], rep["gouge_at"]))
         with self.assertRaises(UserError) as ctx:
-            rotary.add_operation(proj2, "rotary4_finish", "Finish", lib2.assemblies_for_tool(ball2.id)[0].id,
-                                 ball2.presets[0].id, params={"stepover": 1.0, "sample": 0.5, "tilt": False})
+            rotary.check_keepout([("rapid", -5.0, 0.0, 30.0), ("rapid", 5.0, 0.0, 30.0)],
+                                 [(-50.0, 0.0, 60.0, "chuck")], STOCK, 3.0)
         self.assertIn("chuck", str(ctx.exception))
 
 
