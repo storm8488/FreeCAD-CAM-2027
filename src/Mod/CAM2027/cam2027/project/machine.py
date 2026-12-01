@@ -30,6 +30,10 @@ class RotaryAxis(object):
         "jaw_count",
         "tailstock",
         "present",
+        "chuck_jaw_length_mm",
+        "chuck_jaw_diameter_mm",
+        "tailstock_diameter_mm",
+        "tailstock_length_mm",
     )
 
     def __init__(self, **kwargs):
@@ -46,6 +50,13 @@ class RotaryAxis(object):
         self.jaw_count = kwargs.pop("jaw_count", None)
         self.tailstock = kwargs.pop("tailstock", None)  # bool ou None
         self.present = kwargs.pop("present", False)
+        # mors : dépassement devant la face du mandrin (le long de X, jusqu'au brut) et diamètre de leur enveloppe ;
+        # ``chuck_length_mm`` est alors la longueur du corps seul (sans mors : longueur totale comptée depuis le brut)
+        self.chuck_jaw_length_mm = kwargs.pop("chuck_jaw_length_mm", None)
+        self.chuck_jaw_diameter_mm = kwargs.pop("chuck_jaw_diameter_mm", None)
+        # contre-pointe (facultative) : diamètre et longueur de son enveloppe côté X max
+        self.tailstock_diameter_mm = kwargs.pop("tailstock_diameter_mm", None)
+        self.tailstock_length_mm = kwargs.pop("tailstock_length_mm", None)
         if kwargs:
             raise UserError("rotary axis: unknown fields {fields}", fields=sorted(kwargs))
 
@@ -72,7 +83,33 @@ FIELD_LABELS = {
     "rotary.max_feed_deg_min": "A axis max feed (deg/min)", "rotary.angle_mode": "A axis angle mode",
     "rotary.chuck_diameter_mm": "Chuck diameter (mm)", "rotary.chuck_length_mm": "Chuck length (mm)",
     "rotary.jaw_count": "Jaw count", "rotary.tailstock": "Tailstock",
+    "rotary.chuck_jaw_length_mm": "Jaw length past the chuck face (mm)",
+    "rotary.chuck_jaw_diameter_mm": "Jaw envelope diameter (mm)",
+    "rotary.tailstock_diameter_mm": "Tailstock diameter (mm)", "rotary.tailstock_length_mm": "Tailstock length (mm)",
 }
+
+#: mandrin K12-100 (4 mors autocentrants, Ø 100) de l'utilisateur, cotes catalogue : corps Ø 100 (D), hauteur du
+#: corps sans les mors H1 = 55 mm, hauteur totale mors compris H = 74,5 mm (mors : 19,5 mm devant la face),
+#: 3 vis M8, serrage extérieur jusqu'à Ø 80 environ. Sources : Machinery House, fiche C721 « 4 Jaw Self Centring
+#: Lathe Chuck - K12-100 » (https://the.machineryhouse.com.au/print?code=c721 : D1 72, D2 84, D3 22, H 74,5,
+#: H1 55, h 3,5) ; Little Machine Shop 2361 (hauteur 55 mm, 3 M8, jusqu'à Ø 80). Le catalogue ne donne pas
+#: l'enveloppe radiale des mors : le diamètre du corps est pris (prudent), à mesurer et corriger dans le profil.
+K12_100 = {
+    "chuck_diameter_mm": 100.0,
+    "chuck_length_mm": 55.0,
+    "chuck_jaw_length_mm": 19.5,
+    "chuck_jaw_diameter_mm": 100.0,
+    "jaw_count": 4,
+}
+
+
+def fill_chuck(rotary, preset=K12_100, overwrite=False):
+    """Écrit les cotes du mandrin ``preset`` dans l'axe ``rotary`` : seulement les champs vides, sauf ``overwrite``
+    (les valeurs saisies par l'utilisateur sont gardées)."""
+    for key, value in preset.items():
+        if overwrite or getattr(rotary, key) is None:
+            setattr(rotary, key, value)
+    return rotary
 
 
 class MachineProfile(object):
@@ -211,6 +248,7 @@ def lunyee_4040_nova():
         tool_change="manual",
         coolant_options=["none"],
         notes=tr("Controller assumed to be GRBL (driven by CNCjs): to be confirmed. Travel, maximum feeds, spindle range, collet and A axis: to be filled in."),
+        rotary=RotaryAxis(**K12_100),  # mandrin K12-100 de l'utilisateur, cotes catalogue (modifiables)
     )
 
 

@@ -620,6 +620,35 @@ class MachinePage(Page):
             w.setPlaceholderText(tr("to fill in"))
             aform.addRow(tr(label), w)
             self.a_fields[key] = w
+        # mandrin et contre-pointe (contrôle des collisions 4 axes) ; mandrin vide : cotes catalogue du K12-100
+        # de l'utilisateur, montrées pré-remplies (Appliquer les enregistre)
+        from ..project.machine import K12_100
+
+        chuck_keys = ("chuck_diameter_mm", "chuck_length_mm", "chuck_jaw_length_mm", "chuck_jaw_diameter_mm",
+                      "jaw_count")
+        blank = all(getattr(m.rotary, k) is None for k in chuck_keys)
+        self.chuck_fields = {}
+        for key in chuck_keys + ("tailstock_diameter_mm", "tailstock_length_mm"):
+            value = getattr(m.rotary, key)
+            if value is None and blank and key in K12_100:
+                value = K12_100[key]
+            w = QtWidgets.QLineEdit("" if value is None else _number_text(value))
+            w.setPlaceholderText(tr("to fill in"))
+            if key == "tailstock_diameter_mm":
+                self.tailstock = QtWidgets.QCheckBox(tr("Tailstock"))
+                self.tailstock.setChecked(bool(m.rotary.tailstock))
+                aform.addRow(self.tailstock)
+            aform.addRow(tr(FIELD_LABELS["rotary." + key]), w)
+            self.chuck_fields[key] = w
+        k12 = QtWidgets.QPushButton(tr("K12-100 chuck (catalogue values)"))
+
+        def fill_k12():
+            for key, value in K12_100.items():
+                self.chuck_fields[key].setText(_number_text(value))
+
+        k12.clicked.connect(fill_k12)
+        self.k12_button = k12
+        aform.addRow(k12)
         note = QtWidgets.QLabel(tr("The centre is the position of the rotation axis in the work coordinate system. Nothing is assumed: indexed operations are refused until the centre and the positive direction are filled in."))
         note.setWordWrap(True)
         theme.set_role(note, "muted")
@@ -702,7 +731,8 @@ class MachinePage(Page):
 
     def _state(self):
         return (tuple(w.text() for w in self.widgets.values()), self.rot.isChecked(), self.direction.currentIndex(),
-                tuple(w.text() for w in self.a_fields.values()))
+                tuple(w.text() for w in self.a_fields.values()), tuple(w.text() for w in self.chuck_fields.values()),
+                self.tailstock.isChecked())
 
     def has_unsaved_changes(self):
         return self._state() != self._snapshot
@@ -740,6 +770,10 @@ class MachinePage(Page):
             d["rotary"]["max_deg"] = num("max", self.a_fields["max"])
             d["rotary"]["max_feed_deg_min"] = num("feed", self.a_fields["feed"])
             d["rotary"]["positive_direction"] = self.direction.currentData()
+            for key, w in self.chuck_fields.items():
+                value = num("rotary." + key, w)
+                d["rotary"][key] = int(value) if key == "jaw_count" and value is not None else value
+            d["rotary"]["tailstock"] = self.tailstock.isChecked()
             new = MachineProfile.from_dict(d)
         except ValueError as exc:
             _warn(tr_msg(exc))
