@@ -149,7 +149,7 @@ def _figurine_project(tmp):
     spec.update(orientation=fit["orientation"], rotate_z=fit["rotate_z"], scale=fit["scale"])
     size = modelplace.fit_size(box, pts, spec, stock, cyl)
     spec["scale"] = size["scale"]
-    matrix = tuple(modelplace.placement_matrix(box, spec, stock)[0].A)
+    matrix = modelplace.placement_matrix(box, spec, stock)[0]
     part = proj.import_model(copy, label="Figurine", matrix=matrix).objects[0]
     proj.job.Model.addObject(part) if part not in proj.job.Model.Group else None
     proj.doc.recompute()
@@ -289,4 +289,7 @@ def main():
     return res
 
 
-main()
+# FreeCADCmd peut exécuter le fichier deux fois (script puis ouverture) : une seule mesure
+if not getattr(FreeCAD, "_bench_n6_done", False):
+    FreeCAD._bench_n6_done = True
+    main()
