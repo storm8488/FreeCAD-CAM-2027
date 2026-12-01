@@ -64,6 +64,11 @@ def _job():
 def start(args, **kw):
     """``subprocess.Popen(args, **kw)`` sans fenêtre, rattaché au job de FreeCAD (arrêté avec lui)."""
     kw.setdefault("creationflags", getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    # un seul fil OpenBLAS (sauf valeur déjà choisie) : importer numpy engageait 2,9 Go par processus (tampons par
+    # fil), la mémoire de Windows saturait avec 8 processus ; les calculs des processus n'en dépendent pas
+    env = dict(os.environ if kw.get("env") is None else kw["env"])
+    env.setdefault("OPENBLAS_NUM_THREADS", "1")
+    kw["env"] = env
     proc = subprocess.Popen(args, **kw)
     job = _job()
     if job is not None:

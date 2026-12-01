@@ -60,6 +60,40 @@ class TestRotaryWorkersMemory(unittest.TestCase):
             self.assertIn("PATH", {k.upper() for k in kw["env"]})
 
 
+class TestWorkersBlasThreads(unittest.TestCase):
+    def test_one_blas_thread_unless_chosen(self):
+        """Tous les processus de calcul (``workers.start``) : un fil OpenBLAS par défaut (2,9 Go engagés par
+        processus avant, 0,05 à 0,3 Go après ; G-code du Z constant et de la crête constante identique au md5) ;
+        une valeur déjà choisie (environnement donné ou de FreeCAD) est gardée."""
+        import os
+        import subprocess
+        import sys
+
+        from cam2027.project import workers
+
+        exe = os.path.join(os.path.dirname(sys.executable), "python.exe")
+        if not os.path.isfile(exe):
+            import FreeCAD
+
+            exe = os.path.join(FreeCAD.getHomePath(), "bin", "python.exe")
+        code = "import os; print(os.environ.get('OPENBLAS_NUM_THREADS'))"
+
+        def run(**kw):
+            p = workers.start([exe, "-I", "-c", code], stdout=subprocess.PIPE, **kw)
+            return p.communicate(timeout=60)[0].decode().strip()
+
+        saved = os.environ.pop("OPENBLAS_NUM_THREADS", None)
+        try:
+            self.assertEqual(run(), "1")
+            self.assertEqual(run(env=dict(os.environ, OPENBLAS_NUM_THREADS="4")), "4")
+            os.environ["OPENBLAS_NUM_THREADS"] = "3"
+            self.assertEqual(run(), "3")
+        finally:
+            os.environ.pop("OPENBLAS_NUM_THREADS", None)
+            if saved is not None:
+                os.environ["OPENBLAS_NUM_THREADS"] = saved
+
+
 class TestRestLinksOnTheSameLine(unittest.TestCase):
     """Reprise inclinée de la finition 4 axes : deux morceaux d'une même ligne reliés au-dessus de la matière
     restante (comme la passe radiale) au lieu de remonter au plan de sécurité entre les deux. Mêmes coupes."""
