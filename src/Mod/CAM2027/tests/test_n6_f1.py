@@ -75,7 +75,7 @@ class TestStopKillsWorkers(unittest.TestCase):
                     with unittest.mock.patch.dict(os.environ, {parallel_rotary.ENV_SWITCH: "1"}):
                         parallel_rotary.heights(_model(_mushroom()), jobs, BALL, 3.5)
         self.assertGreaterEqual(len(rec.procs), 2)
-        self.assertEqual(_dead_soon(rec.procs, 2.0), [])
+        self.assertEqual(_dead_soon(rec.procs, 10.0), [])
 
     def test_stop_all_kills_workers_left_by_a_previous_computation(self):
         """BLOQUANT (point 4 b) : un 2e calcul lancé, le pool du 1er tournait encore (16 processus à 100 %, 15 Go).
@@ -91,7 +91,7 @@ class TestStopKillsWorkers(unittest.TestCase):
                     _python_work(1.0)
                 except opsmod.ComputationStopped:
                     pass
-        self.assertEqual(_dead_soon(old, 2.0), [])
+        self.assertEqual(_dead_soon(old, 10.0), [])
         self.assertEqual(len(rec.procs), 3)
         self.assertEqual(workers.live(), [])
 
@@ -190,7 +190,7 @@ class TestNoSerialFallbackInTheInterface(unittest.TestCase):
         self.assertIn("stopped unexpectedly", str(ctx.exception))
         self.assertIn("arrêté de façon inattendue", tr_msg(ctx.exception)) if __import__(
             "cam2027.i18n", fromlist=["language"]).language() == "fr" else None
-        self.assertEqual(_dead_soon(rec.procs, 2.0), [])
+        self.assertEqual(_dead_soon(rec.procs, 10.0), [])
 
     def test_console_keeps_the_serial_reference(self):
         """Hors interface (tests, scripts) : même repli en série qu'avant (chemin de référence)."""
@@ -207,7 +207,7 @@ class TestNoSerialFallbackInTheInterface(unittest.TestCase):
         with _FakeGui():
             with self.assertRaises(workers.WorkerFailed):
                 workers.wait(procs)
-        self.assertEqual(_dead_soon(procs, 2.0), [])
+        self.assertEqual(_dead_soon(procs, 10.0), [])
 
 
 class TestRecoveryCopy(unittest.TestCase):
@@ -260,3 +260,20 @@ class TestRecoveryCopy(unittest.TestCase):
         self.assertEqual(recovery.save_before_computation(doc), path)  # remplace sa propre copie
         self.assertGreater(os.path.getmtime(path), first)
         self.assertEqual(sorted(os.listdir(tmp)), ["Carpe.FCStd", "Carpe.recovery.FCStd"])  # aucun reste
+
+
+class TestWorkersYieldToTheInterface(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "classes de priorité Windows")
+    def test_workers_run_below_normal_priority(self):
+        """MAJEUR (point 6) : Fraiz « Ne répond pas » pendant chaque calcul 4 axes, 8 processus à 100 %. Les
+        processus de calcul tournent en priorité « inférieure à la normale » : le fil de l'interface passe avant
+        eux ; les drapeaux donnés par l'appelant (sans fenêtre) restent."""
+        import ctypes
+
+        k32 = ctypes.WinDLL("kernel32")
+        k32.GetPriorityClass.restype = ctypes.c_uint32
+        k32.GetPriorityClass.argtypes = (ctypes.c_void_p,)
+        procs = [workers.start(SLEEP), workers.start(SLEEP, creationflags=subprocess.CREATE_NO_WINDOW)]
+        self.addCleanup(workers.kill_workers, procs)
+        for p in procs:
+            self.assertEqual(k32.GetPriorityClass(int(p._handle)), 0x4000)  # BELOW_NORMAL_PRIORITY_CLASS

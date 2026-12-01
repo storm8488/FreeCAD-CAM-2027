@@ -218,10 +218,12 @@ def _loop_until(cond, seconds):
         rs._loop(0.2)
 
 
-def scenario_stop(scenario, tmp, again=False):
+def scenario_stop(scenario, tmp, again=False, kill=False, kind="rotary4_rough", tool="6 mm flat end mill"):
+    """``kill`` (point 9) : un processus de calcul tué (par PID, comme l'utilisateur) au lieu de « Arrêter » : le
+    calcul est annulé avec un message clair, jamais refait en série dans le fil de l'interface."""
     from PySide import QtCore
 
-    from cam2027.project import workers
+    from cam2027.project import recovery, workers
 
     proj = _carp_project(scenario, tmp)
     if proj is None:
@@ -243,11 +245,18 @@ def scenario_stop(scenario, tmp, again=False):
             watch = Watch(scenario, procs)
             stopped = {}
             watch.start()
-            page = _launch(scenario, proj, "rotary4_rough", "6 mm flat end mill", watch)
+            recovery.LAST.clear()
+            page = _launch(scenario, proj, kind, tool, watch)
 
             def stop_later(stopped=stopped):
                 stopped["at"] = time.time()
-                stopped["clicked"] = _click_stop()
+                if kill:
+                    victims = watch.alive()
+                    if victims:
+                        victims[0].kill()
+                    stopped["clicked"] = bool(victims)
+                else:
+                    stopped["clicked"] = _click_stop()
 
             QtCore.QTimer.singleShot(int(STOP_S * 1000), stop_later)
             # boucle d'événements réelle ; le calcul tourne dans le clic (comme pour l'utilisateur)
@@ -266,12 +275,24 @@ def scenario_stop(scenario, tmp, again=False):
                       watch.ops.GUI_STATS["calls"], sorted(watch.tmp_docs), sorted(watch.tree_tmp),
                       watch.dialog_hidden, watch.dialog_seen))
             G.log("  F1 %s round %d: slow GUI updates (s, at) %s" % (scenario, r, watch.slow_updates[:20]))
+            for _w in range(20):
+                G.pump(0.05)
+            msgs = G.driver.take()
+            saved = recovery.LAST.get("path")
+            G.log("  F1 %s round %d: messages %s" % (scenario, r, [t[:400] for _k, t in msgs]))
+            G.log("  F1 %s round %d: recovery copy %s (%s s, %s bytes)" % (
+                scenario, r, saved, round(recovery.LAST.get("seconds", 0), 1),
+                os.path.getsize(saved) if saved and os.path.isfile(saved) else None))
+            if not saved or not os.path.isfile(saved):
+                G.problem(scenario, "no recovery copy of the project before the computation")
+            if kill and not any(("processus de calcul" in t or "computation process" in t) for _k, t in msgs):
+                G.problem(scenario, "no clear message after a worker was killed: %s" % [t[:200] for _k, t in msgs])
             if not procs:
                 G.problem(scenario, "no parallel worker started (model too small?)")
             if not stopped.get("clicked"):
-                G.problem(scenario, "the Stop button could not be clicked (computation over or GUI frozen)")
+                G.problem(scenario, "Stop / kill not done (computation over or GUI frozen)")
             if alive:
-                G.problem(scenario, "%d worker(s) still alive after Stop" % len(alive))
+                G.problem(scenario, "%d worker(s) still alive after Stop / kill" % len(alive))
                 for p in alive:  # nos processus : arrêtés pour la suite
                     p.kill()
             if watch.hung:
@@ -283,9 +304,6 @@ def scenario_stop(scenario, tmp, again=False):
             if watch.dialog_hidden:
                 G.problem(scenario, "rotary dialog hidden during the computation (%d/%d ticks)" % (
                     watch.dialog_hidden, watch.dialog_seen))
-            for _w in range(20):  # message « Calcul arrêté » (pilote) déjà pris ; la page reste ouverte
-                G.pump(0.05)
-            G.driver.take()
             try:
                 from cam2027.gui import shell
 
@@ -317,4 +335,6 @@ def scenarios(h, files, tmp):
     return (
         ("f1-carp-stop", lambda: _run("f1-carp-stop", lambda: scenario_stop("f1-carp-stop", tmp))),
         ("f1-carp-again", lambda: _run("f1-carp-again", lambda: scenario_stop("f1-carp-again", tmp, again=True))),
+        ("f1-carp-kill", lambda: _run("f1-carp-kill", lambda: scenario_stop(
+            "f1-carp-kill", tmp, kill=True, kind="rotary4_finish", tool="6 mm ball end mill"))),
     )
