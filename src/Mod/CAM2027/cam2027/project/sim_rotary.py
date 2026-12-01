@@ -43,6 +43,9 @@ from . import sim
 SAMPLES = 8
 #: itérations de la dichotomie (intervalle / 2^n)
 BISECT = 14
+#: itérations de la section dorée (point le plus enfoncé du rayon dans la fraise, entre deux échantillons :
+#: intervalle x 0,618^n)
+PEAK = 30
 #: positions de la fraise interpolées ensemble
 CHUNK = 50000
 #: cellules candidates (position, cellule) calculées ensemble (mémoire : quelques centaines d'octets chacune)
@@ -411,7 +414,17 @@ class RadialStock(object):
         # plus le point du rayon le plus proche de l'axe de la fraise (un rayon qui ne fait qu'effleurer le bout)
         near = np.clip(dy * sd / np.maximum(sd * sd, 1e-12), lo, hi)
         S = np.sort(np.concatenate([lo[:, None] + (hi - lo)[:, None] * f, near[:, None]], axis=1), axis=1)
-        ins = RadialStock._inside(profile, S, dx[:, None], sd[:, None], cd[:, None], dy[:, None], h[:, None])
+        col = (dx[:, None], sd[:, None], cd[:, None], dy[:, None], h[:, None])
+        ins, M = RadialStock._inside_margin(profile, S, *col)
+        miss = np.nonzero(~ins.any(axis=1))[0]
+        if len(miss):  # rayon qui ne traverse la fraise qu'entre deux échantillons : son point le plus enfoncé en plus
+            m, peak, _before = RadialStock._missed(profile, S, M, miss, dx, sd, cd, dy, h)
+            if len(m):
+                extra = S[:, :1].copy()  # doublon du premier échantillon (sans effet) hors de ces rayons
+                extra[m, 0] = peak
+                S = np.sort(np.concatenate([S, extra], axis=1), axis=1)
+                n = S.shape[1]
+                ins = RadialStock._inside(profile, S, *col)
         found = ins.any(axis=1)
         rows = np.arange(len(lo))
         first = np.argmax(ins, axis=1)
@@ -621,12 +634,78 @@ class RadialStock(object):
         hb[rank[k], c[k]] = b[k]
 
     @staticmethod
+    def _inside_margin(profile, s, dx, sd, cd, dy, h):
+        """``_inside`` et la hauteur du point au-dessus du dessous de la fraise (``_peak``), d'un seul calcul."""
+        np = _np()
+        rt = profile.radius
+        q = np.sqrt(dx * dx + (s * sd - dy) ** 2)
+        margin = s * cd - h - profile.lift(np.minimum(q, rt))
+        return (q <= rt + 1e-9) & (margin >= -1e-12), margin
+
+    @staticmethod
     def _inside(profile, s, dx, sd, cd, dy, h):
         """Point ``s`` du rayon dans la fraise (solide convexe, profil ``profile``)."""
         np = _np()
         rt = profile.radius
         q = np.sqrt(dx * dx + (s * sd - dy) ** 2)
         return (q <= rt + 1e-9) & (s * cd - h >= profile.lift(np.minimum(q, rt)) - 1e-12)
+
+    @staticmethod
+    def _missed(profile, S, M, rows, dx, sd, cd, dy, h):
+        """Rayons ``rows`` dont aucun échantillon (``S``, croissants ; ``M`` : leur hauteur au-dessus du dessous de
+        la fraise, ``_inside_margin``) n'est dans la fraise mais qui la traversent entre deux d'entre eux : ``(rayons,
+        point le plus enfoncé, échantillon d'avant lui)``. Cette hauteur est concave le long du rayon (``_peak``) :
+        son maximum est entre les voisins du meilleur échantillon, et les cordes des échantillons voisins, prolongées,
+        la majorent (rayon écarté sans recherche quand ce majorant est sous zéro : la plupart des rayons du cylindre
+        de la fraise passent à côté du cône)."""
+        np = _np()
+        n = S.shape[1]
+        # majorant sur [S_j, S_j+1] : corde d'avant prolongée jusqu'à S_j+1, corde d'après jusqu'à S_j (infini au bout
+        # ou entre deux échantillons confondus) ; calculé sur tout le paquet (tranches contiguës, sans copie indexée)
+        dS = S[:, 1:] - S[:, :-1]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            D = np.where(dS > 1e-9, (M[:, 1:] - M[:, :-1]) / dS, np.nan)
+        up = np.full(dS.shape, np.inf)
+        down = np.full(dS.shape, np.inf)
+        up[:, 1:] = M[:, 1:-1] + D[:, :-1] * dS[:, 1:]
+        down[:, :-1] = M[:, 1:-1] - D[:, 1:] * dS[:, :-1]
+        ok = (np.isnan(up) | (up >= -1e-9)) & (np.isnan(down) | (down >= -1e-9))
+        c = np.nonzero(ok[rows].any(axis=1))[0]
+        Sr, Mr = S[rows[c]], M[rows[c]]
+        i = np.arange(len(c))
+        best = np.argmax(Mr, axis=1)
+        sl, sr = Sr[i, np.maximum(best - 1, 0)], Sr[i, np.minimum(best + 1, n - 1)]
+        args = tuple(v[rows[c]] for v in (dx, sd, cd, dy, h))
+        peak = RadialStock._peak(profile, *args, sl, sr)
+        got = RadialStock._inside(profile, peak, *args)
+        Sr, peak = Sr[got], peak[got]
+        before = Sr[np.arange(len(peak)), np.maximum((Sr < peak[:, None]).sum(axis=1) - 1, 0)]
+        return rows[c[got]], peak, before
+
+    @staticmethod
+    def _peak(profile, dx, sd, cd, dy, h, lo, hi):
+        """Point du rayon le plus enfoncé dans la fraise sur ``[lo, hi]`` (dans son cylindre) : maximum de la hauteur
+        du point au-dessus du dessous de la fraise, concave (dessous convexe et croissant avec la distance à l'axe,
+        distance convexe le long du rayon) ; section dorée. Dedans s'il y a un point du rayon dans la fraise."""
+        np = _np()
+        rt = profile.radius
+
+        def margin(s):
+            q = np.sqrt(dx * dx + (s * sd - dy) ** 2)
+            return s * cd - h - profile.lift(np.minimum(q, rt))
+
+        g = (math.sqrt(5.0) - 1.0) / 2.0
+        a, b = np.asarray(lo, dtype=float), np.asarray(hi, dtype=float)
+        c, d = b - g * (b - a), a + g * (b - a)
+        fc, fd = margin(c), margin(d)
+        for _ in range(PEAK):
+            left = fc >= fd  # maximum dans [a, d]
+            a, b = np.where(left, a, c), np.where(left, d, b)
+            new = np.where(left, b - g * (b - a), a + g * (b - a))
+            fn = margin(new)
+            c, d, fc, fd = (np.where(left, new, d), np.where(left, c, new), np.where(left, fn, fd),
+                            np.where(left, fc, fn))
+        return np.where(fc >= fd, c, d)
 
     @staticmethod
     def _last_inside(profile, smin, sb, dx, sd, cd, dy, h):
@@ -667,12 +746,21 @@ class RadialStock(object):
 
         f = np.linspace(0.0, 1.0, SAMPLES)
         S = lo[:, None] + (hi - lo)[:, None] * f
-        ins = inside(S, dx[:, None], sd[:, None], cd[:, None], dy[:, None], h[:, None])
+        ins, M = RadialStock._inside_margin(profile, S, dx[:, None], sd[:, None], cd[:, None], dy[:, None], h[:, None])
         found = ins.any(axis=1)
         first = np.argmax(ins, axis=1)
         smin = lo.copy()
         k = np.nonzero(first > 0)[0]  # dedans dès le plan du bout : ``lo`` (pas de dichotomie)
         b, a = S[k, first[k]], S[k, first[k] - 1]
+        miss = np.nonzero(~found)[0]
+        if len(miss):
+            # aucun échantillon dedans : le rayon peut ne traverser la fraise qu'entre deux d'entre eux (cône long et
+            # fin, 28 mm pour 8 échantillons : 0,7 mm traversés sur la figurine, coupe perdue puis remontée vue dans
+            # la matière) ; l'entrée est entre l'échantillon d'avant et son point le plus enfoncé
+            m, peak, before = RadialStock._missed(profile, S, M, miss, dx, sd, cd, dy, h)
+            found[m] = True
+            k = np.concatenate([k, m])
+            b, a = np.concatenate([b, peak]), np.concatenate([a, before])
         dx, sd, cd, dy, h = dx[k], sd[k], cd[k], dy[k], h[k]
         for _ in range(BISECT):
             m = (a + b) / 2.0
