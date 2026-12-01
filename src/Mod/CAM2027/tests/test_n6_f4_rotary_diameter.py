@@ -28,7 +28,7 @@ class TestRotaryDiameter(unittest.TestCase):
         self.addCleanup(proj.close)
         dlg = RotaryDialog(proj, None)
         self.addCleanup(dlg.deleteLater)
-        for kind in ("rotary3d", "rotary4_rough", "rotary4_finish", "wrap_contour"):
+        for kind in ("rotary3d", "rotary4_rough", "rotary4_finish", "rotary4_rest", "wrap_contour"):
             dlg.kind.setCurrentIndex(dlg.kind.findData(kind))
             text = dlg.info.text()
             self.assertIn("Round stock Ø50 mm.", text, kind)

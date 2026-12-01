@@ -235,7 +235,7 @@ class RotaryDialog(QtWidgets.QDialog):
                 text = tr("Round stock Ø{d} mm. Radial pass, then the tilted rest pass where X, Y, Z and A move together (G93). Starting from the roughing, the tool only cuts the material it left.",  # noqa: E501
                           d=d)
             elif kind == "rotary4_rest":
-                text = tr(rotary.REST4_INFO, r="%.2f" % radius)
+                text = tr(rotary.REST4_INFO, d=d)
             else:
                 text = tr("Round stock Ø{d} mm. Draw unrolled: X along the A axis, Y = arc length from 0 to {c} mm (A 0 to 360 deg). The tool radius is compensated at the radius of each depth.",  # noqa: E501
                           d=d, c="%.2f" % (2 * math.pi * radius))
