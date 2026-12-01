@@ -312,6 +312,15 @@ class TestFourAxisMatrix(unittest.TestCase):
                     ops.append(proj.add_wrapped_engraving("engrave", asm, pre, [(drw, [])], depth, 0.5)[0])
                     for op in ops:
                         self.assertTrue(list(op.Gcode), (ident, op.Label))
+                    # aucune entaille du dessin : axe à la demi-largeur réelle du bord, du bon côté
+                    for op, want_inside in zip(ops[:2], (False, True)):
+                        _l, moves = rotary.generate(proj, op)
+                        inside, dist = wrap_clearance(moves, (0.0, 10.0, w, 10.0 + w), STOCK_R, depth)
+                        self.assertTrue(len(dist), (ident, op.Label))
+                        self.assertTrue((inside == want_inside).all(), (ident, op.Label))
+                        self.assertGreaterEqual(float(dist.min()), reach - 0.02, (ident, op.Label))
+                        if not want_inside:  # contour : la fraise touche le trait (rayon effectif exact)
+                            self.assertAlmostEqual(float(dist.min()), reach, delta=0.05, msg=(ident, op.Label))
                     rep = proj.material_check()
                     self.assertEqual(rep["approximations"], [], ident)
                     self.assertEqual(rep["rapid_hits"], 0, ident)
@@ -386,3 +395,26 @@ class TestReviewFixes(unittest.TestCase):
             geometry_of({"tool_type": 9, "units": 0, "diameter": 3.0, "included_angle": 90.0})
         kind, g, _n = geometry_of({"tool_type": 2, "units": 0, "diameter": 6.0, "tip_radius": 0.0})
         self.assertEqual(kind, "endmill")
+
+
+def wrap_clearance(moves, rect, radius, depth):
+    """Positions de coupe d'un parcours enroulé à la profondeur finale ``depth`` (mouvements déroulés
+    ``(kind, x, y, z)``) contre le rectangle dessiné ``rect`` = ``(x0, y0, x1, y1)``, mesurées dans le plan réel au
+    rayon de coupe (Y déroulé x (rayon + z) / rayon, comme ``contour_moves``) : ``(dedans, distance au bord)``
+    (tableaux numpy). Un parcours sans entaille du dessin a son axe à au moins la demi-largeur réelle de la fraise à
+    cette profondeur du bord, du côté voulu."""
+    import numpy as np
+
+    x0, y0, x1, y1 = rect
+    k = (radius + depth) / radius
+    pts = np.array([(m[1], m[2] * k) for m in moves if m[0] == "cut" and abs(m[3] - depth) < 1e-6])
+    if not len(pts):
+        return np.zeros(0, bool), np.zeros(0)
+    X, Y = pts[:, 0], pts[:, 1]
+    a, b = y0 * k, y1 * k
+    inside = (X > x0) & (X < x1) & (Y > a) & (Y < b)
+    dx = np.maximum(np.maximum(x0 - X, X - x1), 0.0)
+    dy = np.maximum(np.maximum(a - Y, Y - b), 0.0)
+    outside_d = np.hypot(dx, dy)
+    inside_d = np.minimum.reduce([X - x0, x1 - X, Y - a, b - Y])
+    return inside, np.where(inside, inside_d, outside_d)
