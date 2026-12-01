@@ -42,7 +42,7 @@ SIDES = ("outside", "inside", "on")
 WRAP_TOOLS = ("endmill", "ballend", "bullnose")
 #: fraises coniques (V, gravure, chanfrein, conique à bout rond) : la finition 3D rotative les accepte (cône
 #: d'OpenCamLib)
-CONE_TOOLS = ("vbit", "engrave", "chamfer", "taperedball")
+CONE_TOOLS = ("vbit", "engrave", "chamfer", "taperedball", "taper")
 #: écart de discrétisation des contours déroulés (mm)
 DEFLECTION = 0.01
 #: longueur maximale d'un morceau de passe de paroi radiale (le contact est recalculé à chaque point, mm)
@@ -1165,6 +1165,21 @@ def cutter_spec(tool):
         if half <= 1e-6 or top <= ball + 1e-6:
             return ("drop", ball, ball / 2.0, length), ball / 2.0
         return ("ballcone", ball, top, math.radians(half)), top / 2.0
+    if tool.tool_type == "taper":
+        half = math.radians(g.taper_half_angle_deg)
+        corner = g.diameter / 2.0 if g.taper_tip == "ball" else (
+            (g.corner_radius or 0.0) if g.taper_tip == "bullnose" else 0.0)
+        flat = g.diameter / 2.0 - corner
+        top = 2.0 * (flat + corner * math.cos(half)
+                     + (g.flute_length - corner * (1.0 - math.sin(half))) * math.tan(half))
+        top = max(g.diameter, min(top, g.shank_diameter))
+        if half <= 1e-6 or top <= g.diameter + 1e-6:
+            return ("drop", g.diameter, corner, length), g.diameter / 2.0
+        if g.taper_tip == "ball":
+            return ("ballcone", g.diameter, top, half), top / 2.0
+        if corner:
+            return ("bullcone", g.diameter, corner, top, half), top / 2.0
+        return ("cylcone", g.diameter, top, half), top / 2.0
     if tool.tool_type in CONE_TOOLS and g.tip_included_angle_deg:
         half = math.radians(g.tip_included_angle_deg / 2.0)
         tip = g.tip_diameter or 0.0
@@ -1183,7 +1198,7 @@ def cutter_from_spec(spec):
         return ball_or_bull(*args)
     ocl = ocl_module()
     return {"cyl": ocl.CylCutter, "cylcone": ocl.CylConeCutter, "cone": ocl.ConeCutter,
-            "ballcone": ocl.BallConeCutter}[kind](*args)
+            "ballcone": ocl.BallConeCutter, "bullcone": ocl.BullConeCutter}[kind](*args)
 
 
 def make_cutter(tool):
@@ -1415,9 +1430,9 @@ KINDS4 = {
     "rotary4_rough": "4-axis roughing",
     "rotary4_finish": "4-axis finishing",
 }
-#: fraises de l'ébauche 4 axes (plate, boule, torique) et de la finition 4 axes (boule, V, conique à bout rond)
+#: fraises de l'ébauche 4 axes ; la finition accepte aussi les V et les trois pointes coniques
 ROUGH4_TOOLS = ("endmill", "ballend", "bullnose")
-FINISH4_TOOLS = ("ballend", "vbit", "engrave", "taperedball")
+FINISH4_TOOLS = WRAP_TOOLS + CONE_TOOLS
 
 
 # -- opérations du projet -------------------------------------------------------------------------------------------
@@ -1439,6 +1454,8 @@ def defaults(kind):
         # ``from_rough`` : nom de l'opération d'ébauche 4 axes dont la finition part (None : brut rond entier)
         base = {"stepover": 0.5, "sample": 0.25, "tilt": True, "tilt_deg": TILT_DEG,
                 "rest_threshold": REST_THRESHOLD, "from_rough": None, "safe_margin": 5.0}
+    if kind in ("rotary3d", "rotary4_finish"):
+        base.update(stepover_mode="scallop", scallop_height=0.01)
     return base
 
 
@@ -1480,6 +1497,7 @@ def generate(project, op):
     rec = reg[op.Name]
     kind = rec["kind"]
     p = dict(defaults(kind), **rec["params"])
+    p["stepover_mode"] = rec["params"].get("stepover_mode", "manual")
     cy, cz, sign = check_machine(project.machine)
     radius = wrapmod.radius_of_stock(project.job)
     wrapmod.check_stock_axis(project.job, (cy, cz))
@@ -1521,20 +1539,25 @@ def generate(project, op):
         else:
             extent = hit[0]
         r_max, x_min, x_max = extent
+        from .rotary_scallop import resolve_stepover
+
+        step = resolve_stepover(spec, p, r_max)
         if r_max > radius + 1e-6:
             raise UserError("rotary finishing: the part (radius {r:.2f} mm) is larger than the round stock ({s:.2f} mm)",
                             r=r_max, s=radius)
         if p.get("spiral"):
             rot = project.machine.rotary
-            turns = math.ceil((x_max - x_min) / p["stepover"]) + 2
+            turns = math.ceil((x_max - x_min) / step) + 2
             limit = rot.max_deg if sign > 0 else (None if rot.min_deg is None else -rot.min_deg)
             if limit is not None and 360.0 * turns > limit + 1e-6:  # A va de 0 à ± 360° x tours
                 raise UserError("rotary finishing: the spiral turns the A axis {t:.0f} times ({d:.0f}°), more than its travel ({a:g}° to {b:g}° in the machine profile): use lines along the axis",  # noqa: E501
                                 t=turns, d=360.0 * turns, a=rot.min_deg, b=rot.max_deg)
         if hit is None:
-            moves, info = rotary_moves(model, radius, cutter_from_spec(spec), tool_r, p["stepover"], p["sample"], safe,
+            moves, info = rotary_moves(model, radius, cutter_from_spec(spec), tool_r, step, p["sample"], safe,
                                        step_down=p["step_down"], leave=p["leave"], spiral=bool(p.get("spiral")),
                                        spec=spec)
+            info.update(computed_stepover=step, scallop_radius=r_max, stepover_mode=p["stepover_mode"],
+                        scallop_height=p.get("scallop_height", 0.01))
             del model
             info.pop("grid", None)  # tableaux : ni dans le registre (JSON) ni dans la mémoire des calculs
             if key is not None:
@@ -1641,6 +1664,7 @@ def _compute4(project, op, rec, center, radius, zones):
     (mandrin, contre-pointe, corps contre la matière restante) faits avant toute mise en mémoire."""
     kind = rec["kind"]
     p = dict(defaults(kind), **rec["params"])
+    p["stepover_mode"] = rec["params"].get("stepover_mode", "manual")
     safe = p["safe_margin"]
     if not (safe > 0):
         raise UserError("4-axis machining: the safe height must be above the stock (positive)")
@@ -1670,9 +1694,14 @@ def _compute4(project, op, rec, center, radius, zones):
                                          p["step_down"], p["leave"], spec=spec, bodies=bodies, stock_x=stock_x)
         top = 0.0
     else:
-        moves, info = finish_moves(model, radius, cutter, tool_r, p["stepover"], p["sample"], safe,
+        from .rotary_scallop import resolve_stepover
+
+        step = resolve_stepover(spec, p, model.r_max)
+        moves, info = finish_moves(model, radius, cutter, tool_r, step, p["sample"], safe,
                                    tilt_deg=p["tilt_deg"], rest_threshold=p["rest_threshold"], start=start,
                                    spec=spec, bodies=bodies, tilt=bool(p.get("tilt", True)), stock_x=stock_x)
+        info.update(computed_stepover=step, scallop_radius=model.r_max, stepover_mode=p["stepover_mode"],
+                    scallop_height=p.get("scallop_height", 0.01))
         stock, top = None, (0.0 if start is None else start.top())
     del model
     for k in ("grid", "across"):  # tableaux, infini : ni dans le registre (JSON) ni utiles après le calcul
@@ -1878,7 +1907,7 @@ def add_operation(project, kind, name, assembly_id, preset_id, base=None, params
     if kind == "rotary4_rough" and tool.tool_type not in ROUGH4_TOOLS:
         raise UserError("4-axis roughing needs a flat, ball or bull nose end mill")
     if kind == "rotary4_finish" and tool.tool_type not in FINISH4_TOOLS:
-        raise UserError("4-axis finishing needs a ball, V or tapered ball end mill")
+        raise UserError("4-axis finishing needs a flat, ball, bull nose, V or tapered end mill")
     if surface:
         make_cutter(tool)
     elif tool.tool_type not in WRAP_TOOLS:
@@ -1900,6 +1929,10 @@ def add_operation(project, kind, name, assembly_id, preset_id, base=None, params
     op.Source = "Text"
     if FreeCAD.GuiUp and op.ViewObject is not None:
         op.ViewObject.Visibility = False  # la vue des parcours ignore A : l'aperçu « (preview) » le remplace
+    # Explicit callers supplying only a step retain the legacy/manual API.
+    params = dict(params or {})
+    if kind in ("rotary3d", "rotary4_finish") and "stepover" in params and "stepover_mode" not in params:
+        params["stepover_mode"] = "manual"
     reg = project.registry
     reg[op.Name] = {
         "kind": kind, "label": name, "order": len(reg), "assembly_id": asm.id, "tool_id": tool.id,
@@ -1924,6 +1957,8 @@ def update_operation(project, op, **params):
     """Nouveaux réglages puis calcul ; s'il échoue, les réglages d'avant sont remis (le parcours n'a pas changé)."""
     reg = project.registry
     old = dict(reg[op.Name]["params"])
+    if reg[op.Name]["kind"] in ("rotary3d", "rotary4_finish") and "stepover" in params and "stepover_mode" not in params:
+        params["stepover_mode"] = "manual"
     reg[op.Name]["params"].update({k: v for k, v in params.items() if v is not None})
     project._save_registry(reg)
     try:
