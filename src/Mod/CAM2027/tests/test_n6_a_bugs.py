@@ -49,5 +49,35 @@ class TestShortFluteToolBit(unittest.TestCase):
         self.assertGreater(sum(1 for ln in text.splitlines() if ln.startswith("G1") and " A" in ln), 100)
 
 
+class TestWrapLevels(unittest.TestCase):
+    """Passes du contour et de la poche enroulés : un départ démesuré (1 000 000 mm au-dessus de la surface)
+    donnait un million de passes (calcul sans fin, mémoire) ; NaN passait les contrôles. Refus clair à la place."""
+
+    def test_absurd_start_refused(self):
+        import time
+
+        from cam2027.i18n import UserError
+        from cam2027.project import rotary
+
+        t = time.time()
+        with self.assertRaises(UserError):
+            rotary.levels(1e6, -1.0, 1.0)
+        self.assertLess(time.time() - t, 1.0)
+
+    def test_nan_refused(self):
+        from cam2027.i18n import UserError
+        from cam2027.project import rotary
+
+        nan = float("nan")
+        for args in ((0.0, nan, 1.0), (nan, -1.0, 1.0), (0.0, -1.0, nan), (0.0, -float("inf"), 1.0)):
+            with self.assertRaises(UserError, msg=str(args)):
+                rotary.levels(*args)
+
+    def test_normal_levels_unchanged(self):
+        from cam2027.project import rotary
+
+        self.assertEqual(rotary.levels(0.0, -1.0, 0.4), [-0.4, -0.8, -1.0])
+
+
 if __name__ == "__main__":
     unittest.main()

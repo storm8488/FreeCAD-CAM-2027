@@ -47,6 +47,8 @@ CONE_TOOLS = ("vbit", "engrave", "chamfer", "taperedball")
 DEFLECTION = 0.01
 #: longueur maximale d'un morceau de passe de paroi radiale (le contact est recalculé à chaque point, mm)
 WALL_STEP = 0.5
+#: passes au plus du contour et de la poche enroulés (100 mm de profondeur par passes de 0,01 mm)
+MAX_LEVELS = 10000
 
 
 def _np():
@@ -57,10 +59,13 @@ def _np():
 
 def levels(start, depth, step_down):
     """Profondeurs des passes de ``start`` (0 = surface) à ``depth`` (< start)."""
-    if depth >= start - 1e-9:
+    if not (depth < start - 1e-9) or not math.isfinite(depth) or not math.isfinite(start):  # NaN, infini compris
         raise UserError("wrapped machining: the depth must be below the start (negative, under the surface)")
-    if step_down <= 0:
+    if not (step_down > 0):
         raise UserError("wrapped machining: the step down must be positive")
+    if (start - depth) / step_down > MAX_LEVELS:  # départ démesuré : un million de passes, calcul sans fin
+        raise UserError("wrapped machining: {n:.0f} passes from the start to the depth (at most {m}): check the start and the depth, or raise the step down",  # noqa: E501
+                        n=math.ceil((start - depth) / step_down), m=MAX_LEVELS)
     out, z = [], start
     while z > depth + 1e-9:
         z = max(depth, z - step_down)
