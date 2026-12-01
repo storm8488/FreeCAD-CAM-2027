@@ -230,11 +230,12 @@ def scenarios(h, files, tmp):
 
     G = types.SimpleNamespace(**h)
     return (
-        # brut de 110 : la figurine (ajustée au rayon) reste à 7 mm des mors du K12-100, comme l'utilisateur la
-        # placerait ; collée aux mors (brut de 100), le refus est vérifié par fc-jaws-refused
-        ("fc-tapered", lambda: _run("fc-tapered", lambda: scenario("fc-tapered", tmp, TAPERED, length=110.0))),
+        # brut de 140 : la figurine (ajustée au rayon, 95,6 mm de long) reste à 22 mm des mors du K12-100, assez
+        # pour que le porte-outil passe au-dessus d'eux, comme l'utilisateur la placerait ; collée aux mors (brut de
+        # 100), le refus est vérifié par fc-jaws-refused
+        ("fc-tapered", lambda: _run("fc-tapered", lambda: scenario("fc-tapered", tmp, TAPERED, length=140.0))),
         ("fc-ball6", lambda: _run("fc-ball6", lambda: scenario("fc-ball6", tmp, "6 mm ball end mill",
-                                                               length=110.0))),
+                                                               length=140.0))),
         ("fc-jaws-refused", lambda: _run("fc-jaws-refused", lambda: scenario_jaws_refused("fc-jaws-refused", tmp))),
         ("fc-4axes-tapered", lambda: _run("fc-4axes-tapered", lambda: scenario("fc-4axes-tapered", tmp, TAPERED,
                                                                               "rotary4_finish"))),
