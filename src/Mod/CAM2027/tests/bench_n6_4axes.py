@@ -8,6 +8,7 @@ Lancement (FreeCAD 1.1.4)::
 
 Variables : ``BENCH_OUT`` (fichier JSON du résultat), ``BENCH_CASES`` (``fig,cyl,mush`` par défaut),
 ``BENCH_PROFILE`` (dossier : un ``.prof`` cProfile par mesure), ``BENCH_FIGURINE`` (STL de la figurine),
+``BENCH_FIG_PARAMS`` (JSON ``{"rough": {...}, "finish": {...}}`` : réglages de la figurine),
 ``BENCH_SERIAL`` (calcul des hauteurs en série, pour le profilage ; sinon comme dans Fraiz).
 Le fichier de l'utilisateur n'est jamais modifié : il est copié dans un dossier temporaire."""
 
@@ -209,9 +210,11 @@ def run_fig(tmp):
     flat = _tool(proj, "6 mm flat end mill")
     ball = _tool(proj, "6 mm ball end mill")
     _clear_memo()
+    extra = json.loads(os.environ.get("BENCH_FIG_PARAMS", "{}"))  # réglages plus légers : {"rough": {}, "finish": {}}
+    rp = dict(rotary.defaults("rotary4_rough"), **extra.get("rough", {}))
     rough, _r = _timed("fig rough4", lambda: rotary.add_operation(
-        proj, "rotary4_rough", "Rough", flat[0], flat[1], params=rotary.defaults("rotary4_rough")), out["times"])
-    fp = dict(rotary.defaults("rotary4_finish"), from_rough=rough.Name)
+        proj, "rotary4_rough", "Rough", flat[0], flat[1], params=rp), out["times"])
+    fp = dict(rotary.defaults("rotary4_finish"), from_rough=rough.Name, **extra.get("finish", {}))
     finish, _f = _timed("fig finish4", lambda: rotary.add_operation(
         proj, "rotary4_finish", "Finish", ball[0], ball[1], params=fp), out["times"])
     out["ops"]["rough"] = path_metrics(rough)
@@ -220,7 +223,9 @@ def run_fig(tmp):
     # rotary3d seule (même figurine), ébauche et finish4 désactivées
     rough.Active = finish.Active = False
     r3d, _3 = _timed("fig rotary3d", lambda: rotary.add_operation(
-        proj, "rotary3d", "R3D", ball[0], ball[1], params=rotary.defaults("rotary3d")), out["times"])
+        proj, "rotary3d", "R3D", ball[0], ball[1],
+        params=dict(rotary.defaults("rotary3d"), **json.loads(os.environ.get("BENCH_FIG_PARAMS", "{}")).get("r3d", {}))),
+        out["times"])
     out["ops"]["rotary3d"] = path_metrics(r3d)
     proj.doc.recompute()
     _check_and_play(proj, out.setdefault("r3d", {"times": out["times"]}), "fig r3d")
