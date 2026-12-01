@@ -82,8 +82,27 @@ def scenario(scenario, tmp, tool_name, kind="rotary3d"):
             dlg.step_down.setValue(float(os.environ["FC_STEP_DOWN"]))
         if kind == "rotary3d" and os.environ.get("FC_SPIRAL"):  # « Motif » : hélice
             dlg.spiral.setCurrentIndex(dlg.spiral.findData(True))
+        if os.environ.get("FC_STEPOVER"):  # pas et échantillon plus grossiers (calcul plus court)
+            dlg.stepover.setValue(float(os.environ["FC_STEPOVER"]))
+            dlg.sample.setValue(float(os.environ["FC_SAMPLE"]))
 
     name = tapered.name if tool_name == TAPERED else tool_name
+    if os.environ.get("FC_DUMP"):  # mouvements et zones du contrôle du mandrin qui refuse, pour l'analyse
+        import numpy as np
+        from cam2027.project import rotary
+
+        check = rotary.check_keepout
+
+        def dump(moves, zones, *a, **k):
+            try:
+                return check(moves, zones, *a, **k)
+            except Exception:
+                np.save(os.environ["FC_DUMP"], np.array([tuple(m[1:4]) + ((m[4] if len(m) > 4 else 0.0),)
+                                                         for m in moves], dtype=float))
+                G.log("  FC %s: keep-out refusal dumped, zones %s, args %s" % (scenario, zones, a))
+                raise
+
+        rotary.check_keepout = dump
     if kind == "rotary4_finish":  # « Finition 4 axes » part d'une « Ébauche 4 axes » (fraise plate de 6 mm)
         rough, _s = v4._rotary(scenario, proj, "rotary4_rough", "6 mm flat end mill", lambda dlg, seen: None)
         if rough is None:
