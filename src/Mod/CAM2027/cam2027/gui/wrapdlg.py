@@ -72,8 +72,8 @@ class WrapDialog(QtWidgets.QDialog):
         self.layout_info.setWordWrap(True)
         try:
             radius = wrapmod.radius_of_stock(proj.job)
-            info = tr("Round stock R {r} mm. Draw unrolled: X along the A axis, Y = arc length from 0 to {c} mm (A 0 to 360 deg). Cuts move X, Z and A together in inverse-time feed (G93).",  # noqa: E501
-                      r="%.2f" % radius, c="%.2f" % (2 * math.pi * radius))
+            info = tr("Round stock Ø{d} mm. Draw unrolled: X along the A axis, Y = arc length from 0 to {c} mm (A 0 to 360 deg). Cuts move X, Z and A together in inverse-time feed (G93).",  # noqa: E501
+                      d="%g" % round(2.0 * radius, 2), c="%.2f" % (2 * math.pi * radius))
             self.layout_info.setText(info)
             ok = self.drawing.count() > 0
         except ValueError as exc:
