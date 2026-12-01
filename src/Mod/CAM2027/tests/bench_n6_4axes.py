@@ -105,7 +105,7 @@ def path_metrics(obj):
         else:
             f = float(p.get("F", 0.0) or 0.0)
             if g93 and f > 0:
-                t_min += 1.0 / f
+                t_min += 1.0 / f / 60.0  # G93 : F inverse du temps, stockée /60 comme les mm/s
             elif f > 0:
                 t_min += d / f / 60.0  # F des commandes FreeCAD : mm/s
             cut += d
