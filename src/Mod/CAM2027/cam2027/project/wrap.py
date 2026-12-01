@@ -318,6 +318,18 @@ def engrave_reach(tool, depth):
     return radius
 
 
+def cut_reach(tool, depth):
+    """Demi-largeur réellement coupée à la surface du brut par la fraise enfoncée de ``|depth|`` (forme réelle,
+    ``sim.ToolProfile.reach``) : décalage du contour et de la poche enroulés. Plate : son rayon ; boule ou torique
+    moins profonde que son rayon de bout : la corde du bout (boule Ø6 à 0,1 mm : 0,768 mm, pas 3 mm) ; V, conique :
+    le cône à cette profondeur. Mesurée dans le plan au rayon de coupe : le long de l'axe c'est le contact exact ;
+    le long d'un bord à angle constant la surface du cylindre s'éloigne de la fraise, qui laisse un peu de matière
+    (V 90°, R12, 1 mm : 0,128 mm), jamais d'entaille."""
+    from . import sim
+
+    return sim.ToolProfile.from_library_tool(tool)[0].reach(abs(depth))
+
+
 #: avertissements de placement (``check_layout``) d'une opération enroulée : préfixes du texte anglais
 LAYOUT_PREFIXES = ("drawing Y", "drawing X")
 

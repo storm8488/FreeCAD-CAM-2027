@@ -1500,10 +1500,10 @@ def generate(project, op):
     wrapmod.check_stock_axis(project.job, (cy, cz))
     tool = project.library.tool(rec["tool_id"])
     tool_r = tool.geometry.diameter / 2.0
-    if kind in ("wrap_contour", "wrap_pocket") and tool.tool_type in CONE_TOOLS:
-        # V, gravure, conique : rayon de la fraise à la profondeur finale (forme réelle) ; les passes moins
-        # profondes, au même décalage, restent dans la saignée de la dernière
-        tool_r = wrapmod.engrave_reach(tool, p["depth"])
+    if kind in ("wrap_contour", "wrap_pocket"):
+        # demi-largeur réelle de la fraise à la profondeur finale (boule peu profonde, V, conique...) ; les passes
+        # moins profondes, au même décalage, restent dans la saignée de la dernière
+        tool_r = wrapmod.cut_reach(tool, p["depth"])
     safe = p["safe_margin"]
     warnings, generated = [], []
     if ESTIMATED_TAG in (tool.tags or ()):  # longueurs déduites à l'import Aspire : rien de mesuré

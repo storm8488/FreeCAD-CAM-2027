@@ -418,3 +418,175 @@ def wrap_clearance(moves, rect, radius, depth):
     outside_d = np.hypot(dx, dy)
     inside_d = np.minimum.reduce([X - x0, x1 - X, Y - a, b - Y])
     return inside, np.where(inside, inside_d, outside_d)
+
+
+def _mini_vtdb(path, rows):
+    """Petite base Vectric de test (tables et colonnes lues par l'import) ; ``rows`` : dicts de ``tool_geometry``."""
+    import sqlite3
+
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE tool_geometry (id TEXT, name_format TEXT, tool_type INTEGER, units INTEGER, "
+                "diameter REAL, included_angle REAL, flat_diameter REAL, num_flutes INTEGER, flute_length REAL, "
+                "tip_radius REAL)")
+    con.execute("CREATE TABLE tool_tree_entry (id TEXT, parent_group_id TEXT, sibling_order INTEGER, "
+                "tool_geometry_id TEXT, name TEXT)")
+    for i, r in enumerate(rows):
+        r = dict({"id": "g%d" % i, "name_format": "{Tool Type}", "units": 0}, **r)
+        cols = sorted(r)
+        con.execute("INSERT INTO tool_geometry (%s) VALUES (%s)" % (",".join(cols), ",".join("?" * len(cols))),
+                    [r[c] for c in cols])
+    con.commit()
+    con.close()
+
+
+def _v90_contact(R, z):
+    """Angle (rad) entre l'axe d'une V 90° pointue (pointe au rayon ``R + z``) et le point où elle sort de la
+    surface du cylindre ``R`` : R sin d = R cos d - (R + z), par dichotomie (indépendant de ``sim``)."""
+    a, b = 0.0, 0.5
+    for _ in range(80):
+        m = (a + b) / 2.0
+        if R * math.sin(m) < R * math.cos(m) - (R + z):
+            a = m
+        else:
+            b = m
+    return a
+
+
+def _rect_drawing(proj, x0, y0, x1, y1):
+    drw = proj.doc.addObject("Part::Feature", "Drw")
+    drw.Shape = Part.makePolygon([V(x0, y0, 0), V(x1, y0, 0), V(x1, y1, 0), V(x0, y1, 0), V(x0, y0, 0)])
+    proj.doc.recompute()
+    return drw
+
+
+class TestAstraReviewB(unittest.TestCase):
+    """Relecture croisée Mammouth gpt-6-astra du lot B : chaque point reproduit par un test."""
+
+    def test_1_read_only_uri_with_special_characters(self):
+        """Chemin avec « # », « % », « ; » : la base choisie est lue (aucun autre fichier créé à côté) et la
+        connexion refuse toute écriture."""
+        import sqlite3
+
+        from cam2027.tools.vectric_import import read_vtdb, connect_ro
+
+        for folder in ("Tools #1", "100% bois", "a;b c"):
+            base = tempfile.mkdtemp(prefix="n6b-uri-")
+            root = os.path.join(base, folder)
+            os.makedirs(root)
+            path = os.path.join(root, "tools.vtdb")
+            _mini_vtdb(path, [{"tool_type": 1, "diameter": 6.0}])
+            rows = read_vtdb(path)
+            self.assertEqual([r["diameter"] for r in rows], [6.0], folder)
+            self.assertEqual(sorted(os.listdir(root)), ["tools.vtdb"], folder)
+            self.assertEqual(sorted(os.listdir(base)), [folder], folder)  # rien créé à côté
+            con = connect_ro(path)
+            try:
+                with self.assertRaises(sqlite3.OperationalError):
+                    con.execute("INSERT INTO tool_geometry (id, tool_type) VALUES ('x', 1)")
+            finally:
+                con.close()
+
+    def test_5_null_tool_type_row_skipped(self):
+        """Ligne ``tool_type`` NULL : ignorée avec un diagnostic, les autres fraises sont importées."""
+        from cam2027.tools.library import ToolLibrary
+        from cam2027.tools.vectric_import import import_vectric_library
+
+        path = os.path.join(tempfile.mkdtemp(prefix="n6b-null-"), "tools.vtdb")
+        _mini_vtdb(path, [{"tool_type": None, "diameter": 6.0}, {"tool_type": 0, "diameter": 3.0}])
+        lib = ToolLibrary("t")
+        rep = import_vectric_library(path, lib)
+        self.assertEqual(len(rep.imported), 1)
+        self.assertEqual(len(rep.skipped), 1)
+        self.assertIn("type", rep.skipped[0][1])
+
+    def test_4_estimated_lengths_flagged(self):
+        """Longueur de coupe absente de la base : valeurs déduites marquées (étiquette, description), signalées
+        dans le rapport d'import ; un parcours 4 axes avec cette fraise avertit que le dégagement de la queue et
+        du porte-outil repose sur des longueurs non vérifiées."""
+        from cam2027.project import rotary
+        from cam2027.tools.library import ToolLibrary
+        from cam2027.tools.vectric_import import import_vectric_library, vectric_tool, ESTIMATED_TAG
+
+        path = os.path.join(tempfile.mkdtemp(prefix="n6b-len-"), "tools.vtdb")
+        _mini_vtdb(path, [{"tool_type": 1, "diameter": 24.0},
+                          {"tool_type": 1, "diameter": 6.0, "flute_length": 20.0}])
+        lib = ToolLibrary("t")
+        rep = import_vectric_library(path, lib)
+        est = [t for t in lib.tools.values() if ESTIMATED_TAG in t.tags]
+        self.assertEqual([t.geometry.diameter for t in est], [24.0])
+        self.assertTrue(est[0].description)
+        self.assertEqual(len([w for w in rep.warnings if "estimated" in w]), 1, rep.warnings)
+        tool = vectric_tool({"tool_type": 0, "units": 0, "diameter": 3.0})
+        proj = _project("n6b estimated")
+        try:
+            asm, pre, tool = _add_tool(proj, tool)
+            _op, rec = rotary.add_operation(proj, "rotary4_rough", "R", asm, pre,
+                                            params={"stepover": 2.0, "sample": 1.5, "step_down": 2.0})
+            self.assertTrue(any("estimated" in w for w in rec["warnings"]), rec["warnings"])
+        finally:
+            proj.close()
+
+    def test_2_shallow_wrapped_ball_reaches_the_line(self):
+        """Boule Ø6 en contour enroulé à 0,1 mm : la fraise doit toucher le trait (demi-largeur réelle
+        sqrt(2 x 3 x 0,1 - 0,1²) = 0,768 mm), pas rester à 3 mm (2,23 mm de matière laissée) ; torique R2 de
+        même (1 + sqrt(2 x 2 x 0,1 - 0,1²))."""
+        from cam2027.project import rotary
+        from cam2027.tools.model import ToolDefinition, ToolGeometry as G
+
+        depth = -0.1
+        proj = _project("n6b shallow ball", with_part=False)
+        try:
+            drw = _rect_drawing(proj, 0.0, 10.0, 20.0, 30.0)
+            for kind, geo, want in (("ballend", dict(diameter=6.0), math.sqrt(2 * 3.0 * 0.1 - 0.01)),
+                                    ("bullnose", dict(diameter=6.0, corner_radius=2.0),
+                                     1.0 + math.sqrt(2 * 2.0 * 0.1 - 0.01))):
+                asm, pre, _t = _add_tool(proj, ToolDefinition(kind, kind, G(flute_length=18, overall_length=50,
+                                                                            **geo)))
+                op, _r = rotary.add_operation(proj, "wrap_contour", kind, asm, pre, base=[(drw, [])],
+                                              params={"depth": depth, "step_down": 0.5})
+                _l, moves = rotary.generate(proj, op)
+                inside, dist = wrap_clearance(moves, (0.0, 10.0, 20.0, 30.0), STOCK_R, depth)
+                self.assertFalse(inside.any(), kind)
+                self.assertAlmostEqual(float(dist.min()), want, delta=0.02, msg=kind)
+        finally:
+            proj.close()
+
+    def test_3_cone_contact_on_the_cylinder_side_safe(self):
+        """V 90° pointue, brut R12, contour extérieur enroulé à 1 mm : contact fraise / cylindre calculé à part
+        (R sin d = R cos d - 11). Le long d'un bord à angle constant, le décalage plan (1 mm au rayon 11) laisse
+        0,128 mm à la surface (relecture : exact) ; jamais d'entaille. Le long d'un bord à X constant, le
+        décalage plan est le contact exact (pas de courbure le long de l'axe). Correction exacte non faite (il
+        faudrait un décalage différent selon la direction du bord) : côté sûr gardé, documenté."""
+        import numpy as np
+
+        from cam2027.project import rotary
+        from cam2027.tools.model import ToolDefinition, ToolGeometry as G
+
+        R, depth = STOCK_R, -1.0
+        proj = _project("n6b cone contact", with_part=False)
+        try:
+            v = ToolDefinition("V90", "vbit", G(diameter=6.0, tip_included_angle_deg=90.0, flute_length=4.0,
+                                                overall_length=40.0))
+            asm, pre, v = _add_tool(proj, v)
+            drw = _rect_drawing(proj, 0.0, 10.0, 20.0, 30.0)
+            op, _r = rotary.add_operation(proj, "wrap_contour", "V", asm, pre, base=[(drw, [])],
+                                          params={"depth": depth, "step_down": 1.0})
+            _l, moves = rotary.generate(proj, op)
+            # segments de coupe à la profondeur finale : (x, y) milieu et direction
+            segs = [((p[1] + m[1]) / 2.0, (p[2] + m[2]) / 2.0, m[1] - p[1], m[2] - p[2])
+                    for p, m in zip(moves, moves[1:]) if m[0] == "cut" and abs(m[3] - depth) < 1e-6
+                    and abs(p[3] - depth) < 1e-6]
+            segs = np.array(segs)
+            delta = _v90_contact(R, depth)
+            # bord à angle constant y = 10 (unités déroulées au rayon R) : segments le long de X sous le dessin
+            low = segs[(np.abs(segs[:, 3]) < 1e-6) & (np.abs(segs[:, 2]) > 1.0) & (segs[:, 1] < 10.0)]
+            self.assertTrue(len(low))
+            gap = (10.0 - low[:, 1]) / R - delta  # angle de matière laissée entre le trait et le bord de la V
+            self.assertGreaterEqual(float(gap.min()) * R, -1e-3)  # aucune entaille
+            self.assertAlmostEqual(float(gap.min()) * R, 0.128, delta=0.01)
+            # bord à X constant x = 20 : contact exact (V 90° : 1 mm de demi-largeur à 1 mm de profondeur)
+            side = segs[(np.abs(segs[:, 2]) < 1e-6) & (np.abs(segs[:, 3]) > 1.0) & (segs[:, 0] > 20.0)]
+            self.assertTrue(len(side))
+            self.assertAlmostEqual(float((side[:, 0] - 20.0).min()), 1.0, delta=0.01)
+        finally:
+            proj.close()
