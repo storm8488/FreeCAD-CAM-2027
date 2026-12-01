@@ -87,6 +87,25 @@ class TestRestLinksOnTheSameLine(unittest.TestCase):
             self.assertEqual(hits[1][:2], (0, 0), hits)
         self.assertTrue(np.array_equal(stocks[0], stocks[1]))
 
+    def test_link_above_a_narrow_obstacle_between_samples(self):
+        """Relecture Mammouth : une zone interdite étroite (mors, ~0,1 mm) plus haute que le brut, entre deux points
+        calculés de l'écart, n'est vue par aucune hauteur échantillonnée ; la liaison passe au-dessus de toutes les
+        facettes (pièce et zones) sous la fraise sur l'écart, sinon reste au plan de sécurité."""
+        import numpy as np
+
+        from cam2027.project import rotary
+        from tests.test_v4_v1 import FLAT, STOCK, _cyl_x, _model
+
+        model = _model([_cyl_x(10.0, 0.0, 40.0)], obstacles=[(20.10, 20.15, 27.0)])
+        cutter = rotary.cutter_from_spec(FLAT)
+        rise = rotary._rise_table(cutter)
+        xs = np.linspace(0.0, 40.0, 81)
+        h = np.full(len(xs), 10.0)  # hauteurs échantillonnées : le noyau seul (la zone passe entre deux points)
+        link = rotary._rest_link((30, -15.0), 50, xs, h, STOCK, rise, 1.0, None, model, 3.0)
+        self.assertGreaterEqual(link, 27.0 - STOCK + 1.0 - 1e-9)
+        far = rotary._rest_link((2, -15.0), 6, xs, h, STOCK, rise, 1.0, None, model, 3.0)
+        self.assertEqual(far, 1.0)  # loin de la zone : au-dessus du brut seulement
+
     def test_from_round_stock(self):
         self._check(None)
 

@@ -523,6 +523,17 @@ class RotaryModel(object):
             spans = self._xspan = (fx.min(axis=1), fx.max(axis=1))
         return spans
 
+    def r_within(self, x0, x1):
+        """Plus grand rayon (distance à l'axe) des facettes (pièce et zones interdites) qui ont un point entre
+        X ``x0`` et ``x1`` ; -inf si aucune."""
+        np = _np()
+        fr = getattr(self, "_fr", None)
+        if fr is None:
+            fr = self._fr = np.hypot(self.y, self.z)[self.f].max(axis=1)
+        fxmin, fxmax = self._x_spans()
+        sel = (fxmax >= x0) & (fxmin <= x1)
+        return float(fr[sel].max()) if sel.any() else -float("inf")
+
     def _rotated(self, theta, dy):
         """Pièce amenée à l'angle ``theta`` (point à θ au sommet, +Z : rotation de -θ) et recentrée sur la fraise
         décalée de ``dy`` : ``(y, z des sommets, y min / y max / z max de chaque facette)``. Le dernier angle est
@@ -1222,7 +1233,8 @@ def tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, ti
                 pts = [(float(xs[q]), y, float(h[q]) - stock_radius) for q in run]
                 x0, _y0, z0 = pts[0]
                 down = max(approach, z0 + 1.0, 1.0 if near_end is not None and near_end(x0) else -float("inf"))
-                link = None if prev is None else _rest_link(prev, run[0], xs, h, stock_radius, rise, down, near_end)
+                link = None if prev is None else _rest_link(prev, run[0], xs, h, stock_radius, rise, down, near_end,
+                                                            model, tool_radius)
                 if link is not None and link < safe_z:  # morceau suivant de la même ligne : par-dessus l'écart
                     moves[-1] = ("rapid", moves[-1][1], y, link, dy)
                     moves.append(("rapid", x0, y, link, dy))
@@ -1253,13 +1265,15 @@ def _join_sides(plus, minus):
     return [m for b in plus + minus for m in b]
 
 
-def _rest_link(prev, first, xs, h, stock_radius, rise, down, near_end):
+def _rest_link(prev, first, xs, h, stock_radius, rise, down, near_end, model, tool_radius):
     """Hauteur de liaison (repère déroulé) entre deux morceaux d'une même ligne de reprise inclinée, ``prev`` =
     ``(indice, hauteur)`` du dernier point du morceau d'avant, ``first`` : indice du premier point du suivant ; None
     si la fraise doit remonter au plan de sécurité (bord de fraise inconnu, points trop écartés). Au moins
     ``down`` (au-dessus de la matière la plus haute restante, de la plongée suivante), 1 mm au-dessus de la fin du
     morceau d'avant et des hauteurs de la fraise sur tout l'écart (pièce, zones interdites) plus ce que son bord
-    peut perdre entre deux points calculés ; au-dessus du brut des bouts là où la fraise les dépasse."""
+    peut perdre entre deux points calculés ; au-dessus du brut des bouts là où la fraise les dépasse. Et au-dessus
+    de toutes les facettes (pièce, zones interdites) sous la fraise sur l'écart (``model``, rayon de l'outil
+    ``tool_radius``) : une zone étroite plus haute que le brut peut passer entre deux points calculés."""
     np = _np()
     if rise is None:
         return None
@@ -1273,7 +1287,9 @@ def _rest_link(prev, first, xs, h, stock_radius, rise, down, near_end):
     known = gap[np.isfinite(gap)]
     top = float(known.max()) - stock_radius + edge + 1.0 if len(known) else -float("inf")
     ends = 1.0 if near_end is not None and near_end(float(xs[q])) else -float("inf")
-    return max(down, lz + 1.0, top, ends)
+    reach = tool_radius + 0.5
+    under = model.r_within(float(xs[lo]) - reach, float(xs[hi]) + reach) - stock_radius + 1.0
+    return max(down, lz + 1.0, top, ends, under)
 
 
 def cutter_spec(tool):
