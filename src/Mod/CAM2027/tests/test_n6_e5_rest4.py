@@ -158,7 +158,7 @@ class TestRestOperation(unittest.TestCase):
         self.assertEqual(rep["rapid_hits"], 0, rep["rapid_hit_at"])
         self.assertEqual(rep["gouge_cells"], 0, (rep["gouge_max"], rep["gouge_at"]))
         after, excess2, _s = sim_rotary.rest_map(proj, None, rotary.REST4_RESOLUTION)
-        left = np.where(flagged & np.isfinite(excess2), excess2, 0.0)
+        left = np.where(flagged & np.isfinite(excess2), np.maximum(excess2, 0.0), 0.0)  # below: walls
         was = np.where(flagged, excess, 0.0)
         print("E5 mushroom: flagged %d cells, excess %.3f mm3-ish -> %.3f, max %.3f -> %.3f, still > 0.1: %d"
               % (flagged.sum(), was.sum(), left.sum(), was.max(), left.max(), int((left > 0.1).sum())))
@@ -271,7 +271,8 @@ class TestRestTranslations(unittest.TestCase):
             self.assertIn(text, catalog, text)
 
 
-@unittest.skipUnless(os.path.isfile(FIGURINE), "set CAM2027_N6_FIGURINE to the user's STL")
+@unittest.skipUnless(os.path.isfile(FIGURINE) and os.environ.get("CAM2027_N6_LONG"),
+                     "long (~15 min): set CAM2027_N6_LONG=1 (and CAM2027_N6_FIGURINE to the user's STL)")
 class TestRestFigurine(unittest.TestCase):
     """The user's figurine (scaled into a R10 stock like ``test_n6_post4``): 4-axis roughing with the 6 mm flat
     end mill, then rest machining with the 2 mm ball: cuts only in the flagged zones, no gouge, excess removed."""
@@ -324,13 +325,15 @@ class TestRestFigurine(unittest.TestCase):
         self.assertEqual(rep["gouge_cells"], 0, (rep["gouge_max"], rep["gouge_at"]))
         self.assertEqual(rep["rapid_hits"], 0, rep["rapid_hit_at"])
         _after, excess2, _s = sim_rotary.rest_map(proj, None, rotary.REST4_RESOLUTION)
-        left = np.where(flagged & np.isfinite(excess2), excess2, 0.0)
+        left = np.where(flagged & np.isfinite(excess2), np.maximum(excess2, 0.0), 0.0)  # below: walls
         was = np.where(flagged, excess, 0.0)
         print("E5 figurine: rough %.0f s, rest %.0f s, %d segments; flagged %d cells, excess sum %.1f -> %.1f, "
               "max %.3f -> %.3f, still > 0.1: %d" % (t1 - t0, t2 - t1, info["rest_segments"], flagged.sum(),
                                                     was.sum(), left.sum(), was.max(), left.max(),
                                                     int((left > 0.1).sum())))
         self.assertLess(left.sum(), 0.5 * was.sum())
+        self.assertLess(left.max(), 0.5 * was.max())
+        self.assertLess(int((left > 0.1).sum()), 0.2 * int(flagged.sum()))
 
 
 if __name__ == "__main__":
