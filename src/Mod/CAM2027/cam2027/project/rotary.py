@@ -494,6 +494,15 @@ class RotaryModel(object):
         for radius, above in bodies or ():
             if above >= self._r_all() - 1e-9:  # pointe jamais sous l'axe : ce corps reste au-dessus de la pièce
                 continue
+            # facettes sous le corps toutes à moins de ``above`` de l'axe : il se poserait pointe sous l'axe (bz <= 0),
+            # jamais au-dessus de z (>= 0) ni sur une ligne vide ; même résultat sans son calcul
+            if len(xs):
+                _yr, _zr, tymin, tymax, tzmax = self._rotated(theta, dy)
+                fxmin, fxmax = self._x_spans()
+                band = ((tymin <= radius + 0.5) & (tymax >= -radius - 0.5)
+                        & (fxmax >= float(np.min(xs)) - radius - 0.5) & (fxmin <= float(np.max(xs)) + radius + 0.5))
+                if not band.any() or float(tzmax[band].max()) <= above:
+                    continue
             bz = self._drop(theta, xs, _body_cutter(radius), radius + 0.5, dy) - above
             # sans pièce sous la fraise, un corps qui touche la relève quand même (au-dessus de l'axe seulement)
             z = np.where(np.isnan(z), np.where(bz > 0.0, bz, np.nan), np.fmax(z, bz))
@@ -506,18 +515,38 @@ class RotaryModel(object):
             r = self.r_all = float(_np().hypot(self.y, self.z).max())
         return r
 
+    def _x_spans(self):
+        """X min et X max de chaque facette (ne dépendent pas de l'angle)."""
+        spans = getattr(self, "_xspan", None)
+        if spans is None:
+            fx = self.v[:, 0][self.f]
+            spans = self._xspan = (fx.min(axis=1), fx.max(axis=1))
+        return spans
+
+    def _rotated(self, theta, dy):
+        """Pièce amenée à l'angle ``theta`` (point à θ au sommet, +Z : rotation de -θ) et recentrée sur la fraise
+        décalée de ``dy`` : ``(y, z des sommets, y min / y max / z max de chaque facette)``. Le dernier angle est
+        gardé : la fraise et ses corps (``heights``) le demandent l'un après l'autre."""
+        np = _np()
+        key = (float(theta), float(dy))
+        hit = getattr(self, "_rot", None)
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        c, s = math.cos(theta), math.sin(theta)
+        yr = self.y * c - self.z * s - dy
+        zr = self.y * s + self.z * c
+        ty, tz = yr[self.f], zr[self.f]
+        out = (yr, zr, ty.min(axis=1), ty.max(axis=1), tz.max(axis=1))
+        self._rot = (key, out)
+        return out
+
     def _drop(self, theta, xs, cutter, reach, dy=0.0):
         np = _np()
         from .scallop import ocl_module
 
         ocl = ocl_module()
-        c, s = math.cos(theta), math.sin(theta)
-        # point de la pièce à l'angle θ (y = r sin θ, z = r cos θ) amené au sommet (+Z) : rotation de -θ ; puis
-        # recentré sur la fraise décalée de dy
-        yr = self.y * c - self.z * s - dy
-        zr = self.y * s + self.z * c
-        ty, tz = yr[self.f], zr[self.f]
-        keep = (ty.min(axis=1) <= reach) & (ty.max(axis=1) >= -reach) & (tz.max(axis=1) > 0.0)
+        yr, zr, tymin, tymax, tzmax = self._rotated(theta, dy)
+        keep = (tymin <= reach) & (tymax >= -reach) & (tzmax > 0.0)
         if not keep.any():  # aucune facette sous la fraise : OpenCamLib planterait sur une surface vide (T3)
             return np.full(len(xs), np.nan)
         # boule : bord exact ; autres fraises (plate, torique, V) : bord tabulé (V de 12,7 : 535 Mo et 1,6 s par
@@ -525,7 +554,7 @@ class RotaryModel(object):
         ball = type(cutter).__name__ == "BallCutter"
         rise = None if ball else _rise_table(cutter)
         if ball or rise is not None:
-            keep &= _above_floor(self.v[:, 0], yr, zr, self.f, keep, tz.max(axis=1), np.asarray(xs, dtype=float),
+            keep &= _above_floor(self.v[:, 0], yr, zr, self.f, keep, tzmax, np.asarray(xs, dtype=float),
                                  float(cutter.getRadius()), rise)
         stl = ocl.STLSurf()
         X = self.v[:, 0]
