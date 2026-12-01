@@ -1322,25 +1322,85 @@ def _obstacles(zones):
     return [(x0 - KEEPOUT_MARGIN, x1 + KEEPOUT_MARGIN, r + KEEPOUT_MARGIN) for x0, x1, r, _n in zones]
 
 
-def check_keepout(moves, zones, stock_radius, tool_radius, bodies=()):
+def _rise_below(rise, d):
+    """Bord de la fraise (table ``(distances, hauteurs)``) aux distances ``d``, jamais au-dessus du vrai bord : le
+    bord est convexe, la corde de deux points le surestime, la sécante d'un pas voisin prolongée le minore (celle
+    du pas d'avant ; au premier pas, celle du pas d'après, bord jamais négatif). Au-delà du rayon : infini (la
+    fraise ne passe pas au-dessus)."""
+    np = _np()
+    ds, hs = rise
+    i = np.clip(np.searchsorted(ds, d, side="right") - 1, 0, len(ds) - 2)
+    a = np.where(i > 0, i - 1, 1)  # sécante du pas voisin [a, a + 1] de [i, i + 1]
+    slope = (hs[a + 1] - hs[a]) / (ds[a + 1] - ds[a])
+    low = np.maximum(hs[a] + slope * (np.minimum(d, ds[-1]) - ds[a]), 0.0)
+    return np.where(d >= ds[-1], np.inf, low)
+
+
+def _fine_rise(cutter, n=512):
+    """Bord de la fraise en ``n + 1`` distances de 0 au rayon (``_edge_rise``), pour le contrôle du mandrin : pas
+    assez fin pour que ``_rise_below`` reste à moins de 0,01 mm du bord (boule R0,5 d'une fraise conique) ; None si
+    le bord est introuvable."""
+    np = _np()
+    R = float(cutter.getRadius())
+    ds = np.r_[np.linspace(0.0, R, n, endpoint=False), R * (1.0 - 1e-9)]
+    hs = np.array([_edge_rise(cutter, d) for d in ds.tolist()])
+    return (ds, hs) if np.isfinite(hs).all() else None
+
+
+def check_keepout(moves, zones, stock_radius, tool_radius, bodies=(), cutter=None):
     """Contrôle final : refuse (``UserError``) un parcours dont la fraise ou un de ses corps (``tool_bodies``)
     passe dans une zone interdite (``keepout_zones``) grossie de ``KEEPOUT_MARGIN`` (0,1 mm de tolérance pour la
     triangulation des obstacles), rapides compris. Distance à l'axe prise au plus court (hauteur de la pointe dans
     le repère tourné, décalage Y ignoré) ; segment : à sa hauteur la plus basse sur toute son étendue en X ;
-    premier mouvement : arrivée d'une position inconnue (toutes les X)."""
+    premier mouvement : arrivée d'une position inconnue (toutes les X).
+
+    ``cutter`` (fraise OpenCamLib) : sa vraie forme, comme le calcul qui la pose sur le mandrin grossi de la marge
+    (``_obstacles``, grossi aussi en X) ; la boule et la fraise conique à bout rond y descendent plus bas qu'un
+    cylindre. La pointe peut descendre sous la zone de la hauteur du bord de la fraise à la distance en X de son
+    axe à la zone grossie (bord minoré, ``_rise_below``) ; une position encore refusée est mesurée point par point du
+    dessous de la fraise, avec son décalage Y (passes inclinées, 5e élément du mouvement). Sans ``cutter`` : un
+    cylindre du rayon de la fraise posé sur la pointe. Les corps restent des cylindres."""
     np = _np()
     if not zones or not moves:
         return
+    rise = None  # bord de la fraise, calculé à la première position qui en a besoin
     shapes = [(tool_radius, 0.0)] + list(bodies or ())
     X = np.array([m[1] for m in moves], dtype=float)
     Z = np.array([m[3] for m in moves], dtype=float)
-    pX, pZ = np.r_[X[:1], X[:-1]], np.r_[Z[:1], Z[:-1]]  # segment depuis la position précédente
+    D = np.array([m[4] if len(m) > 4 else 0.0 for m in moves], dtype=float)
+    pX, pZ, pD = np.r_[X[:1], X[:-1]], np.r_[Z[:1], Z[:-1]], np.r_[D[:1], D[:-1]]  # depuis la position précédente
     lo, hi, H = np.minimum(X, pX), np.maximum(X, pX), stock_radius + np.minimum(Z, pZ)
-    lo[0], hi[0] = -np.inf, np.inf
+    # décalage Y le plus petit du segment (0 s'il change de côté)
+    dy = np.where(D * pD > 0.0, np.minimum(np.abs(D), np.abs(pD)), 0.0)
+    lo[0], hi[0], dy[0] = -np.inf, np.inf, 0.0
     for x0, x1, r, name in zones:
-        for rb, above in shapes:
-            bad = np.flatnonzero((hi + rb > x0 + 1e-6) & (lo - rb < x1 - 1e-6)
-                                 & (H + above < r + KEEPOUT_MARGIN - 0.1))
+        need = r + KEEPOUT_MARGIN - 0.1
+        for k, (rb, above) in enumerate(shapes):
+            bad = np.flatnonzero((hi + rb > x0 + 1e-6) & (lo - rb < x1 - 1e-6) & (H + above < need))
+            if cutter is not None and k == 0 and len(bad):  # la fraise par sa forme
+                rise = rise or _fine_rise(cutter)
+            if rise is not None and k == 0 and len(bad):
+                # bord de la fraise à l'écart en X de son axe à la zone grossie, puis son dessous point par point en
+                # Y, décalage compris
+                gap = np.maximum(np.maximum(x0 - KEEPOUT_MARGIN - hi[bad], lo[bad] - x1 - KEEPOUT_MARGIN), 0.0)
+                low = H[bad] + _rise_below(rise, gap) < need
+                bad, gap = bad[low], gap[low]
+                R = rise[0][-1]
+                keep = []
+                for i, g in zip(bad.tolist(), gap.tolist()):
+                    # dessous de la fraise par bandes de Y [va, vb] : minorant de la distance à l'axe sur chaque
+                    # bande (Y le plus proche de l'axe, bord le plus bas : au plus près de l'axe de la fraise)
+                    w = math.sqrt(max(R * R - g * g, 0.0))
+                    vs = np.linspace(-w, w, 4001)
+                    va, vb = vs[:-1], vs[1:]
+                    ya, yb = dy[i] + va, dy[i] + vb
+                    ymin = np.where((ya <= 0.0) & (yb >= 0.0), 0.0, np.minimum(np.abs(ya), np.abs(yb)))
+                    vmin = np.where((va <= 0.0) & (vb >= 0.0), 0.0, np.minimum(np.abs(va), np.abs(vb)))
+                    zmin = H[i] + _rise_below(rise, np.hypot(g, vmin))
+                    if np.min(np.hypot(ymin, np.maximum(zmin, 0.0))) < need:
+                        keep.append(i)
+                        break
+                bad = keep
             if len(bad):
                 x, h = float(X[bad[0]]), float(H[bad[0]])
                 if above == 0.0:
@@ -1611,7 +1671,7 @@ def _compute4(project, op, rec, center, radius, zones):
     for k in ("grid", "across"):  # tableaux, infini : ni dans le registre (JSON) ni utiles après le calcul
         info.pop(k, None)
     moves = _clear_entry(moves, zones, radius, safe)
-    check_keepout(moves, zones, radius, tool_r, bodies)
+    check_keepout(moves, zones, radius, tool_r, bodies, cutter=cutter)
     check_bodies_clear(moves, bodies, radius, top)
     if key is not None:
         _MEMO[key] = ((), moves, dict(info), stock)
