@@ -2293,5 +2293,10 @@
   "Automatically recalculate rotary toolpaths": "Recalcul automatique des parcours rotatifs",
   "Recalculate stale 4-axis operations when the relief or model changes.": "Recalculer les opérations 4 axes périmées lorsque le relief ou le modèle change.",
   "Recalculating rotary toolpaths after a model change...": "Recalcul des parcours rotatifs après modification du modèle…",
-  "Rotary recalculation is in progress. Wait before exporting.": "Le recalcul rotatif est en cours. Attendez avant d'exporter."
+  "Rotary recalculation is in progress. Wait before exporting.": "Le recalcul rotatif est en cours. Attendez avant d'exporter.",
+  "A axis acceleration (deg/s²)": "Accélération de l'axe A (deg/s²)",
+  "No GRBL setting recognised yet ($110-113, $120-121, $123, $130-132, $30, $31).": "Aucun réglage GRBL reconnu pour le moment ($110-113, $120-121, $123, $130-132, $30, $31).",
+  "A axis speed and acceleration limits must be finite and positive": "Les limites de vitesse et d'accélération de l'axe A doivent être finies et strictement positives",
+  "rotary G93 feed is below GRBL numeric resolution: check A axis limits and segment length": "L'avance rotative G93 est inférieure à la résolution numérique de GRBL : vérifiez les limites de l'axe A et la longueur du segment",
+  "cannot limit rotary feed: use absolute millimetre linear moves with a known start and an F word": "Limitation de l'avance rotative impossible : utilisez des mouvements linéaires absolus en millimètres, avec une position initiale connue et un mot F"
 }

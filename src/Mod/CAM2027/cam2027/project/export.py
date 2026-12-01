@@ -417,6 +417,105 @@ def shorten_sections(sections, machine, job):
     return out
 
 
+def limit_rotary_sections(sections, machine):
+    """Apply machine limits before the duration-preserving G93/G94 conversion."""
+    if not machine.rotary.present or machine.controller != "grbl":
+        return sections
+    return [(name, limit_rotary_feed(gcode, machine.rotary)) for name, gcode in sections]
+
+
+def limit_rotary_feed(gcode, rotary):
+    """Retiming only: cap post-rounded G93 A speed and smooth signed block velocities.
+
+    Only when the profile gives both the A max rate ($113) and the A acceleration ($123); otherwise the
+    G-code is returned unchanged.
+
+    Junction speeds use forward/backward acceleration envelopes in degrees and seconds.
+    Endpoints, reversals, rapids, pauses and non-rotary cuts start/end at rest. The controller
+    still plans the physical acceleration; these are conservative nominal block durations.
+    """
+    code = re.sub(r";[^\r\n]*", "", _COMMENT.sub("", gcode))
+    if not re.search(r"G0*93(?:\.0*)?(?![\d.])", code, re.IGNORECASE):
+        return gcode
+    limits = []
+    for field in ("max_feed_deg_min", "acceleration_deg_s2"):
+        value = getattr(rotary, field, None)
+        if value is None:  # profil sans $113 ou sans $123 : G-code inchangé (décision de l'utilisateur)
+            return gcode
+        value = float(value)
+        if not math.isfinite(value) or value <= 0.:
+            raise UserError("A axis speed and acceleration limits must be finite and positive")
+        limits.append(value)
+    max_rate, accel = limits[0] / 60., limits[1]
+    lines = gcode.splitlines(True)
+    run = []
+
+    def flush():
+        if not run:
+            return
+        caps = [min(max_rate, abs(da) * f / 60.) for _idx, da, f in run]
+        # A reversal has zero junction speed, without changing either endpoint angle.
+        speeds = [0.] + [min(caps[i - 1], caps[i]) if run[i - 1][1] * run[i][1] > 0 else 0.
+                         for i in range(1, len(run))] + [0.]
+        for i, (_idx, da, _f) in enumerate(run):
+            speeds[i + 1] = min(speeds[i + 1], math.sqrt(speeds[i] ** 2 + 2. * accel * abs(da)))
+        for i in range(len(run) - 1, -1, -1):
+            speeds[i] = min(speeds[i], math.sqrt(speeds[i + 1] ** 2 + 2. * accel * abs(run[i][1])))
+        for i, (idx, da, old_f) in enumerate(run):
+            distance = abs(da)
+            total = speeds[i] + speeds[i + 1]
+            if total > 0.:
+                seconds = 2. * distance / total
+            else:
+                # Isolated segment: triangular speed profile (peak <= the nominal cap).
+                seconds = max(2. * math.sqrt(distance / accel), 2. * distance / caps[i])
+            # Grbl read_float keeps eight digits, including the leading zero of F0.x.
+            f = math.floor(min(old_f, 60. / seconds) * 1e7) / 1e7
+            if f <= 0.:
+                raise UserError("rotary G93 feed is below GRBL numeric resolution: check A axis limits and segment length")
+            lines[idx] = _rewrite_code_words(lines[idx], {"F": "F%.7f" % f})
+        run.clear()
+
+    pos = dict.fromkeys("XYZA")
+    inverse, relative, inch, motion = False, False, False, None
+    for idx, raw in enumerate(lines):
+        words = [(k.upper(), float(v)) for k, v in _WORD.findall(_COMMENT.sub("", raw).split(";")[0])]
+        values = dict(words)
+        gs = [v for k, v in words if k == "G"]
+        for g in gs:
+            if g in (0, 1, 2, 3):
+                motion = g
+            elif g in (93, 94):
+                inverse = g == 93
+            elif g in (90, 91):
+                relative = g == 91
+            elif g in (20, 21):
+                inch = g == 20
+        barrier = any(str(int(g)) in _NOT_POSITION_G or 38 <= g < 39 or 54 <= g <= 59
+                      or g in (43.1, 49) for g in gs)
+        axes = [k for k in pos if k in values]
+        if barrier or not inverse or any(k == "M" and v in (0, 1, 2, 6, 30) for k, v in words) or 4 in gs:
+            flush()
+        if inverse and axes and motion != 0:
+            if barrier or relative or inch or motion != 1 or values.get("F", 0.) <= 0 or any(pos[k] is None for k in axes):
+                raise UserError("cannot limit rotary feed: use absolute millimetre linear moves with a known start and an F word")
+            da = values.get("A", pos["A"]) - pos["A"] if "A" in axes else 0.
+            if da:
+                run.append((idx, da, values["F"]))
+            elif any(values[k] != pos[k] for k in axes):
+                flush()  # a linear-only move holds A stationary
+            # A duplicate point carries modal words, but consumes no controller motion time.
+        elif axes:
+            flush()
+        if barrier or relative or inch:
+            pos = dict.fromkeys("XYZA")
+        else:
+            for k in axes:
+                pos[k] = values[k]
+    flush()
+    return "".join(lines)
+
+
 def mixed_rotary_feed(gcode):
     """Convert generated G93 linear blocks to Grbl_ESP32's mixed mm/degree G94 vector.
 

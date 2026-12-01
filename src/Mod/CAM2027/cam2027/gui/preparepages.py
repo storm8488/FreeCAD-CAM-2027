@@ -615,7 +615,8 @@ class MachinePage(Page):
         self.a_fields = {}
         for key, label, value in (("cy", "A axis centre Y (mm)", centre[0]), ("cz", "A axis centre Z (mm)", centre[1]),
                                   ("min", "A axis min (deg)", m.rotary.min_deg), ("max", "A axis max (deg)", m.rotary.max_deg),
-                                  ("feed", "A axis max feed (deg/min)", m.rotary.max_feed_deg_min)):
+                                  ("feed", "A axis max feed (deg/min)", m.rotary.max_feed_deg_min),
+                                  ("accel", "A axis acceleration (deg/s²)", m.rotary.acceleration_deg_s2)):
             w = QtWidgets.QLineEdit("" if value is None else str(value))
             w.setPlaceholderText(tr("to fill in"))
             aform.addRow(tr(label), w)
@@ -688,13 +689,17 @@ class MachinePage(Page):
         lay.addWidget(buttons)
 
         def current():
-            return {k: w.text() for k, w in self.widgets.items()}
+            return {k: w.text() for k, w in grbl_widgets.items()}
+
+        grbl_widgets = dict(self.widgets)
+        grbl_widgets.update({"rotary.max_feed_deg_min": self.a_fields["feed"],
+                             "rotary.acceleration_deg_s2": self.a_fields["accel"]})
 
         def show(_=None):
             values = parse_grbl_settings(dlg.text.toPlainText())
             changes = grbl_changes(current(), values)
             if not values:
-                dlg.changes.setText(tr("No GRBL setting recognised yet ($110-112, $120-121, $130-132, $30, $31)."))
+                dlg.changes.setText(tr("No GRBL setting recognised yet ($110-113, $120-121, $123, $130-132, $30, $31)."))
             elif not changes:
                 dlg.changes.setText(tr("No change: the page already has these values."))
             else:
@@ -725,8 +730,8 @@ class MachinePage(Page):
             return False
         changes = grbl_changes(current(), parse_grbl_settings(dlg.text.toPlainText()))
         for field, _old, new in changes:
-            self.widgets[field].setText(_number_text(new))
-            self.widgets[field].setCursorPosition(0)
+            grbl_widgets[field].setText(_number_text(new))
+            grbl_widgets[field].setCursorPosition(0)
         return bool(changes)
 
     def _state(self):
@@ -746,7 +751,7 @@ class MachinePage(Page):
         numeric = ("travel_x_mm", "travel_y_mm", "travel_z_mm", "max_feed_xy_mm_min", "max_feed_z_mm_min", "acceleration_mm_s2",
                    "spindle_min_rpm", "spindle_max_rpm", "spindle_power_w")
         labels = dict(FIELD_LABELS, cy="A axis centre Y (mm)", cz="A axis centre Z (mm)", min="A axis min (deg)",
-                      max="A axis max (deg)", feed="A axis max feed (deg/min)")
+                      max="A axis max (deg)", feed="A axis max feed (deg/min)", accel="A axis acceleration (deg/s²)")
 
         def num(key, w):
             text = w.text().strip().replace(",", ".")
@@ -769,6 +774,7 @@ class MachinePage(Page):
             d["rotary"]["min_deg"] = num("min", self.a_fields["min"])
             d["rotary"]["max_deg"] = num("max", self.a_fields["max"])
             d["rotary"]["max_feed_deg_min"] = num("feed", self.a_fields["feed"])
+            d["rotary"]["acceleration_deg_s2"] = num("accel", self.a_fields["accel"])
             d["rotary"]["positive_direction"] = self.direction.currentData()
             for key, w in self.chuck_fields.items():
                 value = num("rotary." + key, w)
