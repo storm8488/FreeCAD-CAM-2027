@@ -14,12 +14,13 @@ from .wrapdlg import drawing_candidates
 
 #: stratégie -> genre d'outil proposé par défaut (stratégie CAM2027 la plus proche)
 TOOL_KIND = {"wrap_contour": "pocket", "wrap_pocket": "pocket", "rotary3d": "surface3d",
-             "rotary4_rough": "rough3d", "rotary4_finish": "surface3d"}
+             "rotary4_rough": "rough3d", "rotary4_finish": "surface3d", "rotary4_rest": "surface3d"}
 #: stratégies sur la pièce 3D (pas de dessin déroulé)
 SURFACE_KINDS = ("rotary3d",) + tuple(rotary.KINDS4)
 #: 4 axes : pourquoi la bibliothèque refuse un outil
 TOOL_REASON4 = {"rotary4_rough": "4-axis roughing needs a milling cutter (flat, ball, bull nose, V, engraving or tapered)",
-                "rotary4_finish": "4-axis finishing needs a milling cutter (flat, ball, bull nose, V, engraving or tapered)"}
+                "rotary4_finish": "4-axis finishing needs a milling cutter (flat, ball, bull nose, V, engraving or tapered)",
+                "rotary4_rest": "4-axis rest machining needs a ball, V or tapered ball end mill"}
 #: contour et poche enroulés : une fraise conique est décalée de son rayon réel à la profondeur finale
 WRAP_TOOL_NOTE = ("Wrapped contour and pocket: a V-bit, engraving or tapered cutter is offset by its real radius at "
                   "the final depth (sloped walls, V grooves left on a pocket floor).")
@@ -111,6 +112,9 @@ class RotaryDialog(QtWidgets.QDialog):
         self.tilt.setChecked(bool(p.get("tilt", True)))
         self.tilt_deg = self._spin(0.01, rotary.MAX_TILT_DEG, p.get("tilt_deg", rotary.TILT_DEG))
         self.rest = self._spin(0.0, 100.0, p.get("rest_threshold", rotary.REST_THRESHOLD))
+        # reprise 4 axes : surépaisseur laissée par les opérations d'avant à partir de laquelle une zone est reprise
+        self.excess = self._spin(0.0, 50.0, p.get("excess_min", rotary.EXCESS_MIN))
+        self.excess.setToolTip(tr(rotary.REST4_EXCESS_TIP))
         self.tilt.toggled.connect(self.tilt_deg.setEnabled)
         self.tilt.toggled.connect(self.rest.setEnabled)
         self.tilt_deg.setEnabled(self.tilt.isChecked())
@@ -126,6 +130,7 @@ class RotaryDialog(QtWidgets.QDialog):
                 ("stepover", "Stepover", self.stepover),
                 ("sample", "Sample interval (mm)", self.sample),
                 ("leave", "Stock to leave (mm)", self.leave),
+                ("excess", "Minimum excess stock (mm)", self.excess),
                 ("tilt", "Rest pass", self.tilt),
                 ("tilt_deg", "Tilt angle (deg)", self.tilt_deg),
                 ("rest", "Rest threshold (mm)", self.rest),
@@ -173,7 +178,8 @@ class RotaryDialog(QtWidgets.QDialog):
                  "wrap_pocket": ("depth", "step_down", "stepover", "radial", "safe"),
                  "rotary3d": ("spiral", "step_down", "stepover", "sample", "leave", "safe"),
                  "rotary4_rough": ("step_down", "stepover", "sample", "leave", "safe"),
-                 "rotary4_finish": ("from_rough", "stepover", "sample", "tilt", "tilt_deg", "rest", "safe")}[kind]
+                 "rotary4_finish": ("from_rough", "stepover", "sample", "tilt", "tilt_deg", "rest", "safe"),
+                 "rotary4_rest": ("excess", "stepover", "sample", "tilt", "tilt_deg", "rest", "safe")}[kind]
         for key, (lab, widget) in self.rows.items():
             lab.setVisible(key in shown)
             widget.setVisible(key in shown)
@@ -201,6 +207,8 @@ class RotaryDialog(QtWidgets.QDialog):
             elif kind == "rotary4_finish":
                 text = tr("Round stock R {r} mm. Radial pass, then the tilted rest pass where X, Y, Z and A move together (G93). Starting from the roughing, the tool only cuts the material it left.",  # noqa: E501
                           r="%.2f" % radius)
+            elif kind == "rotary4_rest":
+                text = tr(rotary.REST4_INFO, r="%.2f" % radius)
             else:
                 text = tr("Round stock R {r} mm. Draw unrolled: X along the A axis, Y = arc length from 0 to {c} mm (A 0 to 360 deg). The tool radius is compensated at the radius of each depth.",  # noqa: E501
                           r="%.2f" % radius, c="%.2f" % (2 * math.pi * radius))
@@ -219,6 +227,8 @@ class RotaryDialog(QtWidgets.QDialog):
             return tool.tool_type in rotary.ROUGH4_TOOLS
         if kind == "rotary4_finish":
             return tool.tool_type in rotary.FINISH4_TOOLS
+        if kind == "rotary4_rest":
+            return tool.tool_type in rotary.REST4_TOOLS
         return tool.tool_type in rotary.WRAP_TOOLS + rotary.CONE_TOOLS
 
     def _tool_reason(self, tool):
@@ -268,6 +278,10 @@ class RotaryDialog(QtWidgets.QDialog):
             return {"safe_margin": self.safe.value(), "stepover": self.stepover.value(),
                     "sample": self.sample.value(), "tilt": self.tilt.isChecked(), "tilt_deg": self.tilt_deg.value(),
                     "rest_threshold": self.rest.value(), "from_rough": self.from_rough.currentData() or ""}
+        if kind == "rotary4_rest":
+            return {"safe_margin": self.safe.value(), "stepover": self.stepover.value(),
+                    "sample": self.sample.value(), "tilt": self.tilt.isChecked(), "tilt_deg": self.tilt_deg.value(),
+                    "rest_threshold": self.rest.value(), "excess_min": self.excess.value()}
         p = {"safe_margin": self.safe.value(), "step_down": self.step_down.value()}
         if kind == "rotary4_rough":
             p.update(stepover=self.stepover.value(), sample=self.sample.value(), leave=self.leave.value())
