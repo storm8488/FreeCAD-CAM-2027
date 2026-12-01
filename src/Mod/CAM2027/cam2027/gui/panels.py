@@ -170,6 +170,7 @@ class ToolLibraryPanel(QtWidgets.QWidget):
                                                  (tr("Bulk edit"), self.bulk_edit))),
             ("library", tr("Library..."), "tool-library", (
                 (tr("Save library"), self.save_library), (tr("Import Fusion..."), self.import_fusion),
+                (tr("Import Aspire / VCarve tools..."), self.import_vectric),
                 (tr("Export library..."), self.export_library), (tr("Import library..."), self.import_library),
                 (tr("Add missing starter tools"), self.add_starter_tools))),
         ):
@@ -961,6 +962,31 @@ class ToolLibraryPanel(QtWidgets.QWidget):
         self.refresh_list()
         box = QtWidgets.QMessageBox(self)
         box.setWindowTitle(tr("Fusion import report"))
+        box.setText(tr("Imported {n} tool(s), skipped {s} (details below).", n=len(report.imported), s=len(report.skipped)))
+        box.setDetailedText(report.to_text())
+        exec_dialog(box)
+
+    def import_vectric(self):
+        """Fraises d'une base d'outils Vectric (Aspire, VCarve : ``tools.vtdb``), lue sans y écrire."""
+        import glob
+        import os
+
+        from ..tools.vectric_import import import_vectric_library
+
+        found = sorted(glob.glob(os.path.join(os.environ.get("PROGRAMDATA", r"C:\ProgramData"), "Vectric", "*", "*",
+                                              "ToolDatabase", "tools.vtdb")))
+        path, _f = QtWidgets.QFileDialog.getOpenFileName(self, tr("Import Aspire / VCarve tools"),
+                                                         found[-1] if found else "", "Vectric (*.vtdb);;All (*.*)")
+        if not path:
+            return
+        try:
+            report = import_vectric_library(path, self.lib)
+        except (ValueError, OSError) as exc:
+            _warn(tr_msg(exc))
+            return
+        self.refresh_list()
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle(tr("Aspire import report"))
         box.setText(tr("Imported {n} tool(s), skipped {s} (details below).", n=len(report.imported), s=len(report.skipped)))
         box.setDetailedText(report.to_text())
         exec_dialog(box)

@@ -315,3 +315,40 @@ class TestFourAxisMatrix(unittest.TestCase):
                     self.assertTrue(np.isfinite(rep["removed_volume"]))
                 finally:
                     proj.close()
+
+
+def _qt_app():
+    from tests.test_nuit5_c4 import _app
+
+    return _app()
+
+
+@unittest.skipUnless(os.path.exists(VTDB), "Vectric Aspire tool database not installed")
+class TestVectricImportMenu(unittest.TestCase):
+    def test_library_menu_imports_aspire_tools(self):
+        """Bibliothèque d'outils > Bibliothèque... > « Importer les fraises Aspire / VCarve... » : fichier choisi,
+        21 fraises ajoutées à la bibliothèque (temporaire, jamais enregistrée), rapport affiché."""
+        if _qt_app() is None:
+            self.skipTest("Qt offscreen unavailable")
+        from unittest import mock
+
+        from cam2027.gui import panels, state
+        from cam2027.i18n import tr
+        from cam2027.tools.library import starter_library
+
+        saved = state._library
+        self.addCleanup(state.set_library, saved)
+        lib = starter_library()
+        state.set_library(lib)
+        before = len(lib.tools)
+        p = panels.ToolLibraryPanel()
+        self.addCleanup(p.deleteLater)
+        labels = [a.text() for m in p.menus.values() for a in m.actions()]
+        self.assertIn(tr("Import Aspire / VCarve tools..."), labels)
+        shown = []
+        with mock.patch.object(panels.QtWidgets.QFileDialog, "getOpenFileName", return_value=(VTDB, "")), \
+                mock.patch.object(panels, "exec_dialog", side_effect=lambda box: shown.append(box.text())):
+            p.import_vectric()
+        self.assertEqual(len(p.lib.tools) - before, 21)
+        self.assertEqual(len(shown), 1)
+        self.assertIn("21", shown[0])
