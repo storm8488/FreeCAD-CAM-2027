@@ -55,7 +55,14 @@ def _np():
     return numpy
 
 
+_OCL = []
+
+
 def ocl_module():
+    # trouvé une fois : sans module ``ocl`` (FreeCAD 1.1.4), chaque ``import ocl`` raté refouillait tout sys.path
+    # (~20 ms, appelé à chaque angle du 4 axes)
+    if _OCL:
+        return _OCL[0]
     try:
         import ocl
     except ImportError:
@@ -63,6 +70,7 @@ def ocl_module():
             import opencamlib as ocl
         except ImportError:
             raise UserError("constant scallop finishing needs OpenCamLib (not found in this FreeCAD)")
+    _OCL.append(ocl)
     return ocl
 
 

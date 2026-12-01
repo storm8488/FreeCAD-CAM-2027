@@ -7,7 +7,8 @@ Lancement (FreeCAD 1.1.4)::
     FreeCADCmd.exe -M src/Mod/CAM2027 src/Mod/CAM2027/tests/bench_n6_4axes.py
 
 Variables : ``BENCH_OUT`` (fichier JSON du résultat), ``BENCH_CASES`` (``fig,cyl,mush`` par défaut),
-``BENCH_PROFILE`` (dossier : un ``.prof`` cProfile par mesure), ``BENCH_FIGURINE`` (STL de la figurine).
+``BENCH_PROFILE`` (dossier : un ``.prof`` cProfile par mesure), ``BENCH_FIGURINE`` (STL de la figurine),
+``BENCH_SERIAL`` (calcul des hauteurs en série, pour le profilage ; sinon comme dans Fraiz).
 Le fichier de l'utilisateur n'est jamais modifié : il est copié dans un dossier temporaire."""
 
 import hashlib
@@ -270,6 +271,10 @@ def run_mush(tmp):
 
 def main():
     FreeCAD.ConfigSet("SuppressRecomputeRequiredDialog", "True")
+    if not os.environ.get("BENCH_SERIAL"):
+        from cam2027.project import parallel_rotary
+
+        parallel_rotary._gui_up = lambda: True  # comme dans Fraiz : gros calculs dans des processus à part
     cases = os.environ.get("BENCH_CASES", "fig,cyl,mush").split(",")
     tmp = tempfile.mkdtemp(prefix="cam2027-bench-")
     res = {}
