@@ -82,6 +82,20 @@ class RotaryDialog(QtWidgets.QDialog):
             self.side.addItem(tr(label), key)
         self.side.setCurrentIndex(max(0, self.side.findData(p.get("side", "outside"))))
         self.stepover = self._spin(0.01, 100.0, p.get("stepover", 0.4) * (100.0 if kind == "wrap_pocket" else 1.0))
+        self.stepover.setDecimals(6)
+        self.stepover.setMinimum(0.000001)
+        self.stepover.setValue(p.get("stepover", 0.4) * (100.0 if kind == "wrap_pocket" else 1.0))
+        self.scallop = self._spin(0.0001, 10.0, p.get("scallop_height", 0.01))
+        self.scallop.setDecimals(4)
+        self.scallop.setValue(p.get("scallop_height", 0.01))
+        self.manual_stepover = QtWidgets.QCheckBox(tr("Manual stepover"))
+        mode = rec["params"].get("stepover_mode", "manual") if rec else p.get("stepover_mode", "scallop")
+        self.manual_stepover.setChecked(mode == "manual")
+        self._manual_step = self.stepover.value()
+        self._step_is_manual = True
+        self.scallop_note = QtWidgets.QLabel()
+        self.scallop_note.setWordWrap(True)
+        theme.set_role(self.scallop_note, "muted")
         self.sample = self._spin(0.01, 5.0, p.get("sample", 0.25))
         self.leave = self._spin(0.0, 10.0, p.get("leave", 0.0))
         self.safe = self._spin(0.5, 200.0, p.get("safe_margin", 5.0))
@@ -127,7 +141,10 @@ class RotaryDialog(QtWidgets.QDialog):
                 ("side", "Side", self.side),
                 ("radial", "Walls", self.radial),
                 ("spiral", "Pattern", self.spiral),
+                ("scallop", "Scallop height (mm)", self.scallop),
+                ("manual_stepover", "Spacing mode", self.manual_stepover),
                 ("stepover", "Stepover", self.stepover),
+                ("scallop_note", "Computed stepover", self.scallop_note),
                 ("sample", "Sample interval (mm)", self.sample),
                 ("leave", "Stock to leave (mm)", self.leave),
                 ("excess", "Minimum excess stock (mm)", self.excess),
@@ -148,6 +165,10 @@ class RotaryDialog(QtWidgets.QDialog):
         form.addRow(self.buttons)
         self._shown_kind = kind  # stratégie dont les champs « Pas » et « Passe » portent les valeurs
         self.kind.currentIndexChanged.connect(self._update)
+        self.scallop.valueChanged.connect(self._update_scallop)
+        self.manual_stepover.toggled.connect(self._update_scallop)
+        self.spiral.currentIndexChanged.connect(self._update_scallop)
+        self.asm.changed.connect(self._update_scallop)
         self._update()
 
     @staticmethod
@@ -168,6 +189,9 @@ class RotaryDialog(QtWidgets.QDialog):
             # finition seule) ou passe des gravures : valeurs par défaut de la nouvelle stratégie, pas reprises
             d = rotary.defaults(kind)
             self.stepover.setValue(d.get("stepover", 0.4) * (100.0 if kind == "wrap_pocket" else 1.0))
+            self._manual_step = self.stepover.value()
+            self._step_is_manual = True
+            self.manual_stepover.setChecked(d.get("stepover_mode", "manual") == "manual")
             if "rotary3d" in (kind, self._shown_kind):
                 self.step_down.setValue(d.get("step_down", 0.5))
             if kind in rotary.KINDS4 or self._shown_kind in rotary.KINDS4:  # passe, échantillon, surépaisseur
@@ -176,9 +200,11 @@ class RotaryDialog(QtWidgets.QDialog):
             self._shown_kind = kind
         shown = {"wrap_contour": ("depth", "step_down", "side", "radial", "safe"),
                  "wrap_pocket": ("depth", "step_down", "stepover", "radial", "safe"),
-                 "rotary3d": ("spiral", "step_down", "stepover", "sample", "leave", "safe"),
+                 "rotary3d": ("spiral", "step_down", "scallop", "manual_stepover", "scallop_note", "stepover",
+                              "sample", "leave", "safe"),
                  "rotary4_rough": ("step_down", "stepover", "sample", "leave", "safe"),
-                 "rotary4_finish": ("from_rough", "stepover", "sample", "tilt", "tilt_deg", "rest", "safe"),
+                 "rotary4_finish": ("from_rough", "scallop", "manual_stepover", "scallop_note", "stepover",
+                                    "sample", "tilt", "tilt_deg", "rest", "safe"),
                  "rotary4_rest": ("excess", "stepover", "sample", "tilt", "tilt_deg", "rest", "safe")}[kind]
         for key, (lab, widget) in self.rows.items():
             lab.setVisible(key in shown)
@@ -217,6 +243,35 @@ class RotaryDialog(QtWidgets.QDialog):
             text, ok = tr_msg(exc), False
         self.info.setText(text)
         self.buttons.button(QtWidgets.QDialogButtonBox.Ok).setEnabled(ok)
+        self._update_scallop()
+
+    def _update_scallop(self, *_args):
+        from ..project.rotary_scallop import resolve_stepover
+
+        finishing = self.current_kind() in ("rotary3d", "rotary4_finish")
+        manual = not finishing or self.manual_stepover.isChecked()
+        if self._step_is_manual and not manual:
+            self._manual_step = self.stepover.value()
+        elif not self._step_is_manual and manual:
+            self.stepover.setValue(self._manual_step)
+        self._step_is_manual = manual
+        self.stepover.setEnabled(manual)
+        self.scallop.setEnabled(finishing and not manual)
+        if not finishing:
+            return
+        try:
+            radius = wrapmod.radius_of_stock(self.proj.job)
+            rec = self.proj.registry.get(self.op.Name, {}) if self.op is not None else {}
+            radius = rec.get("info", {}).get("scallop_radius", radius)
+            spec, _r = rotary.cutter_spec(self.asm.tool())
+            p = {"stepover_mode": "scallop", "scallop_height": self.scallop.value(),
+                 "spiral": self.current_kind() == "rotary3d" and bool(self.spiral.currentData())}
+            step = resolve_stepover(spec, p, radius)
+            if not manual:
+                self.stepover.setValue(step)
+            self.scallop_note.setText(tr("{s:.6f} mm on cylinder R {r:.3f} mm. Recalculated on the part when computing; the scallop target assumes a local cylinder.", s=step, r=radius))  # noqa: E501
+        except (ValueError, AttributeError) as exc:
+            self.scallop_note.setText(tr_msg(exc))
 
     def _tool_fits(self, tool):
         """Fraises pour le contour et la poche enroulés ; la finition 3D accepte aussi les fraises coniques."""
@@ -273,11 +328,14 @@ class RotaryDialog(QtWidgets.QDialog):
 
     def params(self):
         kind = self.current_kind()
+        spacing = {"scallop_height": self.scallop.value(),
+                   "stepover_mode": "manual" if self.manual_stepover.isChecked() else "scallop"}
+        step = self.stepover.value() if self.manual_stepover.isChecked() else self._manual_step
         if kind == "rotary4_finish":
             # "" : aucune ébauche (``update_operation`` ignore les None : un None ne l'enlèverait pas)
-            return {"safe_margin": self.safe.value(), "stepover": self.stepover.value(),
+            return dict(spacing, **{"safe_margin": self.safe.value(), "stepover": step,
                     "sample": self.sample.value(), "tilt": self.tilt.isChecked(), "tilt_deg": self.tilt_deg.value(),
-                    "rest_threshold": self.rest.value(), "from_rough": self.from_rough.currentData() or ""}
+                    "rest_threshold": self.rest.value(), "from_rough": self.from_rough.currentData() or ""})
         if kind == "rotary4_rest":
             return {"safe_margin": self.safe.value(), "stepover": self.stepover.value(),
                     "sample": self.sample.value(), "tilt": self.tilt.isChecked(), "tilt_deg": self.tilt_deg.value(),
@@ -286,7 +344,8 @@ class RotaryDialog(QtWidgets.QDialog):
         if kind == "rotary4_rough":
             p.update(stepover=self.stepover.value(), sample=self.sample.value(), leave=self.leave.value())
         elif kind == "rotary3d":
-            p.update(stepover=self.stepover.value(), sample=self.sample.value(), leave=self.leave.value(),
+            p.update(spacing)
+            p.update(stepover=step, sample=self.sample.value(), leave=self.leave.value(),
                      spiral=bool(self.spiral.currentData()))
         else:
             p["depth"] = -self.depth.value()

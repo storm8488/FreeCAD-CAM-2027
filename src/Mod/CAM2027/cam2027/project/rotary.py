@@ -1913,6 +1913,8 @@ def defaults(kind):
         base = {"stepover": 0.3, "sample": 0.2, "tilt": True, "tilt_deg": TILT_DEG,
                 "rest_threshold": REST_THRESHOLD, "excess_min": EXCESS_MIN, "resolution": REST4_RESOLUTION,
                 "safe_margin": 5.0}
+    if kind in ("rotary3d", "rotary4_finish"):
+        base.update(stepover_mode="scallop", scallop_height=0.01)
     return base
 
 
@@ -1957,6 +1959,7 @@ def generate(project, op):
     for key, value in sorted(p.items()):  # NaN passait les contrôles « <= 0 » (poche enroulée : calcul sans fin)
         if isinstance(value, float) and not math.isfinite(value):
             raise UserError("{op}: the setting {name} is not a number (NaN or infinite)", op=op.Label, name=key)
+    p["stepover_mode"] = rec["params"].get("stepover_mode", "manual")
     cy, cz, sign = check_machine(project.machine)
     radius = wrapmod.radius_of_stock(project.job)
     wrapmod.check_stock_axis(project.job, (cy, cz))
@@ -2011,20 +2014,25 @@ def generate(project, op):
         else:
             extent = hit[0]
         r_max, x_min, x_max = extent
+        from .rotary_scallop import resolve_stepover
+
+        step = resolve_stepover(spec, p, r_max)
         if r_max > radius + 1e-6:
             raise UserError("rotary finishing: the part (radius {r:.2f} mm) is larger than the round stock ({s:.2f} mm)",
                             r=r_max, s=radius)
         if p.get("spiral"):
             rot = project.machine.rotary
-            turns = math.ceil((x_max - x_min) / p["stepover"]) + 2
+            turns = math.ceil((x_max - x_min) / step) + 2
             limit = rot.max_deg if sign > 0 else (None if rot.min_deg is None else -rot.min_deg)
             if limit is not None and 360.0 * turns > limit + 1e-6:  # A va de 0 à ± 360° x tours
                 raise UserError("rotary finishing: the spiral turns the A axis {t:.0f} times ({d:.0f}°), more than its travel ({a:g}° to {b:g}° in the machine profile): use lines along the axis",  # noqa: E501
                                 t=turns, d=360.0 * turns, a=rot.min_deg, b=rot.max_deg)
         if hit is None:
-            moves, info = rotary_moves(model, radius, cutter_from_spec(spec), tool_r, p["stepover"], p["sample"], safe,
+            moves, info = rotary_moves(model, radius, cutter_from_spec(spec), tool_r, step, p["sample"], safe,
                                        step_down=p["step_down"], leave=p["leave"], spiral=bool(p.get("spiral")),
                                        spec=spec, flute=flute)
+            info.update(computed_stepover=step, scallop_radius=r_max, stepover_mode=p["stepover_mode"],
+                        scallop_height=p.get("scallop_height", 0.01))
             del model
             info.pop("grid", None)  # tableaux : ni dans le registre (JSON) ni dans la mémoire des calculs
             if key is not None:
@@ -2183,6 +2191,7 @@ def _compute4(project, op, rec, center, radius, zones):
     (mandrin, contre-pointe, corps contre la matière restante) faits avant toute mise en mémoire."""
     kind = rec["kind"]
     p = dict(defaults(kind), **rec["params"])
+    p["stepover_mode"] = rec["params"].get("stepover_mode", "manual")
     safe = p["safe_margin"]
     if not (safe > 0):
         raise UserError("4-axis machining: the safe height must be above the stock (positive)")
@@ -2231,10 +2240,15 @@ def _compute4(project, op, rec, center, radius, zones):
         stock, top = None, None  # corps contrôlés contre la matière restante locale (``rest4_moves``)
         del left, excess
     else:
-        moves, info = finish_moves(model, radius, cutter, tool_r, p["stepover"], p["sample"], safe,
+        from .rotary_scallop import resolve_stepover
+
+        step = resolve_stepover(spec, p, model.r_max)
+        moves, info = finish_moves(model, radius, cutter, tool_r, step, p["sample"], safe,
                                    tilt_deg=p["tilt_deg"], rest_threshold=p["rest_threshold"], start=start,
                                    spec=spec, bodies=bodies, tilt=bool(p.get("tilt", True)), stock_x=stock_x,
                                    flute=flute)
+        info.update(computed_stepover=step, scallop_radius=model.r_max, stepover_mode=p["stepover_mode"],
+                    scallop_height=p.get("scallop_height", 0.01))
         stock, top = None, (0.0 if start is None else start.top())
     del model
     for k in ("grid", "across"):  # tableaux, infini : ni dans le registre (JSON) ni utiles après le calcul
@@ -2528,6 +2542,10 @@ def add_operation(project, kind, name, assembly_id, preset_id, base=None, params
     op.Source = "Text"
     if FreeCAD.GuiUp and op.ViewObject is not None:
         op.ViewObject.Visibility = False  # la vue des parcours ignore A : l'aperçu « (preview) » le remplace
+    # Explicit callers supplying only a step retain the legacy/manual API.
+    params = dict(params or {})
+    if kind in ("rotary3d", "rotary4_finish") and "stepover" in params and "stepover_mode" not in params:
+        params["stepover_mode"] = "manual"
     reg = project.registry
     reg[op.Name] = {
         "kind": kind, "label": name, "order": len(reg), "assembly_id": asm.id, "tool_id": tool.id,
@@ -2552,6 +2570,8 @@ def update_operation(project, op, **params):
     """Nouveaux réglages puis calcul ; s'il échoue, les réglages d'avant sont remis (le parcours n'a pas changé)."""
     reg = project.registry
     old = dict(reg[op.Name]["params"])
+    if reg[op.Name]["kind"] in ("rotary3d", "rotary4_finish") and "stepover" in params and "stepover_mode" not in params:
+        params["stepover_mode"] = "manual"
     reg[op.Name]["params"].update({k: v for k, v in params.items() if v is not None})
     project._save_registry(reg)
     try:
