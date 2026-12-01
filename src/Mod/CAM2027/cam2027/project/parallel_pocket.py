@@ -82,7 +82,7 @@ def _run(tasks, files):
         results = []
         for p, out in procs:
             if p.returncode != 0 or not os.path.isfile(out):
-                return None
+                return workers.failed(p)  # interface : erreur claire, jamais en série dans son fil
             with open(out, encoding="utf-8") as fp:
                 results.append(json.load(fp)["result"])
         return results

@@ -70,7 +70,7 @@ def compute(op, obj, scan_lines, depths, len_sl, pts_per_line):
             return None  # processus figé : niveaux en série
         for p, out in procs:
             if p.returncode != 0 or not os.path.isfile(out):
-                return None
+                return workers.failed(p)  # interface : erreur claire, jamais en série dans son fil
             with open(out, encoding="utf-8") as fp:
                 for i, cmds in json.load(fp)["layers"]:
                     results[i] = [Path.Command(name, params) for name, params in cmds]

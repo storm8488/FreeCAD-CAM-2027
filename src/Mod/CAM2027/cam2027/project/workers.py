@@ -86,6 +86,41 @@ def start(args, **kw):
     return proc
 
 
+def _ui():
+    from .operations import _gui_up
+
+    return _gui_up()
+
+
+class WorkerFailed(Exception):
+    """Calcul annulé : un processus de calcul est sorti en échec ou figé (dans l'interface)."""
+
+
+def _failure(template, **params):
+    """Erreur affichée à l'utilisateur (``UserError``) ; dit où le projet a été enregistré avant le calcul
+    (``recovery``)."""
+    from ..i18n import UserError
+    from . import recovery
+
+    cls = type("WorkerFailedError", (UserError, WorkerFailed), {})
+    if recovery.LAST.get("path"):
+        return cls(template + " A copy of the project was saved before the computation: {path}",
+                   path=recovery.LAST["path"], **params)
+    return cls(template, **params)
+
+
+def failed(proc):
+    """Processus de calcul ``proc`` sorti en échec (tué, plantage, mémoire) : dans l'interface, le calcul est annulé
+    par une erreur claire (``UserError``) ; avant, l'appelant le refaisait en série dans le fil de l'interface
+    (« Ne répond pas » de longues minutes, retour de l'utilisateur, point 9 de la nuit 6). En console : None,
+    l'appelant calcule en série comme avant."""
+    if not _ui():
+        return None
+    raise _failure("A computation process stopped unexpectedly (exit code {code}): the computation was cancelled "
+                   "so that Fraiz stays responsive. Run the computation again; if this happens again, close other "
+                   "programs to free memory.", code=proc.returncode)
+
+
 def live():
     """Processus de calcul lancés par ``start`` encore vivants."""
     _LIVE[:] = [p for p in _LIVE if p.poll() is None]
@@ -135,11 +170,20 @@ def wait(procs, stop=None, poll=0.05, label="parallel computation"):
             return True
         if stop is not None and stop():
             return None
+        dead = [p for p in procs if p.returncode not in (None, 0)]
+        if dead and _ui():  # un processus tué ou planté : calcul annulé tout de suite, les autres arrêtés
+            kill_workers(procs)
+            failed(dead[0])
         elapsed = time.time() - t0
         if first is None and len(alive) < len(procs):
             first = elapsed
         if first is not None and elapsed > STALL_MIN_S + STALL_FACTOR * first:
             kill_workers(alive)
+            if _ui():  # jamais refait en série dans le fil de l'interface
+                FreeCAD.Console.PrintWarning("CAM2027 %s: %d process(es) stalled after %.0f s, computation "
+                                             "cancelled\n" % (label, len(alive), elapsed))
+                raise _failure("A computation process stopped responding: the computation was cancelled so that "
+                               "Fraiz stays responsive. Run the computation again.")
             FreeCAD.Console.PrintWarning("CAM2027 %s: %d process(es) stalled after %.0f s (others done in %.1f s), "
                                          "computed again in series\n" % (label, len(alive), elapsed, first))
             return False

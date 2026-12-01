@@ -144,3 +144,119 @@ class TestTemporaryDocuments(unittest.TestCase):
         self.assertFalse(doc.Temporary)
         FreeCAD.closeDocument(doc.Name)
 
+
+
+class TestNoSerialFallbackInTheInterface(unittest.TestCase):
+    """BLOQUANT (point 9) : l'utilisateur a arrêté les 8 processus de la finition 4 axes ; Fraiz a refait tout le
+    calcul EN SÉRIE dans le fil de l'interface (4 cœurs, « Ne répond pas », mémoire qui monte), il a dû le tuer et a
+    perdu son projet. Dans l'interface, un processus tué ou figé annule le calcul avec un message clair."""
+
+    def _jobs(self):
+        import numpy as np
+
+        return [(float(a), np.linspace(-20.0, 20.0, 400)) for a in range(0, 360, 2)]
+
+    def test_killed_worker_cancels_with_a_clear_message_never_in_series(self):
+        from cam2027.i18n import UserError, tr_msg
+        from cam2027.project import rotary
+        from tests.test_v4_v1 import BALL, _model, _mushroom
+
+        rec = _Record(self)
+        serial = []
+        real_heights = rotary.RotaryModel.heights
+
+        def counted(model, *a, **k):
+            serial.append(1)
+            return real_heights(model, *a, **k)
+
+        rotary.RotaryModel.heights = counted
+        self.addCleanup(setattr, rotary.RotaryModel, "heights", real_heights)
+
+        def kill_one():
+            end = time.time() + 20
+            while not rec.procs and time.time() < end:
+                time.sleep(0.05)
+            time.sleep(0.5)
+            rec.procs[0].kill()  # comme l'utilisateur, par PID
+
+        threading.Thread(target=kill_one, daemon=True).start()
+        model = _model(_mushroom())
+        with _FakeGui():
+            with unittest.mock.patch.dict(os.environ, {"CAM2027_PARALLEL_ROTARY": "1"}):
+                with self.assertRaises(UserError) as ctx:
+                    rotary._heights(model, self._jobs(), rotary.cutter_from_spec(BALL), 3.5, BALL)
+        self.assertIsInstance(ctx.exception, workers.WorkerFailed)
+        self.assertEqual(serial, [])  # rien refait en série dans le fil de l'interface
+        self.assertIn("stopped unexpectedly", str(ctx.exception))
+        self.assertIn("arrêté de façon inattendue", tr_msg(ctx.exception)) if __import__(
+            "cam2027.i18n", fromlist=["language"]).language() == "fr" else None
+        self.assertEqual(_dead_soon(rec.procs, 2.0), [])
+
+    def test_console_keeps_the_serial_reference(self):
+        """Hors interface (tests, scripts) : même repli en série qu'avant (chemin de référence)."""
+        p = workers.start([EXE, "-I", "-c", "import sys; sys.exit(3)"])
+        p.wait(30)
+        self.assertIsNone(workers.failed(p))
+
+    def test_stalled_worker_cancels_in_the_interface(self):
+        saved = workers.STALL_MIN_S
+        workers.STALL_MIN_S = 2.0
+        self.addCleanup(setattr, workers, "STALL_MIN_S", saved)
+        procs = [workers.start([EXE, "-I", "-c", "pass"]), workers.start(SLEEP)]
+        self.addCleanup(lambda: [p.kill() for p in procs if p.poll() is None])
+        with _FakeGui():
+            with self.assertRaises(workers.WorkerFailed):
+                workers.wait(procs)
+        self.assertEqual(_dead_soon(procs, 2.0), [])
+
+
+class TestRecoveryCopy(unittest.TestCase):
+    """MAJEUR (point 9) : projet jamais enregistré perdu avec Fraiz. Copie de secours avant chaque long calcul."""
+
+    def _doc(self, name):
+        import Part
+
+        doc = FreeCAD.newDocument(name)
+        self.addCleanup(lambda: name in FreeCAD.listDocuments() and FreeCAD.closeDocument(name))
+        doc.addObject("Part::Feature", "Box").Shape = Part.makeBox(10, 20, 30)
+        doc.recompute()
+        return doc
+
+    def test_never_saved_project_copied_to_the_recovery_folder(self):
+        from cam2027.project import recovery
+
+        doc = self._doc("F1Unsaved")
+        folder = os.path.join(FreeCAD.getUserAppDataDir(), "Fraiz-recovery")
+        existed = os.path.isdir(folder)
+        self.addCleanup(lambda: existed or not os.path.isdir(folder) or os.listdir(folder) or os.rmdir(folder))
+        path = recovery.save_before_computation(doc)
+        self.addCleanup(lambda: path and os.path.isfile(path) and os.remove(path))
+        self.assertEqual(os.path.dirname(path), os.path.join(FreeCAD.getUserAppDataDir(), "Fraiz-recovery"))
+        self.assertTrue(os.path.isfile(path))
+        self.assertEqual(doc.FileName, "")  # le document n'est pas devenu la copie
+        self.assertEqual(recovery.LAST["path"], path)
+        copy = FreeCAD.openDocument(path, hidden=True)
+        try:
+            self.assertAlmostEqual(copy.getObject("Box").Shape.Volume, 6000.0, 6)
+        finally:
+            FreeCAD.closeDocument(copy.Name)
+
+    def test_saved_project_copy_next_to_it_project_untouched(self):
+        from cam2027.project import recovery
+
+        tmp = tempfile.mkdtemp(prefix="cam2027-f1-rec-")
+        self.addCleanup(__import__("shutil").rmtree, tmp, True)
+        doc = self._doc("F1Saved")
+        project = os.path.join(tmp, "Carpe.FCStd")
+        doc.saveAs(project)
+        before = open(project, "rb").read()
+        doc.addObject("Part::Feature", "Later").Shape = __import__("Part").makeSphere(3)
+        path = recovery.save_before_computation(doc)  # console : tenu pour modifié
+        self.assertEqual(path, os.path.join(tmp, "Carpe.recovery.FCStd"))
+        self.assertEqual(open(project, "rb").read(), before)  # jamais le projet lui-même
+        self.assertEqual(os.path.normcase(doc.FileName), os.path.normcase(project))
+        first = os.path.getmtime(path)
+        time.sleep(1.1)
+        self.assertEqual(recovery.save_before_computation(doc), path)  # remplace sa propre copie
+        self.assertGreater(os.path.getmtime(path), first)
+        self.assertEqual(sorted(os.listdir(tmp)), ["Carpe.FCStd", "Carpe.recovery.FCStd"])  # aucun reste

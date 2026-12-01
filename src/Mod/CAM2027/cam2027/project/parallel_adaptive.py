@@ -244,6 +244,7 @@ def _run_parallel(jobs, progress):
         # done False : processus figé arrêté, ses régions sont refaites en série (résultat None)
         for p, idx, out in procs:
             if p.returncode != 0 or not os.path.isfile(out):
+                workers.failed(p)  # interface : erreur claire, jamais en série dans son fil
                 continue
             with open(out, encoding="utf-8") as fp:
                 data = json.load(fp)

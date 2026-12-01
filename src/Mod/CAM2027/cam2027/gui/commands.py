@@ -63,6 +63,16 @@ class busy(object):
             from ..project import workers
 
             workers.stop_all()
+            if self.project is not None:  # calcul du projet : copie de secours d'abord (``recovery``)
+                from ..project import recovery
+
+                try:
+                    bar = FreeCADGui.getMainWindow().statusBar()
+                    bar.showMessage(tr("Saving a recovery copy of the project..."))
+                    bar.repaint()
+                except Exception:
+                    pass
+                recovery.save_before_computation(self.project.doc)
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
             FreeCADGui.getMainWindow().statusBar().showMessage(self.message)

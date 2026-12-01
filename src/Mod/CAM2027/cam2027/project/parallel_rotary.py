@@ -87,7 +87,7 @@ def heights(model, jobs, spec, reach, stop=None, bodies=None):
             return None
         for p, idx, out in procs:
             if p.returncode != 0 or not os.path.isfile(out):
-                return None
+                return workers.failed(p)  # interface : erreur claire, jamais en série dans son fil
             data = np.load(out)
             z, sizes = data["z"], data["sizes"]
             for i, a, b in zip(idx, np.cumsum(sizes) - sizes, np.cumsum(sizes)):
