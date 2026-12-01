@@ -279,7 +279,12 @@ def main():
     if os.environ.get("BENCH_FAULT"):  # trace Python d'un plantage natif
         import faulthandler
 
-        faulthandler.enable(open(os.environ["BENCH_FAULT"], "w"), all_threads=True)
+        fault = open(os.environ["BENCH_FAULT"], "w")
+        faulthandler.enable(fault, all_threads=True)
+        import atexit
+        import traceback
+
+        atexit.register(lambda: (fault.write("atexit" + chr(10) + "".join(traceback.format_stack())), fault.flush()))
     if not os.environ.get("BENCH_SERIAL"):
         from cam2027.project import parallel_rotary
 
@@ -289,7 +294,13 @@ def main():
     res = {}
     for name in cases:
         print("== %s" % name, flush=True)
-        res[name] = globals()["run_" + name](tmp)
+        try:
+            res[name] = globals()["run_" + name](tmp)
+        except BaseException:
+            import traceback
+
+            print("BENCH EXCEPTION " + traceback.format_exc(), flush=True)
+            raise
         print(json.dumps(res[name], ensure_ascii=False, indent=1), flush=True)
     path = os.environ.get("BENCH_OUT")
     if path:
