@@ -28,6 +28,38 @@ class TestOclModuleCached(unittest.TestCase):
         self.assertEqual([n for n in seen if n in ("ocl", "opencamlib")], [])
 
 
+class TestRotaryWorkersMemory(unittest.TestCase):
+    def test_workers_single_blas_thread(self):
+        """Processus des hauteurs 4 axes lancés avec ``OPENBLAS_NUM_THREADS=1`` : importer numpy y engageait
+        2,9 Go (tampons OpenBLAS par fil), 8 processus ≈ 23 Go sur la figurine, pour des calculs élément par
+        élément seulement (aucun produit matriciel : mêmes hauteurs) ; 0,1 Go mesuré avec un seul fil."""
+        import numpy as np
+
+        from cam2027.project import parallel_rotary, rotary, workers
+        from tests.test_v4_v1 import BALL, _model, _mushroom
+
+        seen = []
+
+        class Proc(object):
+            returncode = 0
+
+            def poll(self):
+                return 0
+
+        real_start, real_wait = workers.start, workers.wait
+        workers.start = lambda args, **kw: seen.append(kw) or Proc()
+        workers.wait = lambda *a, **k: None  # arrêté : le calcul se fait en série
+        try:
+            out = parallel_rotary.heights(_model(_mushroom()), [(0.0, np.linspace(0.0, 40.0, 5))], BALL, 3.5)
+        finally:
+            workers.start, workers.wait = real_start, real_wait
+        self.assertIsNone(out)
+        self.assertTrue(seen)
+        for kw in seen:
+            self.assertEqual(kw["env"]["OPENBLAS_NUM_THREADS"], "1")
+            self.assertIn("PATH", {k.upper() for k in kw["env"]})
+
+
 class TestRestLinksOnTheSameLine(unittest.TestCase):
     """Reprise inclinée de la finition 4 axes : deux morceaux d'une même ligne reliés au-dessus de la matière
     restante (comme la passe radiale) au lieu de remonter au plan de sécurité entre les deux. Mêmes coupes."""
