@@ -216,6 +216,29 @@ class TestChuckRetract(unittest.TestCase):
         with self.assertRaises(UserError):
             rotary.check_keepout(rotary._lift_rapids(moves, zones, 25.0, 15.0, 3.0), zones, 25.0, 3.0)
 
+    def test_retract_lifted_cuts_unchanged(self):
+        """Relecture gpt-6-astra (5) : le test d'avant ne passait jamais par la remontée (rapide à 20, sécurité 15).
+        Rapide à la hauteur de sécurité (15) au-dessus du mandrin : remonté au rayon du mandrin + marge
+        (40 + 2 - 25 = 17), coupes inchangées, accepté ; sans la remontée, refusé ; loin du mandrin, rien ne bouge."""
+        from cam2027.i18n import UserError
+        from cam2027.project import rotary
+
+        zones = [(-60.0, -1.0, 40.0, "chuck")]
+        moves = [("rapid", 0.0, 0.0, 15.0), ("cut", 1.0, 0.0, 20.0), ("cut", 5.0, 0.0, 20.0),
+                 ("rapid", 5.0, 0.0, 15.0)]
+        lifted = rotary._lift_rapids(moves, zones, 25.0, 15.0, 3.0)
+        self.assertEqual([m[3] for m in lifted if m[0] == "rapid"], [17.0, 17.0])
+        self.assertEqual([m for m in lifted if m[0] != "rapid"], moves[1:3])
+        rotary.check_keepout(lifted, zones, 25.0, 3.0)
+        with self.assertRaises(UserError):
+            rotary.check_keepout(moves, zones, 25.0, 3.0)
+        far = [(m[0], m[1] + 30.0) + tuple(m[2:]) for m in moves]
+        self.assertEqual(rotary._lift_rapids(far, zones, 25.0, 15.0, 3.0), far)
+        # une vraie collision (coupe sous le mandrin) reste refusée après la remontée
+        hit = [("rapid", 0.0, 0.0, 15.0), ("cut", 1.0, 0.0, 5.0), ("cut", 5.0, 0.0, 5.0)]
+        with self.assertRaises(UserError):
+            rotary.check_keepout(rotary._lift_rapids(hit, zones, 25.0, 15.0, 3.0), zones, 25.0, 3.0)
+
 
 class TestLevelsNoProgress(unittest.TestCase):
     """Relecture gpt-6-astra (1) : profondeurs démesurées, z - pas == z en flottants (1e16) : la boucle des passes
