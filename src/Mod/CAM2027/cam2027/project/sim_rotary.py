@@ -1163,6 +1163,33 @@ class RadialStock(object):
             return None, None
         return np.where(np.isfinite(out), out, 0.0), at
 
+    def excess(self, part, lateral=sim.WALL_TOLERANCE):
+        """Matière laissée au-dessus de la pièce par cellule (mm ; NaN hors de la pièce) : surface restante moins le
+        rayon le plus haut de la pièce à ``lateral`` mm près, comme le reste de ``compare`` (une lamelle au pied d'une
+        paroi raide ne vaut pas la hauteur de la paroi). Carte de la reprise 4 axes (``rotary.rest4_moves``)."""
+        np = _np()
+        on_part = np.isfinite(part)
+        base = np.where(on_part, part, -np.inf)
+        high = base.copy()
+        ki = int(math.ceil(lateral / self.res_x - 1e-9))
+        kj = int(math.ceil(lateral / (self.res_t * self.radius) - 1e-9))
+        for di in range(-ki, ki + 1):
+            for dj in range(-kj, kj + 1):
+                if not (di or dj):
+                    continue
+                shifted = np.roll(np.roll(base, di, axis=0), dj, axis=1)
+                if di > 0:
+                    shifted[:di] = -np.inf
+                elif di < 0:
+                    shifted[di:] = -np.inf
+                if not self.full_turn:
+                    if dj > 0:
+                        shifted[:, :dj] = -np.inf
+                    elif dj < 0:
+                        shifted[:, dj:] = -np.inf
+                high = np.maximum(high, shifted)
+        return np.where(on_part, self.surface() - high, np.nan)
+
     def gouge_mask(self, tolerance=0.02):
         np = _np()
         g = getattr(self, "gouge", None)
@@ -1239,11 +1266,12 @@ def _states(commands, start, a_deg, center, sign, index=None):
     return out, (pos, a)
 
 
-def operation_states(project, center, sign, skipped, approximations, index=False, approach_check=None):
+def operation_states(project, center, sign, skipped, approximations, index=False, approach_check=None, until=None):
     """États machine des opérations du job, dans l'ordre (calcul fait) : ``(libellé, profil, états, numéros)`` par
     opération ; profil None = positionnement de A (rapides, aucune coupe). Les opérations non simulées vont dans
     ``skipped``, les fraises approchées dans ``approximations`` ; ``index`` : numéro de commande de chaque état
-    (sinon None). Un générateur : les états d'une opération ne restent en mémoire que si l'appelant les garde."""
+    (sinon None). ``until`` : nom d'une opération, s'arrêter juste avant elle (reprise 4 axes). Un générateur : les
+    états d'une opération ne restent en mémoire que si l'appelant les garde."""
     from . import dressups as dressupmod
     from . import holes as holesmod
     from . import indexing
@@ -1253,6 +1281,8 @@ def operation_states(project, center, sign, skipped, approximations, index=False
     pos, a_deg = None, 0.0
     for obj in project.operations():
         base = dressupmod.base_operation(obj)
+        if until is not None and base.Name == until:
+            return
         if getattr(base, "Active", True) is False:
             continue
         rec = project.registry.get(base.Name) or {}
@@ -1383,6 +1413,32 @@ def rotary_stock(project, resolution):
     project.compute()
     bb = project.job.Stock.Shape.BoundBox
     return RadialStock(bb.XMin, bb.XMax, radius, resolution), (cy, cz), sign
+
+
+def rest_map(project, op, resolution=None, tolerance=0.02):
+    """Matière laissée sur la pièce par les opérations actives placées avant ``op`` dans le programme (toutes si
+    None), sans recalcul (parcours déjà calculés) : ``(brut, surépaisseur, libellés simulés)`` ; ``brut`` :
+    ``RadialStock`` balayé, ``surépaisseur`` : ``RadialStock.excess`` (mm par cellule, NaN hors de la pièce)."""
+    from .indexing import check_machine
+    from . import wrap as wrapmod
+
+    try:
+        cy, cz, sign = check_machine(project.machine)
+    except ValueError as exc:
+        raise UserError("material check on round stock: {error}", error=str(exc))
+    radius = wrapmod.radius_of_stock(project.job)
+    bb = project.job.Stock.Shape.BoundBox
+    stock = RadialStock(bb.XMin, bb.XMax, radius, resolution or sim.DEFAULT_RESOLUTION)
+    shapes = [o.Shape for o in project.job.Model.Group if getattr(o, "Shape", None) is not None]
+    part, floor, inner = stock.part_intervals(shapes, (cy, cz))
+    stock.set_part(part, floor, inner)
+    simulated = []
+    for label, profile, states, _n in operation_states(project, (cy, cz), sign, [], [],
+                                                       until=None if op is None else op.Name):
+        if profile is not None:
+            stock.sweep_states(states, profile, tolerance)
+            simulated.append(label)
+    return stock, stock.excess(part), simulated
 
 
 def material_check(project, resolution=None, tolerance=0.02):
