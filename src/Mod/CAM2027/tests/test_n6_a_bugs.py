@@ -279,5 +279,19 @@ class TestStartTieBreak(unittest.TestCase):
         self.assertEqual(firsts, {(0.0, 0.0)})
 
 
+class TestAWordsBench(unittest.TestCase):
+    """Relecture gpt-6-astra (4) : ``a_words`` du banc 4 axes laissait passer « Xnan Ainf » (``\\b`` ne sépare pas
+    X de nan) : chaque mot d'axe doit être un nombre fini."""
+
+    def test_every_axis_word_checked(self):
+        from tests.test_n6_matrix4 import _Matrix
+
+        m = _Matrix("tool")
+        for bad in ("G1 Xnan A10\nG1 X1 A20", "G1 X1 Ainf\nG1 X1 A20", "G1 X1 Y-inf A10\nG1 X2 A20"):
+            with self.assertRaises(AssertionError, msg=bad):
+                m.a_words(bad, "case")
+        m.a_words("G1 X1 A10\nG1 X2.5 Y-1e-3 Z0.2 A20 F100\n(Ainf in a comment)", "case")
+
+
 if __name__ == "__main__":
     unittest.main()

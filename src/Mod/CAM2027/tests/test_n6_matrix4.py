@@ -24,6 +24,7 @@ NOTES = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Claude-Data", "claude_
 FIGURINE = os.environ.get("CAM2027_FIGURINE", os.path.join(NOTES, "figurine.stl"))
 R = 25.0
 A_RE = re.compile(r"\bA(-?\d+(?:\.\d*)?(?:[eE][-+]?\d+)?)")
+AXIS_RE = re.compile(r"(?i)([XYZABCIJKRF])([-+]?(?:nan|inf|\d*\.?\d+(?:e[-+]?\d+)?|\d+\.)?)")
 
 #: fraises ajoutées à la bibliothèque de démarrage : (nom, type, géométrie)
 TOOLS = [
@@ -166,6 +167,8 @@ class _Matrix(unittest.TestCase):
         prev, jumps, count = None, 0, 0
         for line in text.splitlines():
             line = line.split("(")[0].split(";")[0]
+            for w in AXIS_RE.finditer(line):  # chaque mot d'axe : un nombre fini (« Xnan » passait)
+                self.assertTrue(w.group(2) and math.isfinite(float(w.group(2))), "%s: bad word %s" % (case, w.group()))
             m = A_RE.search(line)
             if not m:
                 continue
