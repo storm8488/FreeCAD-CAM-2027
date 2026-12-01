@@ -98,6 +98,7 @@ class TestRestLinksOnTheSameLine(unittest.TestCase):
                                                0.5, 5.0, step_down=4.0, leave=0.5, x_range=(5.0, 35.0))[0]
         self._check(self.rough)
 
+
 class TestRefineComputedWithTheLine(unittest.TestCase):
     """Milieux des premiers niveaux de ``_refine`` calculés dans l'appel de la ligne (``REFINE_PRE``) : parcours de
     la finition 4 axes identique au bit près, moins d'appels d'OpenCamLib (un appel coûte surtout sa surface)."""
@@ -136,6 +137,7 @@ class TestRefineComputedWithTheLine(unittest.TestCase):
         self.assertEqual(old_info, new_info)
         self.assertLess(new_calls, old_calls * 0.7, (new_calls, old_calls))
 
+
 class TestBodiesSkippedAboveThePart(unittest.TestCase):
     def test_same_heights(self):
         """Corps au-dessus de la pointe sauté quand toutes les facettes sous lui sont plus près de l'axe que sa
@@ -169,6 +171,42 @@ class TestBodiesSkippedAboveThePart(unittest.TestCase):
                 skipped += 1 + len(bodies) - len(calls)
                 np.testing.assert_array_equal(got, z)
         self.assertGreater(skipped, 0)
+
+
+class TestRestSidesWithoutATurn(unittest.TestCase):
+    """Reprise inclinée : le côté - parcouru dans l'ordre des angles ou à l'envers, celui qui repart le plus près
+    (en A) de la fin du côté + ; chaque ligne gardée telle quelle (mêmes coupes, même sens)."""
+
+    @staticmethod
+    def _block(y, dy, x0=0.0, x1=10.0):
+        return [("rapid", x0, y, 5.0, dy), ("plunge", x0, y, -1.0, dy), ("cut", x1, y, -1.0, dy),
+                ("rapid", x1, y, 5.0, dy)]
+
+    def test_reversed_when_closer(self):
+        from cam2027.project import rotary
+
+        plus = [self._block(10.0, 2.0), [], self._block(100.0, 2.0)]
+        minus = [self._block(20.0, -2.0), self._block(60.0, -2.0, 10.0, 0.0), self._block(110.0, -2.0)]
+        out = rotary._join_sides(plus, minus)
+        self.assertEqual(out, plus[0] + plus[2] + minus[2] + minus[1] + minus[0])
+
+    def test_kept_in_order_when_closer(self):
+        from cam2027.project import rotary
+
+        plus = [self._block(10.0, 2.0), self._block(30.0, 2.0)]
+        minus = [self._block(40.0, -2.0), self._block(150.0, -2.0)]
+        self.assertEqual(rotary._join_sides(plus, minus), plus[0] + plus[1] + minus[0] + minus[1])
+        self.assertEqual(rotary._join_sides([], minus), minus[0] + minus[1])
+
+    def test_finish_has_both_sides(self):
+        from cam2027.project import rotary
+        from tests.test_v4_v1 import BALL, STOCK, _model, _mushroom
+
+        moves, _info = rotary.finish_moves(_model(_mushroom()), STOCK, rotary.cutter_from_spec(BALL), 3.0, 1.0, 0.5,
+                                           5.0, x_range=(5.0, 35.0))
+        sides = [m[4] > 0 for m in moves if len(m) > 4 and m[0] == "cut"]
+        self.assertTrue(any(sides) and not all(sides))
+        self.assertEqual(sides, sorted(sides, reverse=True))  # côté + d'abord, puis côté -
 
 
 if __name__ == "__main__":

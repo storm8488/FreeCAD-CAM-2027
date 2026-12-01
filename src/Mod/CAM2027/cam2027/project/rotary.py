@@ -1183,8 +1183,10 @@ def tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, ti
     lines = _refine(model, jobs, hs, cutter, tool_radius + 0.5, spec, bodies, pre=pre)
     approach = min(safe_z, top + 1.0)
     rise = _rise_table(cutter)
-    moves = []
+    blocks = []  # mouvements de chaque ligne
     for j, ((psi, _xs, dy), (xs, h)) in enumerate(zip(jobs, lines)):
+        moves = []
+        blocks.append(moves)
         c, s = math.cos(psi), math.sin(psi)
         py, pz = dy * c + h * s, -dy * s + h * c  # pointe dans le repère pièce
         k0 = np.floor(np.mod(np.arctan2(py, pz), 2.0 * math.pi) / (2.0 * math.pi / n_a)).astype(int) % n_a
@@ -1237,7 +1239,18 @@ def tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, ti
                 info["rest_depth"] = max(info["rest_depth"], float(depth[run][keep[run]].max()))
                 prev = (run[-1], pts[-1][2])
             run = []
-    return moves, info
+    return _join_sides(blocks[:n_a], blocks[n_a:]), info
+
+
+def _join_sides(plus, minus):
+    """Lignes du côté + puis du côté - de la reprise inclinée ; le côté - dans l'ordre des angles ou à l'envers
+    (chaque ligne gardée telle quelle), celui qui repart le plus près (en A) de la fin du côté + : avant, toujours
+    dans l'ordre, A pouvait faire presque un tour entier en rapide au changement de côté."""
+    plus = [b for b in plus if b]
+    minus = [b for b in minus if b]
+    if plus and minus and abs(minus[-1][0][2] - plus[-1][-1][2]) < abs(minus[0][0][2] - plus[-1][-1][2]):
+        minus = minus[::-1]
+    return [m for b in plus + minus for m in b]
 
 
 def _rest_link(prev, first, xs, h, stock_radius, rise, down, near_end):
