@@ -24,6 +24,7 @@ class RotaryAxis(object):
         "min_deg",
         "max_deg",
         "max_feed_deg_min",
+        "acceleration_deg_s2",
         "angle_mode",
         "chuck_diameter_mm",
         "chuck_length_mm",
@@ -40,6 +41,7 @@ class RotaryAxis(object):
         self.min_deg = kwargs.pop("min_deg", None)
         self.max_deg = kwargs.pop("max_deg", None)
         self.max_feed_deg_min = kwargs.pop("max_feed_deg_min", None)
+        self.acceleration_deg_s2 = kwargs.pop("acceleration_deg_s2", None)
         self.angle_mode = kwargs.pop("angle_mode", None)  # "continuous" | "wrap_360" | "limited"
         self.chuck_diameter_mm = kwargs.pop("chuck_diameter_mm", None)
         self.chuck_length_mm = kwargs.pop("chuck_length_mm", None)
@@ -70,6 +72,7 @@ FIELD_LABELS = {
     "rotary.positive_direction": "A axis positive direction", "rotary.center_offset_mm": "A axis centre offset (mm)",
     "rotary.min_deg": "A axis min (deg)", "rotary.max_deg": "A axis max (deg)",
     "rotary.max_feed_deg_min": "A axis max feed (deg/min)", "rotary.angle_mode": "A axis angle mode",
+    "rotary.acceleration_deg_s2": "A axis acceleration (deg/s²)",
     "rotary.chuck_diameter_mm": "Chuck diameter (mm)", "rotary.chuck_length_mm": "Chuck length (mm)",
     "rotary.jaw_count": "Jaw count", "rotary.tailstock": "Tailstock",
 }
@@ -221,6 +224,7 @@ GRBL_SETTINGS = (
     ("max_feed_xy_mm_min", (110, 111)), ("max_feed_z_mm_min", (112,)),
     ("acceleration_mm_s2", (120, 121)),
     ("spindle_max_rpm", (30,)), ("spindle_min_rpm", (31,)),
+    ("rotary.max_feed_deg_min", (113,)), ("rotary.acceleration_deg_s2", (123,)),
 )
 
 
