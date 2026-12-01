@@ -61,9 +61,15 @@ class TestRotaryLimits(unittest.TestCase):
             for old, new in zip(segments(source), segments(result)):
                 self.assertGreaterEqual(new[3] + 1e-10, old[3])
 
-    def test_defaults_when_old_profile_has_no_limits(self):
+    def test_unchanged_without_both_grbl_a_limits(self):
+        """Décision de l'utilisateur : plafond et lissage seulement si le profil donne $113 ET $123 ; sinon
+        G-code inchangé (anciens profils, anciens tests)."""
         source = "G0 X0 Y0 Z0 A0\nG93\nG1 A1 F999999\nA2 F999999\nG94\n"
-        self.assert_limits(finish(source, machine(None, None)), 3600., 30.)
+        for rate, accel in ((None, None), (3600., None), (None, 30.)):
+            m = machine(rate, accel)
+            self.assertEqual(export.limit_rotary_feed(source, m.rotary), source, (rate, accel))
+            self.assertEqual(export.limit_rotary_sections([("op", source)], m), [("op", source)], (rate, accel))
+        self.assert_limits(finish(source, machine(3600., 30.)), 3600., 30.)
 
     def test_rapid_pause_linear_and_duplicate_preserve_geometry_and_comments(self):
         source = ("G90 G21\nG0 X0 Y0 Z1 A720\nG93 (keep F999)\nG1 A721 F900\n"

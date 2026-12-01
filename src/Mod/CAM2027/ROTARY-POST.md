@@ -54,10 +54,10 @@ La page Machine lit et enregistre :
 
 L'import porte sur un relevé `$$` collé ou un fichier, sans connexion machine.
 Le profil doit correspondre à un A configuré en degrés dans le firmware.
-Un ancien profil sans valeurs utilise **3600 degrés/minute et 30 degrés/seconde²**
-pour le post seulement. Ce sont des hypothèses de calcul, pas des mesures de la
-machine ; les cases inconnues restent vides et les avertissements existants restent
-présents. Une valeur fournie nulle, négative ou non finie bloque le traitement.
+Le plafond et le lissage ne s'appliquent que si le profil donne **les deux**
+valeurs (`$113` vitesse maximale de A et `$123` accélération de A). S'il en manque
+une, le G-code reste celui d'avant (aucune hypothèse par défaut) ; les cases
+inconnues restent vides et les avertissements existants restent présents. Une valeur fournie nulle, négative ou non finie bloque le traitement.
 
 Pour chaque segment, `d = abs(A_fin - A_début)` en degrés et
 `v_max = min(limite_A / 60, d * F93 / 60)` en degrés/seconde.

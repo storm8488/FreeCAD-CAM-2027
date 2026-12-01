@@ -427,6 +427,9 @@ def limit_rotary_sections(sections, machine):
 def limit_rotary_feed(gcode, rotary):
     """Retiming only: cap post-rounded G93 A speed and smooth signed block velocities.
 
+    Only when the profile gives both the A max rate ($113) and the A acceleration ($123); otherwise the
+    G-code is returned unchanged.
+
     Junction speeds use forward/backward acceleration envelopes in degrees and seconds.
     Endpoints, reversals, rapids, pauses and non-rotary cuts start/end at rest. The controller
     still plans the physical acceleration; these are conservative nominal block durations.
@@ -435,9 +438,11 @@ def limit_rotary_feed(gcode, rotary):
     if not re.search(r"G0*93(?:\.0*)?(?![\d.])", code, re.IGNORECASE):
         return gcode
     limits = []
-    for field, default in (("max_feed_deg_min", 3600.), ("acceleration_deg_s2", 30.)):
+    for field in ("max_feed_deg_min", "acceleration_deg_s2"):
         value = getattr(rotary, field, None)
-        value = default if value is None else float(value)
+        if value is None:  # profil sans $113 ou sans $123 : G-code inchangé (décision de l'utilisateur)
+            return gcode
+        value = float(value)
         if not math.isfinite(value) or value <= 0.:
             raise UserError("A axis speed and acceleration limits must be finite and positive")
         limits.append(value)
