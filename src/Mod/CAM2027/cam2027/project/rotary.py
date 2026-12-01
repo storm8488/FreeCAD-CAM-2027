@@ -31,6 +31,7 @@ import math
 from ..i18n import Msg, UserError, tr, tr_msg
 from ..tools.model import tapered_ball_cutter, taper_cutter
 from ..tools.vectric_import import ESTIMATED_TAG
+from . import flutelimit
 from . import wrap as wrapmod
 
 KINDS = {
@@ -880,7 +881,7 @@ def _pre_mids(pre, level, where, asks):
 
 def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, step_down=0.0, leave=0.0,
                  x_range=None, spiral=False, spec=None, bodies=None, finish=True, start=None, refine=False,
-                 stock_x=None):
+                 stock_x=None, flute=None):
     """Lignes le long de l'axe (aller-retour), une par angle, en repère déroulé ; niveaux d'ébauche depuis le
     brut si ``step_down`` > 0 (pointe jamais sous ``max(modèle, niveau)``) ; ``leave`` : surépaisseur des niveaux
     d'ébauche, et de la finition seulement sans ébauche (``step_down`` = 0 : finition laissant une surépaisseur).
@@ -904,7 +905,11 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
 
     ``stock_x`` (X min, X max du brut, 4 axes) : au-delà des bouts des lignes, le brut n'est pas usiné ; la fraise qui
     s'y avance de son rayon (bout de ligne) passe d'une ligne à l'autre et y redescend au-dessus de la surface du
-    brut, puis plonge (entre deux lignes, le bord de la fraise y a laissé du brut jusqu'à la surface)."""
+    brut, puis plonge (entre deux lignes, le bord de la fraise y a laissé du brut jusqu'à la surface).
+
+    ``flute`` (longueur de coupe, mm ; None : pas de borne) : la pointe ne descend jamais plus bas que ``flute`` sous
+    la matière restante (surface du brut, niveau précédent, brut donné) ; passe d'ébauche réduite à ``flute``
+    (``info["step_down_capped"]``) ; zone laissée dans ``info["flute_limit"]`` (``flutelimit.summarize``)."""
     np = _np()
     if stepover <= 0 or sample <= 0:
         raise UserError("rotary finishing: the stepover and the sample interval must be positive")
@@ -962,6 +967,10 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
             if stock_x is not None:  # 4 axes : crête entre deux plans de coupe (flèche au rayon du brut)
                 across += stock_radius * (1.0 / math.cos(math.pi / n_a) - 1.0)
             window = tool_radius + sample
+    if flute and step_down > flute + 1e-9:  # une passe d'ébauche plus haute que la goujure : réduite à elle
+        info["step_down_capped"] = float(flute)
+        step_down = float(flute)
+    clamped = []  # points de finition bornés à la goujure : (X, angle, matière laissée)
     floors = []
     if step_down > 0:
         z = 0.0
@@ -991,6 +1000,14 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
         for r, (xr, yr, base) in enumerate(seq):
             grid = base + level_leave
             zz = grid if floor is None else np.where(np.isfinite(grid), np.maximum(grid, floor), floor)
+            if flute:  # jamais plus bas que la goujure sous la matière restante
+                lim = (given.at(yr / stock_radius, xr) if given is not None and floor is None else top) - flute
+                short = np.isfinite(zz) & (zz < lim - 1e-9)
+                if short.any():
+                    lim = np.broadcast_to(lim, zz.shape)
+                    if floor is None:
+                        clamped.append((xr[short], yr[short] / stock_radius, (lim - zz)[short]))
+                    zz = np.where(short, lim, zz)
             run, start = [], None
             for i in list(range(len(zz))) + [None]:
                 if i is not None and np.isfinite(zz[i]) and zz[i] < top + 1e-9 + (0 if floor is not None else 1e9):
@@ -1038,6 +1055,15 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
         moves.append(("rapid", last[0], last[1], safe_z))
     # profondeur de coupe la plus grande sous la matière restante (surface du brut, niveau précédent)
     info.update(levels=len(floors), r_max=model.r_max, engagement=engaged)
+    if clamped:
+        limit = flutelimit.summarize(*(np.concatenate(c) for c in zip(*clamped)), flute=flute)
+        if limit:
+            info["flute_limit"] = limit
+        if finish and "grid" in info:  # passe radiale bornée : la reprise inclinée part de ce qu'elle a coupé
+            thetas, gxs, gz = info["grid"]
+            T, X = np.meshgrid(thetas, gxs, indexing="ij")
+            glim = (given.at(T, X) if given is not None else np.full(gz.shape, top)) - flute
+            info["grid"] = (thetas, gxs, np.where(np.isfinite(gz) & (gz < glim), glim, gz))
     check_tip_above_axis(moves, stock_radius)
     return moves, info
 
@@ -1120,7 +1146,7 @@ class RotaryStock(object):
 
 
 def rough_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, step_down, leave=0.0,
-                x_range=None, spec=None, bodies=None, stock_x=None):
+                x_range=None, spec=None, bodies=None, stock_x=None, flute=None):
     """Ébauche 4 axes : niveaux radiaux (lignes le long de l'axe, une par angle) depuis la surface du brut jusqu'à
     la matière (pas sous la pointe la plus basse de la pièce), ``leave`` laissée sur la pièce ; fraise plate ou
     boule (toute fraise d'OpenCamLib). ``bodies`` : queue / pince / porte-outil (``RotaryModel.heights``).
@@ -1134,7 +1160,7 @@ def rough_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe
         raise UserError("4-axis roughing: the stock to leave must not be negative")
     moves, info = rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, step_down=step_down,
                                leave=leave, x_range=x_range, spec=spec, bodies=bodies, finish=False, refine=True,
-                               stock_x=stock_x)
+                               stock_x=stock_x, flute=flute)
     thetas, xs, grid = info.pop("grid")
     floor = info["last_floor"]
     # après tous les niveaux : modèle + surépaisseur, jamais sous le dernier niveau ; rien d'enlevé sans niveau
@@ -1156,7 +1182,7 @@ MAX_TILT_DEG = 60.0
 
 def finish_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, tilt_deg=TILT_DEG,
                  rest_threshold=REST_THRESHOLD, start=None, x_range=None, spec=None, bodies=None, tilt=True,
-                 stock_x=None):
+                 stock_x=None, flute=None):
     """Finition 4 axes : passe radiale (lignes le long de l'axe, fraise pointée vers l'axe, X Z A), puis reprise
     inclinée à ± ``tilt_deg`` (X Y Z A en G93) gardée seulement là où elle descend d'au moins ``rest_threshold``
     plus bas que la passe radiale (flancs cachés, creux entre deux reliefs, parois raides). Boule, V, conique à bout
@@ -1168,7 +1194,7 @@ def finish_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
     (``dy`` : décalage Y machine, ``gcode_lines``). ``info`` : celui de la passe radiale, plus ``rest_segments``,
     ``rest_points``, ``rest_depth`` (profondeur la plus grande de la reprise sous la passe radiale), ``tilt_offset``."""
     moves, info = rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, x_range=x_range,
-                               spec=spec, bodies=bodies, start=start, refine=True, stock_x=stock_x)
+                               spec=spec, bodies=bodies, start=start, refine=True, stock_x=stock_x, flute=flute)
     grid = info.pop("grid")
     if tilt:
         xg = grid[1]
@@ -1176,8 +1202,10 @@ def finish_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
         top = 0.0 if start is None else start.top(xg[0] - tool_radius, xg[-1] + tool_radius)
         rest, rinfo = tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, tilt_deg,
                                         rest_threshold, top=top, spec=spec, bodies=bodies,
-                                        near_end=_end_guard(xg[0], xg[-1], tool_radius, stock_x))
+                                        near_end=_end_guard(xg[0], xg[-1], tool_radius, stock_x), flute=flute)
         moves = moves + rest
+        if "flute_limit" in rinfo:  # reprise bornée aussi : une seule zone laissée, radiale et inclinée réunies
+                rinfo["flute_limit"] = flutelimit.merge(info.get("flute_limit"), rinfo["flute_limit"])
         info.update(rinfo)
         check_tip_above_axis(moves, stock_radius)
     return _plunge_steps(moves), info
@@ -1196,7 +1224,7 @@ def _plunge_steps(moves):
 
 
 def tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, tilt_deg=TILT_DEG,
-                      rest_threshold=REST_THRESHOLD, top=0.0, spec=None, bodies=None, near_end=None):
+                      rest_threshold=REST_THRESHOLD, top=0.0, spec=None, bodies=None, near_end=None, flute=None):
     """Reprise inclinée d'une passe radiale (``grid`` = ``(angles, X, profondeurs)`` de ``rotary_moves``).
 
     Pour chaque angle ψ de la passe radiale et chaque côté (+ / -) : A tourné à ψ, fraise décalée en Y de
@@ -1206,7 +1234,11 @@ def tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, ti
     sous la pointe radiale au même angle et au même X ; morceaux de deux points au moins (élargis d'un point de
     chaque côté). Chaque morceau : rapide au plan de sécurité, approche à 1 mm au-dessus de ``top`` (matière la plus
     haute restante ; au-dessus de la surface du brut là où la fraise dépasse un bout des lignes, ``near_end``),
-    plongée, coupe, retour au plan de sécurité."""
+    plongée, coupe, retour au plan de sécurité.
+
+    ``flute`` (longueur de coupe, mm) : un point plus de ``flute`` sous la passe radiale est relevé le long de l'axe
+    de la fraise jusqu'à ``flute`` sous elle (abandonné s'il ne peut pas l'être) ; zone laissée dans
+    ``info["flute_limit"]``."""
     np = _np()
     if not (0.0 < tilt_deg <= MAX_TILT_DEG):
         raise UserError("4-axis finishing: the tilt angle must be between 0 and {m:g} degrees", m=MAX_TILT_DEG)
@@ -1222,6 +1254,7 @@ def tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, ti
     D = rho * math.sin(math.radians(tilt_deg))
     info["tilt_offset"] = D
     n_a = len(thetas)
+    clamped = []
     jobs = [(float(t), xs, side * D) for side in (1.0, -1.0) for t in thetas]
     hs, pre = _heights_pre(model, jobs, cutter, tool_radius + 0.5, spec, bodies)
     lines = _refine(model, jobs, hs, cutter, tool_radius + 0.5, spec, bodies, pre=pre)
@@ -1246,6 +1279,16 @@ def tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, ti
 
         h_rad = np.minimum(along(k0), along((k0 + 1) % n_a))
         depth = h_rad - np.hypot(py, pz)
+        if flute:  # jamais plus de la goujure sous la passe radiale : pointe relevée le long de l'axe de la fraise
+            over = np.isfinite(h) & np.isfinite(depth) & (depth > flute + 1e-9)
+            if over.any():
+                clamped.append((xs[over], np.full(int(over.sum()), psi), depth[over] - flute))
+                target = h_rad - flute  # distance à l'axe voulue pour la pointe
+                with np.errstate(invalid="ignore"):
+                    raised = np.where(target > abs(dy), np.sqrt(np.maximum(target * target - dy * dy, 0.0)), np.nan)
+                h = np.where(over, raised, h)
+                py, pz = dy * c + h * s, -dy * s + h * c
+                depth = np.where(over, flute, depth)
         good = np.isfinite(h) & np.isfinite(depth)
         keep = good & (depth >= rest_threshold)
         if not keep.any():
@@ -1284,6 +1327,10 @@ def tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, ti
                 info["rest_depth"] = max(info["rest_depth"], float(depth[run][keep[run]].max()))
                 prev = (run[-1], pts[-1][2])
             run = []
+    if clamped:
+        limit = flutelimit.summarize(*(np.concatenate(c) for c in zip(*clamped)), flute=flute)
+        if limit:
+            info["flute_limit"] = limit
     return _join_sides(blocks[:n_a], blocks[n_a:]), info
 
 
@@ -1764,6 +1811,8 @@ def generate(project, op):
     if ESTIMATED_TAG in (tool.tags or ()):  # longueurs déduites à l'import Aspire : rien de mesuré
         generated.append(tr_msg(Msg("tool {name}: cutting length and stickout were estimated at the Aspire import, not measured: the shank and holder clearance is not verified, check them in the tool library",  # noqa: E501
                                     name=tool.name)))
+    flute = float(tool.geometry.flute_length or 0.0) or None
+    limit = None  # zone laissée par la borne de la goujure (``flutelimit``)
     if kind in ("wrap_contour", "wrap_pocket"):
         wrapmod.check_depth(p["depth"], radius)
         base = []
@@ -1780,17 +1829,21 @@ def generate(project, op):
         radial = bool(p.get("radial_walls"))
         if radial and tool.tool_type != "endmill":
             raise UserError("radial walls need a flat end mill (the side of the tool follows the wall)")
+        depth = p["depth"]
+        if flute and -depth > flute + 1e-6:  # rainure plus profonde que la goujure : bornée à elle
+            depth = -flute
+            limit = _wrap_flute_limit(wires, radius, -p["depth"] - flute, flute)
         if kind == "wrap_contour":
-            moves = contour_moves(wires, radius, tool_r, p["side"], p["depth"], p["step_down"], safe, p["start"],
+            moves = contour_moves(wires, radius, tool_r, p["side"], depth, p["step_down"], safe, p["start"],
                                   radial_walls=radial)
         else:
             check_pocket_contours(wires, base)
-            moves = pocket_moves(wires, radius, tool_r, p["stepover"] * 2.0 * tool_r, p["depth"],
+            moves = pocket_moves(wires, radius, tool_r, p["stepover"] * 2.0 * tool_r, depth,
                                  p["step_down"], safe, p["start"], radial_walls=radial)
     elif kind == "rotary3d":
         shapes = [o.Shape for o in project.job.Model.Group if getattr(o, "Shape", None) is not None]
         spec, tool_r = cutter_spec(tool)
-        key = _memo_key(project, op, shapes, (cy, cz), radius, spec, p)
+        key = _memo_key(project, op, shapes, (cy, cz), radius, spec, dict(p, _flute=flute))
         hit = _MEMO.get(key) if key is not None else None
         if hit is None:
             model = RotaryModel(shapes, (cy, cz))
@@ -1811,7 +1864,7 @@ def generate(project, op):
         if hit is None:
             moves, info = rotary_moves(model, radius, cutter_from_spec(spec), tool_r, p["stepover"], p["sample"], safe,
                                        step_down=p["step_down"], leave=p["leave"], spiral=bool(p.get("spiral")),
-                                       spec=spec)
+                                       spec=spec, flute=flute)
             del model
             info.pop("grid", None)  # tableaux : ni dans le registre (JSON) ni dans la mémoire des calculs
             if key is not None:
@@ -1823,15 +1876,15 @@ def generate(project, op):
         # son calcul ne contourne pas le mandrin : une coupe dedans est refusée, un frôlement signalé
         generated += [tr_msg(w) for w in _chuck_check(project, rec, tool, moves, radius, spec, refuse_cuts=True)]
         rec["info"] = info
-        flute = tool.geometry.flute_length
+        limit = info.get("flute_limit")
         if flute and info.get("engagement", 0.0) > flute + 1e-6:
             generated.append(tr_msg(Msg("the tool goes {d:.1f} mm into the material, deeper than its cutting length {f:.1f} mm: set a roughing step down, or rough the part first",  # noqa: E501
                                 d=info["engagement"], f=flute)))
     elif kind in KINDS4:
         moves, info, hit, extra = _generate4(project, op, rec, (cy, cz), radius)
         rec["info"] = info
+        limit = info.get("flute_limit")
         generated += [tr_msg(w) for w in extra]  # remplacés à chaque calcul
-        flute = tool.geometry.flute_length
         if flute and info.get("engagement", 0.0) > flute + 1e-6:
             generated.append(tr_msg(Msg("the tool goes {d:.1f} mm into the material, deeper than its cutting length {f:.1f} mm: set a roughing step down, or rough the part first",  # noqa: E501
                                 d=info["engagement"], f=flute)))
@@ -1840,6 +1893,13 @@ def generate(project, op):
                                 d=info["rest_depth"], f=flute)))
     else:
         raise UserError("unknown rotary operation {kind}", kind=kind)
+    if kind not in ("wrap_contour", "wrap_pocket") and info.get("step_down_capped"):
+        generated.append(tr_msg(Msg(flutelimit.STEP_CAPPED, s=p["step_down"], f=flute)))
+    if limit:  # alerter et limiter : coupe bornée, zone laissée, fraise plus longue proposée ; export non bloqué
+        rec["flute_limit"] = flutelimit.mirrored(limit) if sign < 0 else limit
+        generated.append(tr_msg(flutelimit.warning(rec["flute_limit"], tool, project.library)))
+    else:
+        rec.pop("flute_limit", None)
     if not moves:
         raise UserError("{op}: no toolpath (nothing to cut)", op=op.Label)
     if kind not in KINDS4:
@@ -1878,6 +1938,21 @@ def generate(project, op):
     project._save_registry(reg)
     project.doc.recompute()
     return lines, moves
+
+
+def _wrap_flute_limit(wires, radius, missing, flute):
+    """Zone laissée par un contour ou une poche enroulés bornés à la goujure : tout le dessin (étendue X, angles du
+    dessin déroulé), ``missing`` mm sous la goujure."""
+    xs, ys = [], []
+    for w in wires:
+        bb = w.BoundBox
+        xs += [bb.XMin, bb.XMax]
+        ys += [bb.YMin, bb.YMax]
+    a0, a1 = math.degrees(min(ys) / radius), math.degrees(max(ys) / radius)
+    zone = {"x0": float(min(xs)), "x1": float(max(xs)), "a0": round(a0, 3), "a1": round(a1, 3),
+            "depth": float(missing)}
+    return {"flute": float(flute), "depth": float(missing), "needed": float(flute) + float(missing), "points": 0,
+            "zones": [zone]}
 
 
 def _generate4(project, op, rec, center, radius):
@@ -1952,6 +2027,7 @@ def _compute4(project, op, rec, center, radius, zones):
     if not (safe > 0):
         raise UserError("4-axis machining: the safe height must be above the stock (positive)")
     tool = project.library.tool(rec["tool_id"])
+    flute = float(tool.geometry.flute_length or 0.0) or None
     shapes = [o.Shape for o in project.job.Model.Group if getattr(o, "Shape", None) is not None]
     spec, tool_r = cutter_spec(tool)
     asm, _tool, holder = project.library.resolve_assembly(rec["assembly_id"])
@@ -1962,10 +2038,10 @@ def _compute4(project, op, rec, center, radius, zones):
         _m, _i, _h, start = _compute4(project, rough, rrec, center, radius, zones)
         rasm, rtool, rholder = project.library.resolve_assembly(rrec["assembly_id"])
         start_key = (rough.Name, json_key(rrec["params"]), rrec["tool_id"], rrec["assembly_id"],
-                     tool_bodies(rtool, rasm, rholder), cutter_spec(rtool)[0])
+                     tool_bodies(rtool, rasm, rholder), cutter_spec(rtool)[0], rtool.geometry.flute_length)
     stock_x = wrapmod.stock_x_range(project.job)
     key = _memo_key(project, op, shapes, center, radius, spec,
-                    dict(p, _kind=kind, _bodies=bodies, _zones=zones, _start=start_key, _stock_x=stock_x))
+                    dict(p, _kind=kind, _bodies=bodies, _zones=zones, _start=start_key, _stock_x=stock_x, _flute=flute))
     hit = _MEMO.get(key) if key is not None else None
     if hit is not None:
         return list(hit[1]), dict(hit[2]), hit, hit[3]
@@ -1974,12 +2050,14 @@ def _compute4(project, op, rec, center, radius, zones):
     cutter = cutter_from_spec(spec)
     if kind == "rotary4_rough":
         moves, info, stock = rough_moves(model, radius, cutter, tool_r, p["stepover"], p["sample"], safe,
-                                         p["step_down"], p["leave"], spec=spec, bodies=bodies, stock_x=stock_x)
+                                         p["step_down"], p["leave"], spec=spec, bodies=bodies, stock_x=stock_x,
+                                         flute=flute)
         top = 0.0
     else:
         moves, info = finish_moves(model, radius, cutter, tool_r, p["stepover"], p["sample"], safe,
                                    tilt_deg=p["tilt_deg"], rest_threshold=p["rest_threshold"], start=start,
-                                   spec=spec, bodies=bodies, tilt=bool(p.get("tilt", True)), stock_x=stock_x)
+                                   spec=spec, bodies=bodies, tilt=bool(p.get("tilt", True)), stock_x=stock_x,
+                                   flute=flute)
         stock, top = None, (0.0 if start is None else start.top())
     del model
     for k in ("grid", "across"):  # tableaux, infini : ni dans le registre (JSON) ni utiles après le calcul
@@ -2144,7 +2222,7 @@ def export_issues(project):
             problem = _rough_problem(project, op, p)
             if problem is not None:
                 out.append(("error", Msg(problem[0], **problem[1])))
-    return out
+    return out + flutelimit.export_warnings(project)
 
 
 def is_stale4(project, rec):
