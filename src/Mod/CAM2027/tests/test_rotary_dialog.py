@@ -89,24 +89,32 @@ class TestRotaryVBit(unittest.TestCase):
 
 class TestRotaryDialogTools(unittest.TestCase):
     def test_v_bit_offered_for_rotary_finishing_reason_otherwise(self):
-        """Le dialogue accepte la fraise V pour la finition 3D ; pour le contour et la poche enroulés il la refuse
-        en disant pourquoi (note sous l'outil, message de la bibliothèque) ; repasser à la poche après avoir choisi
-        la fraise V remet une fraise."""
+        """Le dialogue accepte la fraise V pour la finition 3D et (nuit 6) pour le contour et la poche enroulés, avec
+        la note qui dit comment elle y est décalée ; un foret reste refusé avec la raison ; repasser à la poche après
+        avoir choisi la fraise V la garde ; le contour enroulé avec cette V n'entaille pas le dessin : son axe passe
+        à la demi-largeur réelle de la V à la profondeur (bord OpenCamLib), pas au rayon de la queue."""
         if _app() is None:
             self.skipTest("Qt offscreen unavailable")
+        import Part
+
         from cam2027.gui import rotarydlg
         from cam2027.gui.rotarydlg import RotaryDialog
         from cam2027.i18n import tr
+        from cam2027.project import rotary, wrap
+        from tests.test_n6_tools4 import wrap_clearance
 
         proj, lib = _round_project("Rotary dialog tools")
         self.addCleanup(proj.close)
         vbit = lib.search("60° V-bit")[0]
+        drill = lib.search("3 mm drill")[0]
         dlg = RotaryDialog(proj, None)
         self.addCleanup(dlg.deleteLater)
         self.assertEqual(dlg.current_kind(), "wrap_pocket")
-        self.assertFalse(dlg.asm.fits(vbit))
-        self.assertEqual(dlg.asm.reject_reason(vbit), tr(rotarydlg.WRAP_TOOL_NOTE))
+        self.assertTrue(dlg.asm.fits(vbit))
+        self.assertFalse(dlg.asm.fits(drill))
+        self.assertEqual(dlg.asm.reject_reason(drill), tr(rotarydlg.WRAP_TOOL_REASON))
         self.assertFalse(dlg.tool_note.isHidden())
+        self.assertEqual(dlg.tool_note.text(), tr(rotarydlg.WRAP_TOOL_NOTE))
         dlg.kind.setCurrentIndex(dlg.kind.findData("rotary3d"))
         self.assertTrue(dlg.asm.fits(vbit))
         self.assertTrue(dlg.tool_note.isHidden())
@@ -114,7 +122,25 @@ class TestRotaryDialogTools(unittest.TestCase):
         dlg.asm.set_assembly(proj.library.assemblies_for_tool(vbit.id)[0].id)
         self.assertEqual(dlg.asm.tool().tool_type, "vbit")
         dlg.kind.setCurrentIndex(dlg.kind.findData("wrap_pocket"))
-        self.assertIn(dlg.asm.tool().tool_type, ("endmill", "ballend", "bullnose"))
+        self.assertEqual(dlg.asm.tool().tool_type, "vbit")
+        # parcours réel : contour extérieur enroulé de 1 mm avec la V (brut R20)
+        depth = -1.0
+        drw = proj.doc.addObject("Part::Feature", "Drw")
+        drw.Shape = Part.makePolygon([FreeCAD.Vector(10, 10, 0), FreeCAD.Vector(30, 10, 0),
+                                      FreeCAD.Vector(30, 30, 0), FreeCAD.Vector(10, 30, 0),
+                                      FreeCAD.Vector(10, 10, 0)])
+        proj.doc.recompute()
+        op, _rec = rotary.add_operation(proj, "wrap_contour", "V contour", proj.library.assemblies_for_tool(vbit.id)[0].id,
+                                        vbit.presets[0].id, base=[(drw, [])], params={"depth": depth})
+        reach = wrap.engrave_reach(vbit, depth)
+        self.assertLess(reach, vbit.geometry.diameter / 2.0 - 1.0)  # bien plus étroite que la queue
+        cutter = rotary.make_cutter(vbit)[0]
+        self.assertAlmostEqual(rotary._edge_rise(cutter, reach * 0.999), -depth, delta=0.01)
+        _l, moves = rotary.generate(proj, op)
+        inside, dist = wrap_clearance(moves, (10.0, 10.0, 30.0, 30.0), 20.0, depth)
+        self.assertTrue(len(dist) and not inside.any())
+        self.assertGreaterEqual(float(dist.min()), reach - 0.02)
+        self.assertAlmostEqual(float(dist.min()), reach, delta=0.05)
 
 
 if __name__ == "__main__":
