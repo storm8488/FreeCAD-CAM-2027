@@ -138,9 +138,29 @@ def scenario_choose_tool(h, scenario, files):
     state = proj.operation_state(proj.operations()[0])
     if state != "computed" or not op.Path.Commands:
         problem(scenario, "operation not recomputed after Choose (state %s)" % state)
-    if not win.isVisible():
-        problem(scenario, "the library closed itself after Choose")
+    if win.isVisible():
+        problem(scenario, "the library window stayed open after Choose (F3: it must close)")
     _shot(h, ed, "3-editor-after-choose")
+    # double clic sur un outil : choisit et ferme aussi
+    win = field.select()
+    pump(0.3)
+    win.focus_tool(old_tool.id)
+    pump(0.2)
+    item = win.panel.tool_item(old_tool.id)
+    win.panel.tree.itemDoubleClicked.emit(item, 0)
+    pump(0.5)
+    if win.isVisible():
+        problem(scenario, "the library window stayed open after a double click on a tool (F3)")
+    if proj.registry[op.Name]["tool_id"] != old_tool.id:
+        problem(scenario, "double click did not choose the tool")
+    win = field.select()
+    pump(0.3)
+    win.focus_tool(new_tool.id)
+    win.choose_button.click()
+    pump(0.5)
+    # Ctrl+Z : la bibliothèque est rouverte pour la suite du scénario
+    win = field.select()
+    pump(0.3)
 
     # Ctrl+Z (bibliothèque ouverte) : l'outil d'avant revient, l'éditeur est reconstruit et la fenêtre le suit
     FreeCADGui.getMainWindow().activateWindow()

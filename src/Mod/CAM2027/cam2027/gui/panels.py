@@ -1251,7 +1251,7 @@ class ToolLibraryWindow(QtWidgets.QDialog):
         return self.panel.select_tool(tool_id)
 
     def choose(self):
-        """« Choisir » : l'outil et le préréglage affichés passent à l'opération (la fenêtre reste ouverte)."""
+        """« Choisir » : l'outil et le préréglage affichés passent à l'opération, puis la fenêtre se ferme."""
         tool = self.panel.current
         if tool is None or not self.is_picking() or not self.choose_button.isEnabled():
             return False
@@ -1260,6 +1260,8 @@ class ToolLibraryWindow(QtWidgets.QDialog):
         ok, text = self.field.choose(tool.id, preset_id, name)
         self.message.setText(text)
         theme.set_role(self.message, "muted" if ok else "warning")
+        if ok:
+            self.close()
         return ok
 
 
