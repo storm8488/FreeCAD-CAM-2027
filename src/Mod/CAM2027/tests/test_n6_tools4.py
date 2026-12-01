@@ -168,3 +168,150 @@ class TestSameShapeEverywhere(unittest.TestCase):
             sim_h = profile.lift(ds)
             err = float(np.max(np.abs(ocl_h - sim_h)))
             self.assertLess(err, 0.005, "%s %s: %s / %s" % (ident, spec, ocl_h.round(3), sim_h.round(3)))
+
+
+# -- matrice parcours 4 axes x fraises -------------------------------------------------------------------------------
+
+#: pièce test : noyau R9 (X 0..24) et une bosse |Y| <= 3 jusqu'à Z 11 (X 6..18), brut rond R12 de X -30 à X 30 (mandrin loin)
+CORE_R, STOCK_R = 9.0, 12.0
+
+
+def _part():
+    core = Part.makeCylinder(CORE_R, 24.0, V(0, 0, 0), V(1, 0, 0))
+    bump = Part.makeBox(12.0, 6.0, 11.0, V(6.0, -3.0, 0.0))
+    return core.fuse(bump).removeSplitter()
+
+
+def _project(name, with_part=True):
+    from cam2027.project.machine import MachineProfile, RotaryAxis
+    from cam2027.project.project import Project
+    from cam2027.tools.library import starter_library
+
+    FreeCAD.ConfigSet("SuppressRecomputeRequiredDialog", "True")
+    machine = MachineProfile("n6b", controller="grbl", post_processor="grbl",
+                             post_processor_args="--no-show-editor --precision=4", travel_x_mm=400.0,
+                             travel_y_mm=400.0, travel_z_mm=130.0, max_feed_xy_mm_min=5000.0,
+                             max_feed_z_mm_min=3000.0)
+    machine.rotary = RotaryAxis(present=True, about="X", center_offset_mm=(0.0, 0.0), positive_direction="right_hand",
+                                min_deg=-100000.0, max_deg=100000.0, max_feed_deg_min=3600.0, chuck_diameter_mm=60.0)
+    proj = Project.create(name, starter_library(), machine)
+    models = []
+    if with_part:
+        step = os.path.join(tempfile.mkdtemp(prefix="cam2027-n6b-"), "part.step")
+        _part().exportStep(step)
+        models = [proj.import_model(step, label="Part").objects[0]]
+    proj.create_job(models, stock={"kind": "cylinder_x", "radius": STOCK_R, "length": 60.0, "x_start": -30.0,
+                                   "center": (0.0, 0.0)})
+    return proj
+
+
+def _add_tool(proj, tool):
+    lib = proj.library
+    tool = tool.duplicate() if tool.id in lib.tools else tool
+    lib.add_tool(tool)
+    lib.ensure_usable(tool.id)
+    return lib.assemblies_for_tool(tool.id)[0].id, tool.presets[0].id, tool
+
+
+def _cut_width(tool):
+    """Pas des passes : largeur utile de la fraise à 0,5 mm (bornée) en version longue ; 2 mm en version rapide
+    (lignes qui ne se recouvrent pas toujours : de la matière reste, aucune entaille permise)."""
+    from cam2027.project import sim
+
+    if not LONG:
+        return 2.0
+
+    profile = sim.ToolProfile.from_library_tool(tool)[0]
+    return max(0.5, min(2.0, 2.0 * profile.reach(0.5)))
+
+
+def matrix_tools():
+    """Fraises de la matrice : toutes (``CAM2027_N6_LONG=1``) ou une par type Vectric + chaque style ajouté."""
+    tools = aspire_tools()
+    if not LONG:
+        seen, short = set(), []
+        for ident, t in tools:
+            if t.tool_type not in seen:
+                seen.add(t.tool_type)
+                short.append((ident, t))
+        tools = short
+    return tools + extra_tools()
+
+
+class TestFourAxisMatrix(unittest.TestCase):
+    """Chaque fraise dans l'ébauche 4 axes, la finition 4 axes et la finition 3D rotative d'une même pièce : aucune
+    exception, contrôle matière 4 axes (forme réelle) sans entaille ni rapide dans la matière, matière enlevée ;
+    contour, poche et gravure enroulés : calcul sans exception, rayon de décalage = demi-largeur réelle de la fraise
+    à la profondeur (bord OpenCamLib)."""
+
+    def test_surface_paths_every_tool(self):
+        import numpy as np
+
+        from cam2027.project import rotary, sim_rotary_play
+
+        for ident, tool in matrix_tools():
+            with self.subTest(tool=ident):
+                proj = _project("n6b " + ident)
+                try:
+                    asm, pre, tool = _add_tool(proj, tool)
+                    step = _cut_width(tool)
+                    rough, _r = rotary.add_operation(proj, "rotary4_rough", "Rough", asm, pre,
+                                                     params={"stepover": step, "sample": 1.0, "step_down": 2.0,
+                                                             "leave": 0.3})
+                    finish, _f = rotary.add_operation(proj, "rotary4_finish", "Finish", asm, pre,
+                                                      params={"stepover": step, "sample": 1.0,
+                                                              "from_rough": rough.Name})
+                    r3d, _3 = rotary.add_operation(proj, "rotary3d", "R3D", asm, pre,
+                                                   params={"stepover": step, "sample": 1.0, "step_down": 0.0})
+                    for op in (rough, finish, r3d):
+                        self.assertTrue(list(op.Gcode), (ident, op.Label))
+                    rep = proj.material_check()
+                    self.assertEqual(rep["simulated"], [rough.Label, finish.Label, r3d.Label], ident)
+                    self.assertEqual(rep["approximations"], [], ident)
+                    self.assertEqual(rep["rapid_hits"], 0, ident)
+                    self.assertEqual(rep["gouge_cells"], 0, (ident, rep["gouge_max"], rep["gouge_at"]))
+                    self.assertGreater(rep["removed_volume"], 0.0, ident)
+                    # simulation animée jouée jusqu'au bout : même matière que le contrôle (même forme de fraise)
+                    ref = proj.last_rotary
+                    player = sim_rotary_play.RotaryPlayer.from_project(proj, resolution=rep["resolution"])
+                    player.advance(player.count)
+                    self.assertEqual(player.approximations, [], ident)
+                    self.assertTrue(np.array_equal(player.stock.r, ref.r), ident)
+                finally:
+                    proj.close()
+
+    def test_wrapped_paths_every_tool(self):
+        import numpy as np
+
+        from cam2027.project import rotary, sim, wrap
+
+        depth = -1.0
+        for ident, tool in matrix_tools():
+            with self.subTest(tool=ident):
+                proj = _project("n6b wrap " + ident, with_part=False)
+                try:
+                    asm, pre, tool = _add_tool(proj, tool)
+                    reach = wrap.engrave_reach(tool, depth)
+                    if tool.tool_type in rotary.CONE_TOOLS:  # demi-largeur réelle : bord OpenCamLib à 1 mm
+                        cutter = rotary.make_cutter(tool)[0]
+                        self.assertAlmostEqual(rotary._edge_rise(cutter, reach * 0.999), -depth, delta=0.02)
+                        self.assertAlmostEqual(sim.ToolProfile.from_library_tool(tool)[0].reach(-depth), reach)
+                    w = max(8.0, 4.0 * reach + 2.0)
+                    drw = proj.doc.addObject("Part::Feature", "Drw")
+                    drw.Shape = Part.makePolygon([V(0, 10, 0), V(w, 10, 0), V(w, 10 + w, 0), V(0, 10 + w, 0),
+                                                  V(0, 10, 0)])
+                    proj.doc.recompute()
+                    ops = [rotary.add_operation(proj, kind, kind, asm, pre, base=[(drw, [])],
+                                                params={"depth": depth, "step_down": 0.5,
+                                                        "stepover": 0.4})[0]
+                           for kind in ("wrap_contour", "wrap_pocket")]
+                    ops.append(proj.add_wrapped_engraving("engrave", asm, pre, [(drw, [])], depth, 0.5)[0])
+                    for op in ops:
+                        self.assertTrue(list(op.Gcode), (ident, op.Label))
+                    rep = proj.material_check()
+                    self.assertEqual(rep["approximations"], [], ident)
+                    self.assertEqual(rep["rapid_hits"], 0, ident)
+                    self.assertGreater(rep["removed_volume"], 0.0, ident)
+                    self.assertTrue(np.isfinite(rep["removed_volume"]))
+                finally:
+                    proj.close()

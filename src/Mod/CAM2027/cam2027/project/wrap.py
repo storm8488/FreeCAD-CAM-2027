@@ -311,6 +311,10 @@ def engrave_reach(tool, depth):
     if tool.tool_type in ("vbit", "engrave", "chamfer") and angle and 0.0 < angle < 180.0:
         reach = (g.tip_diameter or 0.0) / 2.0 + abs(depth) * math.tan(math.radians(angle / 2.0))
         return min(radius, reach)
+    if tool.tool_type in ("taperedball", "taper"):  # forme réelle : boule / coin / méplat puis cône
+        from . import sim
+
+        return sim.ToolProfile.from_library_tool(tool)[0].reach(abs(depth))
     return radius
 
 

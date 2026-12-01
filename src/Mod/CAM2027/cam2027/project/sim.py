@@ -84,6 +84,23 @@ class ToolProfile(object):
             return cls("flat", g.diameter), None
         return cls("flat", g.diameter), Msg("tool type {t} simulated as a flat end mill", t=t)
 
+    def reach(self, h):
+        """Demi-largeur coupée par la fraise enfoncée de ``h`` mm (pointe à ``h`` sous la surface) : distance à
+        l'axe où le dessous de la fraise remonte à ``h``, bornée au rayon (dichotomie, le dessous monte avec la
+        distance)."""
+        np = _np()
+        r = self.radius
+        if float(self.lift(np.array([r]))[0]) <= h:
+            return r
+        a, b = 0.0, r
+        for _ in range(60):
+            m = (a + b) / 2.0
+            if float(self.lift(np.array([m]))[0]) <= h:
+                a = m
+            else:
+                b = m
+        return a
+
     def lift(self, d):
         """Hauteur du dessous de la fraise à la distance ``d`` (tableau numpy, d <= rayon)."""
         np = _np()
