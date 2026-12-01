@@ -80,7 +80,8 @@ class TestRotaryLinesClamped(unittest.TestCase):
         self.assertEqual(moves, self._moves()[0])
 
     def test_partial_zone_and_angles(self):
-        """Boîte décentrée vers +Z : seul le côté opposé (A 180°) dépasse la goujure ; la zone le dit."""
+        """Boîte décentrée vers +Z : seul le dessus (A 0°, face à 15 mm de l'axe, 10 mm sous le brut) reste dans la
+        goujure ; la zone laissée fait le reste du tour, autour de A 180° (face à 3 mm de l'axe)."""
         from cam2027.project import rotary
 
         model = _box_model(((-10.0, -5.0, -3.0), (10.0, 5.0, 15.0), 0.0))
@@ -91,7 +92,8 @@ class TestRotaryLinesClamped(unittest.TestCase):
         z = lim["zones"][0]
         self.assertLess(z["a0"], 180.0)
         self.assertGreater(z["a1"], 180.0)
-        self.assertLess(z["a1"] - z["a0"], 200.0)  # pas le dessus (face à 15 de l'axe : 10 mm sous le brut)
+        self.assertGreater(z["a0"], 10.0)  # pas le dessus
+        self.assertLess(z["a1"], 350.0)
         self.assertGreaterEqual(min(m[3] for m in _cuts(moves)), -15.0 - 1e-6)
 
     def test_roughing_step_down_capped(self):
@@ -188,7 +190,7 @@ class TestProjectOperations(unittest.TestCase):
         self.assertIn("cutting length", out["sheet_text"])
         self.assertIn(long_ball.name, out["sheet_text"])
         # goujure allongée dans la bibliothèque : recalcul sans borne (la mémoire des calculs ne la cache pas)
-        ball.geometry.flute_length = 25.0
+        proj.library.tool(ball.id).geometry.flute_length = 25.0
         _l, moves = rotary.generate(proj, op)
         self.assertLess(min(m[3] for m in _cuts(moves)), -19.5)
         rec = proj.registry[op.Name]
@@ -227,6 +229,7 @@ class TestProjectOperations(unittest.TestCase):
         C4.rotary_part(step)
         proj, lib = C4.rotary_project("E1 wrap", step)
         self.addCleanup(proj.close)
+        lib = proj.library  # celle du projet (le projet garde sa propre bibliothèque)
         flat = lib.search("3 mm flat end mill")[0]
         flat.geometry.flute_length = 8.0
         from cam2027.tools.model import ToolDefinition
