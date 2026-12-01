@@ -622,6 +622,10 @@ class Project(object):
         warnings = wrapmod.check_layout(wires, radius, wrapmod.stock_x_range(self.job), reach)
         rec["drawing_fp"] = wrapmod.drawing_fingerprint(self, rec)
         moves = wrapmod.flat_engrave_moves(wires, p["depth"], p["step_down"], p["safe_margin"])
+        rotary = _rotary()
+        zones, notes = rotary.keepout_zones(self.machine, wrapmod.stock_x_range(self.job), radius)
+        moves = rotary._clear_entry(moves, zones, radius, p["safe_margin"])
+        warnings += notes
         values = rec["values"]
         lines = wrapmod.wrap_moves(moves, radius, (cy, cz), sign, values["feed_mm_min"], values["plunge_feed_mm_min"],
                                    self.machine.rotary.max_feed_deg_min)

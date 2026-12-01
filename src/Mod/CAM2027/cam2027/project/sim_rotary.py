@@ -1239,7 +1239,7 @@ def _states(commands, start, a_deg, center, sign, index=None):
     return out, (pos, a)
 
 
-def operation_states(project, center, sign, skipped, approximations, index=False):
+def operation_states(project, center, sign, skipped, approximations, index=False, approach_check=None):
     """États machine des opérations du job, dans l'ordre (calcul fait) : ``(libellé, profil, états, numéros)`` par
     opération ; profil None = positionnement de A (rapides, aucune coupe). Les opérations non simulées vont dans
     ``skipped``, les fraises approchées dans ``approximations`` ; ``index`` : numéro de commande de chaque état
@@ -1270,7 +1270,7 @@ def operation_states(project, center, sign, skipped, approximations, index=False
         if not rec.get("tool_id"):
             skipped.append((obj.Label, Msg("unknown tool")))
             continue
-        _asm, tool, _holder = project.library.resolve_assembly(rec["assembly_id"])
+        asm, tool, holder = project.library.resolve_assembly(rec["assembly_id"])
         profile, note = sim.ToolProfile.from_library_tool(tool)
         if note:
             approximations.append((obj.Label, note))
@@ -1279,7 +1279,94 @@ def operation_states(project, center, sign, skipped, approximations, index=False
         if not wrapmod.is_wrap_op(obj) and rec.get("index_deg") not in (None, 0, 0.0):
             a_deg = rec["index_deg"] * sign  # opération indexée : A écrit par l'index qui la précède
         states, (pos, a_deg) = _states(commands, pos, a_deg, center, sign, numbers)
+        if approach_check is not None:
+            approach_check(obj, asm, tool, holder, states, numbers)
         yield obj.Label, profile, states, numbers
+
+
+def first_approach_collisions(project, stock, center, obj, asm, tool, holder, states, numbers):
+    """Check the entry through the first descent, before the cutter removes any stock.
+
+    Chuck/tailstock: use the same cutter-shape keepout check as generation. Bodies against
+    stock: conservative local remaining-radius envelope. The rest of the holder trajectory
+    is still reported as not_checked; this is deliberately not a full body simulation.
+    """
+    from . import rotary
+
+    if not states:
+        return []
+    prefix, cutting = [], False
+    for i, (rapid, point) in enumerate(states):
+        if cutting:
+            # the first descent ends at the first rapid or the first feed move that no longer goes down
+            # (a ramp turns A or moves X while descending: keep it down to its lowest point)
+            if rapid or point[2] >= prefix[-1][1][2] - 1e-8:
+                break
+        prefix.append((rapid, point))
+        cutting |= not rapid
+    cy, cz = center
+    moves = [("rapid" if rapid else "plunge", x, angle * stock.radius, h - stock.radius, dy)
+             for rapid, (x, dy, h, angle) in prefix]
+    from . import wrap as wrapmod
+    zones, _notes = rotary.keepout_zones(project.machine, wrapmod.stock_x_range(project.job), stock.radius)
+    events = []
+    point = prefix[-1][1]
+    at = (point[0], cy + point[1], cz + point[2])
+    number = numbers[len(prefix) - 1] if numbers else 0
+    bodies = rotary.tool_bodies(tool, asm, holder)
+    try:
+        cutter = rotary.make_cutter(tool)[0]
+    except UserError:
+        cutter = None  # unsupported cutter shapes: conservative cylinder
+    try:
+        rotary.check_keepout(moves, zones, stock.radius, tool.geometry.diameter / 2., bodies,
+                             cutter=cutter)
+    except UserError as exc:
+        events.append(("clamp", obj.Label, number, at, 0., exc.params.get("zone", "chuck"),
+                       "holder" if "holder" in exc.template else "cutter"))
+    np = _np()
+    surface = stock.surface()
+    silhouette = sim.Envelope.from_assembly(asm, tool, holder)
+    for above, _top, radius, role in silhouette.parts:
+        if role == "cutter":
+            continue
+        for i, (_rapid, (x, dy, h, angle)) in enumerate(prefix):
+            depth = _body_in_stock(np, stock, surface, x, dy, h + above, radius, angle)
+            if depth > 0.02:
+                events.append(("holder" if role == "holder" else "flute_length", obj.Label,
+                               numbers[i] if numbers else i, (x, cy + dy, cz + h), depth))
+                break
+    return events
+
+
+def _body_in_stock(np, stock, surface, x, dy, bottom, radius, phi):
+    """Depth (mm, <= 0: clear) of the remaining stock inside a vertical tool body: cylinder of ``radius`` about the
+    tool axis at ``x``, offset ``dy``, from ``bottom`` (distance above the A axis) upwards, the part turned by
+    ``phi``. Each (X, angle) cell is solid from the axis to its remaining radius; same angle convention as the
+    sweep (cell angle - phi, measured from the tool direction)."""
+    dx = stock.xs - x
+    rows = np.flatnonzero(np.abs(dx) < radius + stock.res_x / 2.)
+    if not len(rows):
+        return 0.0
+    gap = np.maximum(np.abs(dx[rows]) - stock.res_x / 2., 0.)  # nearest X of each cell to the tool axis
+    w = np.sqrt(np.maximum(radius * radius - gap * gap, 0.))[:, None]  # body half-width in Y over the cell
+    r = surface[rows]
+    d = np.mod(stock.ts[None, :] - phi + math.pi, 2. * math.pi) - math.pi
+    sd, cd = np.sin(d), np.cos(d)
+    # radial distances rho of the cell's ray inside the body: rho*cos(d) >= bottom, |rho*sin(d) - dy| <= w
+    if bottom > 0.:
+        lo = np.where(cd > 1e-12, bottom / np.where(cd > 1e-12, cd, 1.), np.inf)
+    else:
+        lo = np.zeros_like(cd)
+    small = np.abs(sd) < 1e-12
+    safe = np.where(small, 1., sd)
+    s1, s2 = (dy - w) / safe, (dy + w) / safe
+    band_lo = np.where(small, np.where(np.abs(dy) <= w, 0., np.inf), np.minimum(s1, s2))
+    band_hi = np.where(small, np.inf, np.maximum(s1, s2))
+    start = np.maximum(np.maximum(lo, band_lo), 0.)
+    end = np.minimum(r, band_hi)
+    depth = np.where(start < end, end - start, -np.inf)
+    return float(depth.max())
 
 
 def rotary_stock(project, resolution):
@@ -1307,8 +1394,13 @@ def material_check(project, resolution=None, tolerance=0.02):
     shapes = [o.Shape for o in project.job.Model.Group if getattr(o, "Shape", None) is not None]
     part, floor, inner = stock.part_intervals(shapes, (cy, cz))  # pièce avant le balayage
     stock.set_part(part, floor, inner)
-    simulated, skipped, approximations = [], [], []
-    for label, profile, states, _index in operation_states(project, (cy, cz), sign, skipped, approximations):
+    simulated, skipped, approximations, entry_events = [], [], [], []
+
+    def check_entry(obj, asm, tool, holder, states, numbers):
+        entry_events.extend(first_approach_collisions(project, stock, (cy, cz), obj, asm, tool, holder, states, numbers))
+
+    for label, profile, states, _index in operation_states(project, (cy, cz), sign, skipped, approximations,
+                                                          index=True, approach_check=check_entry):
         if profile is not None:
             stock.sweep_states(states, profile, tolerance)
             simulated.append(label)
@@ -1322,7 +1414,10 @@ def material_check(project, resolution=None, tolerance=0.02):
     rapid_hits = stock.rapid_hits + stock.buried_hits
     rapid_status = "collision" if rapid_hits else ("ok" if checked else "not_checked")
     report["collisions"] = {
-        "events": [], "flute_length": "not_checked", "holder": "not_checked", "clamps": "not_checked",
+        "events": entry_events,
+        "flute_length": "collision" if any(e[0] == "flute_length" for e in entry_events) else "not_checked",
+        "holder": "collision" if any(e[0] == "holder" for e in entry_events) else "not_checked",
+        "clamps": "collision" if any(e[0] == "clamp" for e in entry_events) else "not_checked",
         "rapids": rapid_status, "no_holder": [], "clamps_defined": [], "not_run": [label for label, _r in skipped],
     }
     report.update(removed_volume=stock.removed_volume(), rapid_hits=rapid_hits, buried_rapid_hits=stock.buried_hits,

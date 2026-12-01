@@ -1563,6 +1563,10 @@ def generate(project, op):
         raise UserError("unknown rotary operation {kind}", kind=kind)
     if not moves:
         raise UserError("{op}: no toolpath (nothing to cut)", op=op.Label)
+    if kind not in KINDS4:
+        zones, notes = keepout_zones(project.machine, wrapmod.stock_x_range(project.job), radius)
+        moves = _clear_entry(moves, zones, radius, safe)
+        warnings += notes
     # 4 axes : surcharges d'avance propres à l'opération comprises
     values = project.effective_values(rec) if kind in KINDS4 else rec["values"]
     max_a_rate = project.machine.rotary.max_feed_deg_min

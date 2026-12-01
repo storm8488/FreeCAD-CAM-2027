@@ -359,7 +359,10 @@ def rotation_height(project, base):
     if sheet is not None and hasattr(sheet, "ClearanceHeightOffset"):
         offset = float(sheet.ClearanceHeightOffset.getValueAs("mm"))
     clearance = float(base.ClearanceHeight.getValueAs("mm")) if hasattr(base, "ClearanceHeight") else 0.0
-    return max(clearance, cz + stock_swept_radius(job, cy, cz) + offset)
+    radius = stock_swept_radius(job, cy, cz)
+    if project.machine.rotary.chuck_diameter_mm:
+        radius = max(radius, float(project.machine.rotary.chuck_diameter_mm) / 2.)
+    return max(clearance, cz + radius + offset)
 
 
 def refresh(project):
