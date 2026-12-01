@@ -2244,6 +2244,7 @@
   "Round stock R {r} mm. Radial pass, then the tilted rest pass where X, Y, Z and A move together (G93). Starting from the roughing, the tool only cuts the material it left.": "Brut rond R {r} mm. Passe radiale, puis reprise inclinée où X, Y, Z et A bougent ensemble (G93). En partant de l'ébauche, la fraise ne coupe que la matière qu'elle a laissée.",
   "Wrapped contour or pocket of an unrolled drawing, rotary 3D finishing, or 4-axis roughing and finishing of the part (X, Y, Z and A move together): continuous 4th axis, G93": "Contour ou poche enroulés d'un dessin déroulé, finition 3D rotative, ou ébauche et finition 4 axes de la pièce (X, Y, Z et A bougent ensemble) : 4e axe continu, G93",
   "{name} (not before this operation)": "{name} (pas avant cette opération)",
+  "4-axis operation {op} was computed for another model, A axis, stock, tool holder or roughing: recompute it": "L'opération 4 axes {op} a été calculée pour un autre modèle, axe A, brut, porte-outil ou ébauche : recalculez-la",
   "cannot convert rotary feed to G94: use absolute millimetre linear moves with a known start and an F word": "Conversion de l'avance rotative en G94 impossible : utilisez des mouvements linéaires absolus en millimètres, avec une position initiale connue et un mot F",
   "rotary G94 feed rounds to zero: increase post precision": "L'avance rotative G94 est arrondie à zéro : augmentez la précision du postprocesseur"
 }

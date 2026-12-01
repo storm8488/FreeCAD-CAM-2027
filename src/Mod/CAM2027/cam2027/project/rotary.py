@@ -1593,6 +1593,8 @@ def generate(project, op):
     wrapmod.store_layout_warnings(rec, warnings)
     rec["warnings"] += generated
     rec["generated_warnings"] = generated
+    if kind == "rotary3d":
+        rec["fp4"] = _fingerprint4(project, rec)
     project._save_registry(reg)
     project.doc.recompute()
     return lines, moves
@@ -1716,6 +1718,53 @@ def check_bodies_clear(moves, bodies, stock_radius, top=0.0):
 GEN4 = 2
 
 
+_MODEL_FP_MEMO = {}
+
+
+def _model_fingerprint(project):
+    """Persistent model geometry, ignoring display meshes and OCC check flags.
+
+    FCStd round trips change tiny numerical residues and the BREP checked flag. Normalize
+    numbers to 1e-9 mm so reopening does not invalidate paths; all surfaces, curves, topology
+    and placements remain part of the digest (a bounding box would miss local relief edits).
+    """
+    import hashlib
+    import re
+
+    out = []
+    for obj in project.job.Model.Group:
+        shape = getattr(obj, "Shape", None)
+        if shape is None:
+            continue
+        # The memo keeps the shape alive: an OCC hashCode alone can be reused by a new shape allocated at the
+        # freed address after a model edit, which would return the old digest (edit missed).
+        key = (getattr(project.doc, "Uid", project.doc.Name), obj.Name)
+        held = _MODEL_FP_MEMO.get(key)
+        hit = held[2] if held is not None and held[0].isSame(shape) and held[1] == repr(shape.Placement) else None
+        if hit is None:
+            from .sim import _mesh_source
+            mesh = _mesh_source(shape)
+            if mesh is not None:
+                # Imported triangle surfaces: hash their exact triangles without serializing
+                # hundreds of MB of BREP (the figurine has 578,258 faces).
+                np = _np()
+                points, facets = mesh
+                digest = hashlib.sha256(np.round(points, 9).astype("<f8").tobytes())
+                digest.update(np.asarray(facets, dtype="<i8").tobytes())
+                hit = digest.hexdigest()
+            else:
+                brep = shape.cleaned().exportBrepToString()
+                brep = re.sub(r"(?m)^[01]{7}\s*$", "", brep)
+                brep = re.sub(r"(?<!\S)[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?(?!\S)",
+                              lambda m: "%.9f" % (round(float(m.group()), 9) + 0.), brep)
+                hit = hashlib.sha256(brep.encode("utf-8")).hexdigest()
+            if len(_MODEL_FP_MEMO) >= 32:
+                _MODEL_FP_MEMO.clear()
+            _MODEL_FP_MEMO[key] = (shape, repr(shape.Placement), hit)
+        out.append((obj.Name, hit))
+    return out
+
+
 def _fingerprint4(project, rec):
     """Empreinte de ce dont dépend un parcours 4 axes hors de ses réglages : profil de l'axe A, brut, assemblage
     (sortie d'outil, porte-outil) et, pour une finition, l'ébauche dont elle part (réglages, outil, empreinte)."""
@@ -1736,7 +1785,10 @@ def _fingerprint4(project, rec):
         height = getattr(st, "Height", 0.0)
         stock = [round(float(v), 6) for v in (wrapmod.radius_of_stock(project.job), getattr(height, "Value", height),
                                               pl.Base.x, pl.Base.y, pl.Base.z) + tuple(pl.Rotation.Q)]
-        data = [GEN4, project.machine.rotary.to_dict(), stock, one(rec)]
+        # Exact geometry, including local relief edits that leave the bounding box unchanged.
+        # Use the persistent BREP digest, not OCC hashCode (different after reopening a project).
+        model = _model_fingerprint(project)
+        data = [GEN4, project.machine.rotary.to_dict(), stock, one(rec), model]
         name = (rec.get("params") or {}).get("from_rough")
         rrec = project.registry.get(name) if name else None
         if rrec is not None:
@@ -1758,10 +1810,10 @@ def export_issues(project):
     reg = project.registry
     for op in project.job.Operations.Group:
         rec = reg.get(op.Name)
-        if not rec or rec.get("kind") not in KINDS4 or not _is_active(op):
+        if not rec or rec.get("kind") not in (*KINDS4, "rotary3d") or not _is_active(op):
             continue
         if rec.get("fp4") != _fingerprint4(project, rec):
-            out.append(("error", Msg("4-axis operation {op} was computed for another A axis, stock, tool holder or roughing: recompute it",  # noqa: E501
+            out.append(("error", Msg("4-axis operation {op} was computed for another model, A axis, stock, tool holder or roughing: recompute it",  # noqa: E501
                                      op=op.Label)))
             continue
         p = rec.get("params") or {}
@@ -1775,7 +1827,7 @@ def export_issues(project):
 def is_stale4(project, rec):
     """Opération 4 axes calculée avec un autre axe A, un autre brut, un autre porte-outil ou une autre ébauche que
     ceux du projet (« à recalculer » dans la liste des opérations ; l'export la refuse)."""
-    return rec.get("kind") in KINDS4 and rec.get("fp4") != _fingerprint4(project, rec)
+    return rec.get("kind") in (*KINDS4, "rotary3d") and rec.get("fp4") != _fingerprint4(project, rec)
 
 
 def json_key(params):
