@@ -48,6 +48,8 @@ CONE_TOOLS = ("vbit", "engrave", "chamfer", "taperedball", "taper")
 DEFLECTION = 0.01
 #: longueur maximale d'un morceau de passe de paroi radiale (le contact est recalculé à chaque point, mm)
 WALL_STEP = 0.5
+#: passes au plus du contour et de la poche enroulés (100 mm de profondeur par passes de 0,01 mm)
+MAX_LEVELS = 10000
 
 
 def _np():
@@ -58,13 +60,21 @@ def _np():
 
 def levels(start, depth, step_down):
     """Profondeurs des passes de ``start`` (0 = surface) à ``depth`` (< start)."""
-    if depth >= start - 1e-9:
+    if not (depth < start - 1e-9) or not math.isfinite(depth) or not math.isfinite(start):  # NaN, infini compris
         raise UserError("wrapped machining: the depth must be below the start (negative, under the surface)")
-    if step_down <= 0:
+    if not (step_down > 0):
         raise UserError("wrapped machining: the step down must be positive")
+    if not math.isfinite((start - depth) / step_down):  # pas infime (1e-320) : nombre de passes infini
+        raise UserError("wrapped machining: the passes do not go down with this step down at these depths: check the start and the depth, or raise the step down")  # noqa: E501
+    if (start - depth) / step_down > MAX_LEVELS:  # départ démesuré : un million de passes, calcul sans fin
+        raise UserError("wrapped machining: {n:.0f} passes from the start to the depth (at most {m}): check the start and the depth, or raise the step down",  # noqa: E501
+                        n=math.ceil((start - depth) / step_down), m=MAX_LEVELS)
     out, z = [], start
     while z > depth + 1e-9:
-        z = max(depth, z - step_down)
+        nz = max(depth, z - step_down)
+        if not nz < z or len(out) >= MAX_LEVELS:  # z - pas == z en flottants (profondeurs démesurées)
+            raise UserError("wrapped machining: the passes do not go down with this step down at these depths: check the start and the depth, or raise the step down")  # noqa: E501
+        z = nz
         out.append(z)
     return out
 
@@ -101,7 +111,29 @@ def _offset_wires(shape, distance):
         return []
     if off.isNull():
         return []
-    return list(off.Wires)
+    return [_canonical_start(w) for w in off.Wires]
+
+
+def _canonical_start(wire):
+    """Fil fermé recommencé à l'arête dont le départ a le plus petit (Y, X) : OpenCascade fait commencer le
+    décalage d'un contour mis à l'échelle (cercle -> ellipse) sur l'un de ses points de quadrant selon les adresses
+    mémoire, et le même projet donnait un G-code différent à chaque calcul. Mêmes arêtes, même sens."""
+    import Part
+
+    if not wire.isClosed():
+        return wire
+    edges = wire.OrderedEdges
+    if len(edges) < 2:
+        return wire
+    i = _start_index([(round(p.y, 6), round(p.x, 6)) for p in (e.firstVertex(True).Point for e in edges)])
+    return wire if i == 0 else Part.Wire(edges[i:] + edges[:i])
+
+
+def _start_index(keys):
+    """Indice de départ : plus petite clé ; à égalité (contour qui repasse par son point le plus bas), la suite des
+    départs qui viennent ensuite départage, quelle que soit l'arête par laquelle le fil commence."""
+    low = min(keys)
+    return min((i for i, k in enumerate(keys) if k == low), key=lambda i: keys[i:] + keys[:i])
 
 
 def _polyline(wire, ky_back):
@@ -1509,6 +1541,9 @@ def generate(project, op):
     rec = reg[op.Name]
     kind = rec["kind"]
     p = dict(defaults(kind), **rec["params"])
+    for key, value in sorted(p.items()):  # NaN passait les contrôles « <= 0 » (poche enroulée : calcul sans fin)
+        if isinstance(value, float) and not math.isfinite(value):
+            raise UserError("{op}: the setting {name} is not a number (NaN or infinite)", op=op.Label, name=key)
     cy, cz, sign = check_machine(project.machine)
     radius = wrapmod.radius_of_stock(project.job)
     wrapmod.check_stock_axis(project.job, (cy, cz))
@@ -1713,6 +1748,7 @@ def _compute4(project, op, rec, center, radius, zones):
     del model
     for k in ("grid", "across"):  # tableaux, infini : ni dans le registre (JSON) ni utiles après le calcul
         info.pop(k, None)
+    moves = _lift_rapids(moves, zones, radius, safe, max([tool_r] + [rb for rb, _a in bodies]))
     moves = _clear_entry(moves, zones, radius, safe)
     check_keepout(moves, zones, radius, tool_r, bodies, cutter=cutter)
     check_bodies_clear(moves, bodies, radius, top)
@@ -1721,6 +1757,20 @@ def _compute4(project, op, rec, center, radius, zones):
         while len(_MEMO) > MEMO_MAX:
             _MEMO.pop(next(iter(_MEMO)))
     return moves, info, None, stock
+
+
+def _lift_rapids(moves, zones, radius, safe, reach):
+    """Remontées au-dessus des zones interdites : quand la fraise (ou un corps, rayon ``reach``) passe à portée d'une
+    zone en X, les rapides faits à la hauteur de sécurité ``safe`` montent au rayon de la zone + ``KEEPOUT_MARGIN``
+    (comme ``_clear_entry``). Les coupes, elles, contournent déjà la zone (obstacle du calcul). Tous ces rapides
+    montent ensemble : un rapide entre deux hauteurs différentes descendrait en biais au-dessus de la zone."""
+    near = [r + KEEPOUT_MARGIN - radius for x0, x1, r, _n in zones
+            if any(x0 - KEEPOUT_MARGIN - reach < m[1] < x1 + KEEPOUT_MARGIN + reach for m in moves)]
+    clear = max(near, default=safe)
+    if clear <= safe:
+        return moves
+    return [(m[0], m[1], m[2], clear) + tuple(m[4:]) if m[0] == "rapid" and abs(m[3] - safe) < 1e-9 else m
+            for m in moves]
 
 
 def _clear_entry(moves, zones, radius, safe):

@@ -97,6 +97,12 @@ def shape_parameters(tool):
             p["TaperAngle"] = _deg(2.0 * half)
             p["TaperDiameter"] = _mm(top)
             p["Diameter"] = _mm(ball)
+    if tool.tool_type in ("ballend", "taperedball"):
+        # l'esquisse FreeCAD de la boule exige une partie coupante plus haute que le rayon de la boule (boule Ø6,
+        # 3 mm de coupe : esquisse invalide, document bloqué, parcours vide à l'export). Forme affichée seulement :
+        # les calculs de Fraiz gardent la longueur de coupe de la bibliothèque.
+        r = (g.corner_radius or g.diameter / 2.0) if tool.tool_type == "taperedball" else g.diameter / 2.0
+        p["CuttingEdgeHeight"] = _mm(max(g.flute_length, min(1.05 * r + 0.01, g.overall_length)))
     return shape, p, warnings
 
 
