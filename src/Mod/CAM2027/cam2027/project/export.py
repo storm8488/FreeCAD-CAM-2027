@@ -406,9 +406,92 @@ def shorten_a_rapids(gcode, limits):
 
 
 def shorten_sections(sections, machine, job):
-    """``shorten_a_rapids`` sur chaque section du postprocesseur (chaque fichier part d'un angle A inconnu)."""
+    """Finalize A rapids and the selected rotary feed mode after post rounding."""
     limits = a_turn_limits(machine, job)
-    return [(name, shorten_a_rapids(gcode, limits)) for name, gcode in sections]
+    out = []
+    for name, gcode in sections:
+        gcode = shorten_a_rapids(gcode, limits)
+        if machine.rotary.present and machine.feed_mode_rotary == "G94":
+            gcode = mixed_rotary_feed(gcode)
+        out.append((name, gcode))
+    return out
+
+
+def mixed_rotary_feed(gcode):
+    """Convert generated G93 linear blocks to Grbl_ESP32's mixed mm/degree G94 vector.
+
+    The generator already computes time from surface travel at the cutting radius, including
+    Y offsets and the A speed limit. Keep that time: F94 = F93 * norm(delta X,Y,Z,A).
+    Work on the post's rounded coordinates, never modulo A, and round F down. Unsupported
+    coordinate changes fail closed rather than converting with an invented starting position.
+    """
+    pos = dict.fromkeys("XYZA")
+    inverse, relative, inch, motion = False, False, False, None
+    # Grbl forgets F when leaving G93; once G93 is rewritten as G94 the controller would silently reuse the last
+    # mixed F, so a feed move before the next F word is refused here, as Grbl refuses it after a real G93.
+    feed_defined, last_f = True, None
+    out = []
+    for raw in gcode.splitlines(True):
+        code = _COMMENT.sub("", raw).split(";")[0]  # "(a; b)" is a comment, not the start of one
+        words = [(k.upper(), float(v)) for k, v in _WORD.findall(code)]
+        values = dict(words)
+        gs = [v for k, v in words if k == "G"]
+        was_inverse = inverse
+        for g in gs:
+            if g in (0, 1, 2, 3):
+                motion = g
+            elif g in (93, 94):
+                inverse = g == 93
+            elif g in (90, 91):
+                relative = g == 91
+            elif g in (20, 21):
+                inch = g == 20
+        if was_inverse and not inverse:
+            feed_defined = False
+        if "F" in values:
+            feed_defined = True
+        barrier = any(str(int(g)) in _NOT_POSITION_G or 38 <= g < 39 or 54 <= g <= 59 for g in gs)
+        axes = [k for k in pos if k in values]
+        if inverse and "F" in values and not (axes and motion != 0):
+            raise UserError("cannot convert rotary feed to G94: use absolute millimetre linear moves with a known start and an F word")
+        if not inverse and axes and motion in (1, 2, 3) and not feed_defined:
+            raise UserError("cannot convert rotary feed to G94: use absolute millimetre linear moves with a known start and an F word")
+        if inverse and axes and motion != 0:
+            if barrier or relative or inch or motion != 1 or values.get("F", 0.) <= 0 or any(
+                    pos[k] is None for k in axes):
+                raise UserError("cannot convert rotary feed to G94: use absolute millimetre linear moves with a known start and an F word")
+            distance = math.sqrt(sum((values[k] - pos[k]) ** 2 for k in axes))
+            if distance < 1e-12:
+                # duplicate point after rounding: nothing moves, but keep the block for its modal words (G1...)
+                # with the feed already in force rather than an inverse-time value read as mm/min
+                f = last_f or values["F"]
+            else:
+                f = math.floor(distance * values["F"] * 10000.) / 10000.
+            if f <= 0:
+                raise UserError("rotary G94 feed rounds to zero: increase post precision")
+            last_f = f
+            # Only replace executable words; comments must remain untouched.
+            raw = _rewrite_code_words(raw, {"F": "F%.4f" % f})
+        if 93 in gs:
+            raw = _rewrite_code_words(raw, {"G93": "G94"})
+        out.append(raw)
+        if barrier or relative or inch:
+            pos = dict.fromkeys("XYZA")
+        else:
+            for k in axes:
+                pos[k] = values[k]
+    return "".join(out)
+
+
+def _rewrite_code_words(line, replacements):
+    parts = re.split(r"(\([^)]*\)|;[^\r\n]*)", line)
+    for i in range(0, len(parts), 2):
+        def replace(m):
+            letter, value = m.group(1).upper(), float(m.group(2))
+            key = letter + "%g" % value if letter == "G" else letter
+            return replacements.get(key, m.group(0))
+        parts[i] = _WORD.sub(replace, parts[i])
+    return "".join(parts)
 
 
 def write_gcode(sections, path):
@@ -586,6 +669,7 @@ def analyze_gcode(text):
                     if "Z" in values and all(a not in values or abs(values[a] - pos[a]) < 1e-6 for a in "XY") and (
                             "A" not in values or (a_current is not None and abs(values["A"] - a_current) < 1e-6)):
                         max_feed_z_g93 = max(max_feed_z_g93, abs(values["Z"] - pos["Z"]) * values["F"])
+        mixed_feed = None
         if "A" in values:
             a_value = values["A"]
             if cutting:
@@ -597,6 +681,15 @@ def analyze_gcode(text):
                         max_a_rate = max(max_a_rate, abs(a_value - a_current) * values["F"])
                 else:
                     a_feed_lines += 1
+                    if a_current is not None and not relative and not not_position and all(
+                            pos[k] is not None for k in "XYZ" if k in values):
+                        da = abs(a_value - a_current)
+                        linear = math.sqrt(sum((values[k] - pos[k]) ** 2 for k in "XYZ" if k in values))
+                        length = math.hypot(linear, da)
+                        f = values.get("F", feed) or 0.
+                        if da > 1e-9 and length > 0:
+                            mixed_feed = f * linear / length
+                            max_a_rate = max(max_a_rate, f * da / length)
             else:
                 a_positions.append(a_value)
             a_current = a_value
@@ -632,13 +725,15 @@ def analyze_gcode(text):
             elif v > span[1]:
                 bbox[letter] = (span[0], v)
         if fs and not inverse_time:  # en G93, F n'est pas une vitesse en mm/min
-            max_feed = max(max_feed, max(fs))
+            max_feed = max(max_feed, max(fs) if mixed_feed is None else mixed_feed)
             feed = fs[-1]
+        elif mixed_feed is not None:
+            max_feed = max(max_feed, mixed_feed)
         if motion == "G1" and "Z" in values and feed and not inverse_time and not relative and not not_position \
                 and (pos["Z"] is None or abs(values["Z"] - pos["Z"]) >= 1e-6) and all(
 a not in values or (pos[a] is not None and abs(values[a] - pos[a]) < 1e-6) for a in "XY"):
             # plongée : X et Y absents ou répétés (le post grbl écrit « G1 X82.121 Y62.121 Z6 F600 »)
-            max_feed_z = max(max_feed_z, feed)
+            max_feed_z = max(max_feed_z, feed if mixed_feed is None else mixed_feed)
         del fs[:]
         for axis in "XYZ":
             if axis not in values:
@@ -855,13 +950,13 @@ def _verify_rotary(analysis, machine):
     issues = []
     if rot.about != "X":
         issues.append(("error", Msg("rotary axis declared about {a}: only A about X is supported", a=rot.about)))
-    if analysis.get("a_feed_lines"):
+    if analysis.get("a_feed_lines") and machine.feed_mode_rotary != "G94":
         issues.append(("error", Msg("A changes during {n} cutting move(s) outside inverse-time mode (G93): the feed of a simultaneous X/Z/A move is ambiguous",
                                     n=analysis["a_feed_lines"])))
     if analysis.get("max_a_step", 0.0) > MAX_A_STEP_DEG:
         issues.append(("error", Msg("A jumps by {d:.1f} deg in a single cutting move: the part would spin during the cut",
                                     d=analysis["max_a_step"])))
-    if analysis.get("a_wrap_lines"):
+    if analysis.get("a_wrap_lines") or analysis.get("a_feed_lines"):
         if rot.max_feed_deg_min is None:
             issues.append(("unverifiable", Msg("A axis max feed unknown: rotation up to {r:.0f} deg/min not checked",
                                                r=analysis["max_a_rate"])))
@@ -990,6 +1085,8 @@ def rotary_setup_lines(machine, analysis):
         "left_hand": "left-hand rule about +X (A = -angle)"}.get(rot.positive_direction, "not set in the machine profile"))
     if analysis.get("a_wrap_lines"):
         lines.append("- Feed mode: moves with A in inverse time (G93), back to G94 afterwards")
+    elif analysis.get("a_feed_lines"):
+        lines.append("- Feed mode: G94 mixed X/Y/Z mm + A degrees; F corrected to preserve surface travel time")
     else:
         lines.append("- Feed mode: A positioned by rapid moves only (indexed 3+1)")
     lo, hi = analysis["bbox"].get("A", (0.0, 0.0))
