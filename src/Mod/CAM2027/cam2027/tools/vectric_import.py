@@ -18,7 +18,7 @@ type  fraise Vectric           géométrie -> outil Fraiz
 5     conique à bout rond      ``diameter`` (en haut du cône), ``included_angle`` (angle **inclus** du cône :
                                « 5,4° » par côté = 10,8), ``tip_radius`` (rayon de la boule) -> ``taperedball``
 6     foret (Drill)            ``diameter``, ``included_angle`` -> ``drill``
-9     traçage diamant (Drag)   ``diameter``, ``included_angle`` -> ``vbit`` (pointe en V ; ne tourne pas)
+9     traçage diamant (Drag)   pointe fixe qui ne tourne pas : non importée (raison dans le rapport)
 ====  =======================  =============================================================================
 
 Les angles stockés sont des angles inclus (base réelle : conique « R0,5 5,4° » -> ``included_angle`` = 10,8).
@@ -127,17 +127,17 @@ def geometry_of(raw):
         kind, g = "ballend", {"diameter": d}
     elif t == 1:
         kind, g = "endmill", {"diameter": d}
-    elif t == 2:
-        kind, g = "bullnose", {"diameter": d, "corner_radius": min(tip_r, d / 2.0)}
-    elif t in (3, 4, 6, 9):
+    elif t == 2:  # rayon nul : fraise plate (une torique de rayon 0 n'a pas de fraise OpenCamLib)
+        kind, g = ("bullnose", {"diameter": d, "corner_radius": min(tip_r, d / 2.0)}) if tip_r > 0 else             ("endmill", {"diameter": d})
+    elif t == 9:  # pointe fixe : aucune opération de fraisage (broche en rotation) ne doit la proposer
+        raise ValueError("diamond drag tool (does not spin): not a milling cutter")
+    elif t in (3, 4, 6):
         if not angle or not 0 < angle < 180:
             raise ValueError("included angle missing")
-        kind = {3: "vbit", 4: "engrave", 6: "drill", 9: "vbit"}[t]
+        kind = {3: "vbit", 4: "engrave", 6: "drill"}[t]
         g = {"diameter": d, "tip_included_angle_deg": angle}
         if t == 4:
             g["tip_diameter"] = min(flat, d)
-        if t == 9:
-            notes.append("diamond drag tool imported as a V-bit (V point; it does not spin)")
         cone = (d - g.get("tip_diameter", 0.0)) / 2.0 / math.tan(math.radians(angle / 2.0))
         flute = flute or (math.ceil(cone * 10.0) / 10.0 if t != 6 else 3.0 * d)
     elif t == 5:

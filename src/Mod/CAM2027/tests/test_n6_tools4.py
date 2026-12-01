@@ -4,7 +4,8 @@
 dans les parcours 4 axes : décodage des types Vectric, import en lecture seule, même forme de fraise dans le calcul
 (OpenCamLib) et dans la simulation / le contrôle (``sim.ToolProfile``), puis matrice parcours × fraises.
 
-Matrice rapide : une fraise par type Vectric et chaque style ajouté. Matrice complète (21 fraises Aspire + styles) :
+Matrice rapide : une fraise par type Vectric et chaque style ajouté. Matrice complète (20 fraises Aspire + styles ;
+le traçage diamant, 21e géométrie, ne tourne pas) :
 ``CAM2027_N6_LONG=1``."""
 
 import json
@@ -31,7 +32,7 @@ def aspire_rows():
 def aspire_tools():
     from cam2027.tools.vectric_import import vectric_tool
 
-    return [(r["id"], vectric_tool(r)) for r in aspire_rows()]
+    return [(r["id"], vectric_tool(r)) for r in aspire_rows() if r["tool_type"] != 9]  # 9 : traçage, non importé
 
 
 def extra_tools():
@@ -58,15 +59,18 @@ def extra_tools():
 
 
 class TestVectricDecode(unittest.TestCase):
-    """Décodage des 21 fraises de la base Aspire réelle (géométrie seule, fixture)."""
+    """Décodage des 21 géométries de la base Aspire réelle (géométrie seule, fixture)."""
 
     def test_all_21_decoded(self):
+        """21 géométries : 20 fraises (8 droites, 5 boules, 4 coniques à bout rond, 3 gravures) et un traçage
+        diamant (type 9, pointe fixe : refusé avec sa raison)."""
         from collections import Counter
 
+        self.assertEqual(len(aspire_rows()), 21)
         tools = aspire_tools()
-        self.assertEqual(len(tools), 21)
+        self.assertEqual(len(tools), 20)
         self.assertEqual(Counter(t.tool_type for _i, t in tools),
-                         Counter({"endmill": 8, "ballend": 5, "taperedball": 4, "engrave": 3, "vbit": 1}))
+                         Counter({"endmill": 8, "ballend": 5, "taperedball": 4, "engrave": 3}))
         for _i, t in tools:
             g = t.geometry
             self.assertGreater(g.flute_length, 0)
@@ -93,7 +97,7 @@ class TestVectricDecode(unittest.TestCase):
         self.assertAlmostEqual(half, 5.4)
 
     def test_engraving_and_drag(self):
-        """Type 4 (gravure) : V à méplat (angle inclus, ``flat_diameter``) ; type 9 (traçage diamant) : pointe V."""
+        """Type 4 (gravure) : V à méplat (angle inclus, ``flat_diameter``) ; type 9 (traçage diamant) : refusé."""
         from cam2027.tools.vectric_import import vectric_tool, geometry_of
 
         rows = aspire_rows()
@@ -105,9 +109,8 @@ class TestVectricDecode(unittest.TestCase):
             cone = (t.geometry.diameter - 0.1) / 2.0 / math.tan(math.radians(t.geometry.tip_included_angle_deg / 2))
             self.assertGreaterEqual(t.geometry.flute_length, cone - 1e-9)
         drag = [r for r in rows if r["tool_type"] == 9][0]
-        kind, g, notes = geometry_of(drag)
-        self.assertEqual((kind, g["tip_included_angle_deg"]), ("vbit", 90.0))
-        self.assertTrue(notes)
+        with self.assertRaises(ValueError):
+            geometry_of(drag)
 
     def test_unknown_type_and_inches(self):
         from cam2027.tools.vectric_import import geometry_of
@@ -124,8 +127,8 @@ class TestVectricDecode(unittest.TestCase):
 @unittest.skipUnless(os.path.exists(VTDB), "Vectric Aspire tool database not installed")
 class TestVectricImport(unittest.TestCase):
     def test_import_read_only_and_idempotent(self):
-        """Import de la vraie base : 21 fraises, chacune utilisable (préréglage, assemblage) ; base intacte ;
-        un second import n'ajoute rien."""
+        """Import de la vraie base : 20 fraises, chacune utilisable (préréglage, assemblage), le traçage diamant
+        écarté avec sa raison ; base intacte ; un second import n'ajoute rien."""
         import hashlib
 
         from cam2027.tools.library import ToolLibrary
@@ -138,12 +141,13 @@ class TestVectricImport(unittest.TestCase):
         before = digest()
         lib = ToolLibrary("aspire")
         rep = import_vectric_library(VTDB, lib)
-        self.assertEqual(len(rep.imported), 21, rep.to_text())
+        self.assertEqual(len(rep.imported), 20, rep.to_text())
+        self.assertEqual([why for _n, why in rep.skipped], ["diamond drag tool (does not spin): not a milling cutter"])
         for t in lib.tools.values():
             self.assertTrue(t.presets and lib.assemblies_for_tool(t.id), t.name)
         rep2 = import_vectric_library(VTDB, lib)
         self.assertEqual(len(rep2.imported), 0)
-        self.assertEqual(len(lib.tools), 21)
+        self.assertEqual(len(lib.tools), 20)
         self.assertEqual(digest(), before)
 
 
@@ -327,7 +331,7 @@ def _qt_app():
 class TestVectricImportMenu(unittest.TestCase):
     def test_library_menu_imports_aspire_tools(self):
         """Bibliothèque d'outils > Bibliothèque... > « Importer les fraises Aspire / VCarve... » : fichier choisi,
-        21 fraises ajoutées à la bibliothèque (temporaire, jamais enregistrée), rapport affiché."""
+        20 fraises ajoutées à la bibliothèque (temporaire, jamais enregistrée), rapport affiché."""
         if _qt_app() is None:
             self.skipTest("Qt offscreen unavailable")
         from unittest import mock
@@ -349,6 +353,36 @@ class TestVectricImportMenu(unittest.TestCase):
         with mock.patch.object(panels.QtWidgets.QFileDialog, "getOpenFileName", return_value=(VTDB, "")), \
                 mock.patch.object(panels, "exec_dialog", side_effect=lambda box: shown.append(box.text())):
             p.import_vectric()
-        self.assertEqual(len(p.lib.tools) - before, 21)
+        self.assertEqual(len(p.lib.tools) - before, 20)
         self.assertEqual(len(shown), 1)
-        self.assertIn("21", shown[0])
+        self.assertIn("20", shown[0])
+
+
+class TestReviewFixes(unittest.TestCase):
+    """Relecture indépendante du lot B (sous-agent Claude), chaque point reproduit avant correction."""
+
+    def test_taper_without_shank_keeps_its_cone(self):
+        """Fraise conique sans diamètre de queue saisi (queue = diamètre du bout par défaut) : le cône restait
+        coupé au diamètre du bout (cylindre de 3 mm au lieu de 4,75 mm à 10 mm) : entaille de 0,87 mm sur une paroi."""
+        from cam2027.project import rotary, sim
+        from cam2027.tools.model import ToolDefinition, ToolGeometry as G
+
+        for kind, extra in (("taper", {"taper_tip": "flat"}), ("taperedball", {})):
+            g = G(diameter=3.0, taper_half_angle_deg=5.0, flute_length=20.0, overall_length=50.0, **extra)
+            tool = ToolDefinition("T", kind, g)
+            spec, radius = rotary.cutter_spec(tool)
+            self.assertGreater(radius, 1.5 + 20.0 * math.tan(math.radians(5.0)) - 0.2, (kind, spec))
+            profile = sim.ToolProfile.from_library_tool(tool)[0]
+            self.assertAlmostEqual(profile.radius, radius, places=6)
+            if kind == "taper":
+                self.assertAlmostEqual(profile.reach(10.0), 1.5 + 10.0 * math.tan(math.radians(5.0)), places=4)
+
+    def test_vectric_drag_tool_not_imported_and_radiused_without_radius(self):
+        """Traçage diamant (type 9) : ne tourne pas, aucune opération de fraisage ne doit le proposer (écarté de
+        l'import, raison dans le rapport) ; « torique » sans rayon (type 2, rayon 0) : fraise plate."""
+        from cam2027.tools.vectric_import import geometry_of
+
+        with self.assertRaises(ValueError):
+            geometry_of({"tool_type": 9, "units": 0, "diameter": 3.0, "included_angle": 90.0})
+        kind, g, _n = geometry_of({"tool_type": 2, "units": 0, "diameter": 6.0, "tip_radius": 0.0})
+        self.assertEqual(kind, "endmill")
