@@ -126,6 +126,40 @@ class TestNonFiniteSettings(unittest.TestCase):
         self.assertEqual(self.proj.registry, {})
 
 
+class TestWrapDeterministic(unittest.TestCase):
+    """Constat du lot C : poche et contour enroulés (parois radiales) donnaient un G-code différent à chaque calcul
+    du même projet. Le décalage OpenCascade d'un contour mis à l'échelle (cercle -> ellipse) commence sur l'un de
+    ses points de quadrant selon les adresses mémoire. Même G-code attendu à chaque calcul."""
+
+    def test_same_gcode(self):
+        import hashlib
+
+        import Part
+
+        from cam2027.project import rotary
+        from tests.test_n6_matrix4 import _drawing, _project
+
+        V = FreeCAD.Vector
+        proj = _project("N6 determinism", part="cylinder")
+        self.addCleanup(proj.close)
+        drw = _drawing(proj, "Drw", Part.Compound([
+            Part.makePolygon([V(2, 30, 0), V(18, 30, 0), V(18, 60, 0), V(2, 60, 0), V(2, 30, 0)]),
+            Part.Wire(Part.makeCircle(8.0, V(28, 100, 0)))]))
+        lib = proj.library
+        t = [t for t in lib.tools.values() if t.name == "N6 flat 6"][0]
+        asm, pre = lib.assemblies_for_tool(t.id)[0].id, t.presets[0].id
+        for kind in ("wrap_contour", "wrap_pocket"):
+            seen = set()
+            for rep in range(4):
+                junk = [Part.makeBox(1, 1, 1) for _ in range(rep * 17)]  # d'autres adresses à chaque calcul
+                op, _rec = rotary.add_operation(proj, kind, kind, asm, pre, base=[(drw, [])],
+                                                params={"depth": -1.0, "step_down": 0.5, "radial_walls": True})
+                seen.add(hashlib.md5("\n".join(op.Gcode).encode()).hexdigest())
+                proj.remove_operation(op)
+                del junk
+            self.assertEqual(len(seen), 1, kind)
+
+
 class TestNonFiniteStates(unittest.TestCase):
     """Contrôle matière 4 axes : un état machine avec un Y ou un A non fini (NaN, infini : G-code abîmé) donnait
     des colonnes à -9,2e18 et une IndexError brute dans ``_cells`` ; X ou Z non finis passaient en silence. Refus

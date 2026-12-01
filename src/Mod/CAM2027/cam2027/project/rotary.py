@@ -105,7 +105,23 @@ def _offset_wires(shape, distance):
         return []
     if off.isNull():
         return []
-    return list(off.Wires)
+    return [_canonical_start(w) for w in off.Wires]
+
+
+def _canonical_start(wire):
+    """Fil fermé recommencé à l'arête dont le départ a le plus petit (Y, X) : OpenCascade fait commencer le
+    décalage d'un contour mis à l'échelle (cercle -> ellipse) sur l'un de ses points de quadrant selon les adresses
+    mémoire, et le même projet donnait un G-code différent à chaque calcul. Mêmes arêtes, même sens."""
+    import Part
+
+    if not wire.isClosed():
+        return wire
+    edges = wire.OrderedEdges
+    if len(edges) < 2:
+        return wire
+    keys = [(round(p.y, 6), round(p.x, 6)) for p in (e.firstVertex(True).Point for e in edges)]
+    i = keys.index(min(keys))
+    return wire if i == 0 else Part.Wire(edges[i:] + edges[:i])
 
 
 def _polyline(wire, ky_back):
