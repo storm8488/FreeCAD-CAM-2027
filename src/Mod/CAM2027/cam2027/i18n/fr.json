@@ -2084,7 +2084,7 @@
   "Step 1 of 2: transform the model": "Étape 1 sur 2 : transformer le modèle",
   "Step 2 of 2: position in the stock": "Étape 2 sur 2 : position dans le brut",
   "Sticks out of the stock ({unit}): {sides}": "Dépasse du brut ({unit}) : {sides}",
-  "Stock {x} × {y} × {z} {unit}, top at Z {top}. Model from Z {zmin} to Z {zmax}, zero plane at Z {zero}.": "Brut {x} × {y} × {z} {unit}, dessus à Z {top}. Modèle de Z {zmin} à Z {zmax}, plan zéro à Z {zero}.",
+  "Stock {size} {unit}, top at Z {top}. Model from Z {zmin} to Z {zmax}, zero plane at Z {zero}.": "Brut {size} {unit}, dessus à Z {top}. Modèle de Z {zmin} à Z {zmax}, plan zéro à Z {zero}.",
   "The model fits in the stock.": "Le modèle tient dans le brut.",
   "The model's zero plane (its Z 0, or its bottom when it lies above Z 0) is placed this deep under the stock top.": "Le plan zéro du modèle (son Z 0, ou son dessous s'il est tout au-dessus de Z 0) est posé à cette profondeur sous le dessus du brut.",
   "Top": "Dessus",

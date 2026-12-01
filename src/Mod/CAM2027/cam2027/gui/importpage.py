@@ -640,8 +640,10 @@ class ImportPage(Page):
                                        x=n(self.box.XLength), y=n(self.box.YLength), z=n(self.box.ZLength),
                                        px=n(box.XLength), py=n(box.YLength), pz=n(box.ZLength), unit=unit))
         st = self.stock
-        self.position_info.setText(tr("Stock {x} × {y} × {z} {unit}, top at Z {top}. Model from Z {zmin} to Z {zmax}, zero plane at Z {zero}.",
-                                      x=n(st["length"]), y=n(st["width"]), z=n(st["height"]), top=n(st["zmax"]),
+        size = modelplace.stock_size_text(self.proj.job.Stock, st, n) if self.proj.has_job else \
+            "%s × %s × %s" % (n(st["length"]), n(st["width"]), n(st["height"]))
+        self.position_info.setText(tr("Stock {size} {unit}, top at Z {top}. Model from Z {zmin} to Z {zmax}, zero plane at Z {zero}.",
+                                      size=size, top=n(st["zmax"]),
                                       zmin=n(box.ZMin), zmax=n(box.ZMax), zero=n(info["zero_z"]), unit=unit))
         discard = self.discard_check.isChecked()
         points = None
