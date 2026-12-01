@@ -946,8 +946,13 @@ def _all_models_stl(group, types, obj, ocl):
     ``SurfaceSupport._makeSTL``)."""
     stl = ocl.STLSurf()
     n = 0
+    from . import meshlod
+
     for model, model_type in zip(group, types):
-        if model_type == "M":
+        lod = None if model_type == "M" else meshlod.toolpath_mesh(model.Shape)  # gros maillage : allégé
+        if lod is not None:
+            facets = lod[0][lod[1]].tolist()
+        elif model_type == "M":
             facets = model.Mesh.Facets.Points
         else:
             vertices, indices = model.Shape.tessellate(obj.LinearDeflection.Value)

@@ -205,7 +205,10 @@ def drop_ball(shapes, lines, diameter, zmin, deflection=0.01, length=50.0):
     for shape in shapes:
         # triangulation de la carte de hauteur reprise (même copie, même déflexion ; maillage d'origine d'une
         # surface 3D issue d'un maillage) au lieu d'une seconde
-        verts, tris = sim._tessellation(shape, deflection)
+        from . import meshlod
+
+        # gros maillage importé : allégé à 0,02 mm près (``meshlod``)
+        verts, tris = meshlod.toolpath_mesh(shape) or sim._tessellation(shape, deflection)
         for va, vb, vc in verts[tris].tolist():
             stl.addTriangle(ocl.Triangle(ocl.Point(*va), ocl.Point(*vb), ocl.Point(*vc)))
             n += 1
