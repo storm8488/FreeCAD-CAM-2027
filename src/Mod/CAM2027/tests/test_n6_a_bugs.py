@@ -217,5 +217,24 @@ class TestChuckRetract(unittest.TestCase):
             rotary.check_keepout(rotary._lift_rapids(moves, zones, 25.0, 15.0, 3.0), zones, 25.0, 3.0)
 
 
+class TestLevelsNoProgress(unittest.TestCase):
+    """Relecture gpt-6-astra (1) : profondeurs démesurées, z - pas == z en flottants (1e16) : la boucle des passes
+    ne finissait jamais (le contrôle du nombre de passes ne voit que l'écart, 4 mm)."""
+
+    def test_refused(self):
+        import time
+
+        from cam2027.i18n import UserError
+        from cam2027.project import rotary
+
+        from tests.test_n6_matrix4 import _fr_catalog
+
+        t = time.time()
+        with self.assertRaises(UserError) as cm:
+            rotary.levels(-1e16, -1e16 - 4.0, 0.5)
+        self.assertLess(time.time() - t, 1.0)
+        self.assertIn(cm.exception.template, _fr_catalog())
+
+
 if __name__ == "__main__":
     unittest.main()

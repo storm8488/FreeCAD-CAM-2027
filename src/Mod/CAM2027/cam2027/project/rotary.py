@@ -68,7 +68,10 @@ def levels(start, depth, step_down):
                         n=math.ceil((start - depth) / step_down), m=MAX_LEVELS)
     out, z = [], start
     while z > depth + 1e-9:
-        z = max(depth, z - step_down)
+        nz = max(depth, z - step_down)
+        if not nz < z or len(out) >= MAX_LEVELS:  # z - pas == z en flottants (profondeurs démesurées)
+            raise UserError("wrapped machining: the passes do not go down with this step down at these depths: check the start and the depth, or raise the step down")  # noqa: E501
+        z = nz
         out.append(z)
     return out
 
