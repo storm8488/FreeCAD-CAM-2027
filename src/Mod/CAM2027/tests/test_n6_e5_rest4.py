@@ -88,6 +88,16 @@ class TestRestMoves(unittest.TestCase):
             d = np.abs((ct - self.stock.ts[j] + math.pi) % (2.0 * math.pi) - math.pi) * 8.0
             self.assertTrue(((np.abs(cx - self.stock.xs[i]) <= 1.0) & (d <= 1.0)).any(), (i, j))
 
+    def test_shank_checked_against_the_local_stock(self):
+        """Shank 1.5 mm in radius: 2 mm above the tip it clears the 1 mm excess (accepted, although the untouched
+        stock is 12 mm from the axis elsewhere); 0.5 mm above the tip it would rub it (refused)."""
+        rotary.rest4_moves(self.model, 12.0, self.cutter, 1.0, 0.5, 0.25, 5.0, self.stock, self.excess,
+                           excess_min=0.1, tilt=False, bodies=[(1.5, 2.0)])
+        with self.assertRaises(UserError) as ctx:
+            rotary.rest4_moves(self.model, 12.0, self.cutter, 1.0, 0.5, 0.25, 5.0, self.stock, self.excess,
+                               excess_min=0.1, tilt=False, bodies=[(1.5, 0.5)])
+        self.assertIn("would rub the stock", ctx.exception.template)
+
     def test_nothing_to_machine(self):
         with self.assertRaises(UserError) as ctx:
             rotary.rest4_moves(self.model, 12.0, self.cutter, 1.0, 0.5, 0.25, 5.0, self.stock, self.excess,
@@ -134,7 +144,7 @@ class TestRestOperation(unittest.TestCase):
         self.assertGreater(info["rest_cells"], 0)
         self.assertGreater(info["rest_segments"], 0)
         self.assertGreater(info["excess_max"], 0.1)
-        before, excess, simulated = sim_rotary.rest_map(proj, rest)
+        before, excess, simulated = sim_rotary.rest_map(proj, rest, rotary.REST4_RESOLUTION)
         self.assertEqual(simulated, ["Rough", "Finish"])
         flagged = np.isfinite(excess) & (excess > 0.1)
         self.assertEqual(int(flagged.sum()), info["rest_cells"])
@@ -147,7 +157,7 @@ class TestRestOperation(unittest.TestCase):
         self.assertEqual(rep["simulated"], ["Rough", "Finish", "Rest"])
         self.assertEqual(rep["rapid_hits"], 0, rep["rapid_hit_at"])
         self.assertEqual(rep["gouge_cells"], 0, (rep["gouge_max"], rep["gouge_at"]))
-        after, excess2, _s = sim_rotary.rest_map(proj, None)
+        after, excess2, _s = sim_rotary.rest_map(proj, None, rotary.REST4_RESOLUTION)
         left = np.where(flagged & np.isfinite(excess2), excess2, 0.0)
         was = np.where(flagged, excess, 0.0)
         print("E5 mushroom: flagged %d cells, excess %.3f mm3-ish -> %.3f, max %.3f -> %.3f, still > 0.1: %d"
@@ -163,6 +173,14 @@ class TestRestOperation(unittest.TestCase):
         self.assertIn(proj.operation_state(self.rest), ("computed", "warning"))
         _t, _a, issues = proj.preview_gcode()
         self.assertNotIn("error", [lvl for lvl, _m in issues], [str(m) for _l, m in issues])
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = proj.export_gcode(os.path.join(tmp, "rest.nc"))
+            with open(result["files"][0], encoding="utf-8") as fp:
+                text = fp.read()
+        self.assertIn("| Rest | rotary4_rest |", result["sheet_text"])  # setup sheet row
+        self.assertIn("G93", text)
 
     def test_stale_when_a_previous_operation_changes(self):
         proj = self.proj
@@ -294,7 +312,7 @@ class TestRestFigurine(unittest.TestCase):
                                                   "excess_min": 0.1})
         t2 = time.time()
         info = proj.registry[rest.Name]["info"]
-        before, excess, simulated = sim_rotary.rest_map(proj, rest)
+        before, excess, simulated = sim_rotary.rest_map(proj, rest, rotary.REST4_RESOLUTION)
         self.assertEqual(simulated, ["Rough"])
         flagged = np.isfinite(excess) & (excess > 0.1)
         self.assertEqual(int(flagged.sum()), info["rest_cells"])
@@ -305,7 +323,7 @@ class TestRestFigurine(unittest.TestCase):
         self.assertEqual(rep["simulated"], ["Rough", "Rest"])
         self.assertEqual(rep["gouge_cells"], 0, (rep["gouge_max"], rep["gouge_at"]))
         self.assertEqual(rep["rapid_hits"], 0, rep["rapid_hit_at"])
-        _after, excess2, _s = sim_rotary.rest_map(proj, None)
+        _after, excess2, _s = sim_rotary.rest_map(proj, None, rotary.REST4_RESOLUTION)
         left = np.where(flagged & np.isfinite(excess2), excess2, 0.0)
         was = np.where(flagged, excess, 0.0)
         print("E5 figurine: rough %.0f s, rest %.0f s, %d segments; flagged %d cells, excess sum %.1f -> %.1f, "
