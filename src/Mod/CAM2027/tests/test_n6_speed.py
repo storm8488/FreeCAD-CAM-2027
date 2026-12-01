@@ -28,6 +28,44 @@ class TestOclModuleCached(unittest.TestCase):
         self.assertEqual([n for n in seen if n in ("ocl", "opencamlib")], [])
 
 
+class TestRefineComputedWithTheLine(unittest.TestCase):
+    """Milieux des premiers niveaux de ``_refine`` calculés dans l'appel de la ligne (``REFINE_PRE``) : parcours de
+    la finition 4 axes identique au bit près, moins d'appels d'OpenCamLib (un appel coûte surtout sa surface)."""
+
+    def test_same_moves_fewer_drops(self):
+        from cam2027.project import rotary
+        from tests.test_v4_v1 import BALL, STOCK, _model, _mushroom
+
+        model = _model(_mushroom())
+        ball = rotary.cutter_from_spec(BALL)
+        real = rotary.RotaryModel._drop
+        calls = []
+
+        def counted(self, *a, **k):
+            calls.append(1)
+            return real(self, *a, **k)
+
+        def run(depth):
+            saved = rotary.REFINE_PRE
+            rotary.REFINE_PRE = depth
+            del calls[:]
+            try:
+                moves, info = rotary.finish_moves(model, STOCK, ball, 3.0, 1.0, 0.5, 5.0, x_range=(5.0, 35.0))
+            finally:
+                rotary.REFINE_PRE = saved
+            return moves, info, len(calls)
+
+        rotary.RotaryModel._drop = counted
+        try:
+            old, old_info, old_calls = run(0)
+            new, new_info, new_calls = run(2)
+        finally:
+            rotary.RotaryModel._drop = real
+        self.assertGreater(new_info["rest_segments"], 0)
+        self.assertEqual(old, new)
+        self.assertEqual(old_info, new_info)
+        self.assertLess(new_calls, old_calls * 0.7, (new_calls, old_calls))
+
 class TestBodiesSkippedAboveThePart(unittest.TestCase):
     def test_same_heights(self):
         """Corps au-dessus de la pointe sauté quand toutes les facettes sous lui sont plus près de l'axe que sa

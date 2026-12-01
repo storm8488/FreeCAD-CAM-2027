@@ -745,10 +745,44 @@ def _path_mid(za, zb, dx):
     return np.where(steep, np.maximum(za, zb), (za + zb) / 2.0)
 
 
-def _refine(model, jobs, hs, cutter, reach, spec, bodies, tol=REFINE_TOL, levels=REFINE_LEVELS):
+#: niveaux de subdivision de ``_refine`` calculés avec la ligne (un appel d'OpenCamLib par ligne coûte surtout sa
+#: surface, ~1,4 s par angle sur la figurine, presque pas ses points) ; les niveaux suivants : appels à part
+REFINE_PRE = 2
+
+
+def _dense(xs, depth):
+    """``xs`` avec les milieux de ``depth`` subdivisions successives, calculés comme ``_refine`` (``(a + b) / 2``) :
+    les X de ``_refine`` jusqu'à ce niveau y sont, bit pour bit ; ``xs`` = résultat[::2 ** depth]."""
+    np = _np()
+    xs = np.asarray(xs, dtype=float)
+    for _k in range(depth):
+        if len(xs) < 2:
+            break
+        out = np.empty(2 * len(xs) - 1)
+        out[0::2], out[1::2] = xs, (xs[:-1] + xs[1:]) / 2.0
+        xs = out
+    return xs
+
+
+def _heights_pre(model, jobs, cutter, reach, spec, bodies, depth=None):
+    """Hauteurs de ``jobs`` (``_heights``) et, du même appel par ligne, celles des milieux des ``depth`` premiers
+    niveaux de ``_refine`` : ``(hauteurs aux X des jobs, pré-calcul pour _refine)``. Mêmes hauteurs qu'en appels
+    séparés (sur plus de points, le tri des facettes de ``_above_floor`` en garde plus ; OpenCamLib donne les mêmes
+    hauteurs)."""
+    np = _np()
+    depth = REFINE_PRE if depth is None else depth
+    dense = [(j[0], _dense(j[1], depth)) + tuple(j[2:]) for j in jobs]
+    hd = [np.asarray(h, dtype=float) for h in _heights(model, dense, cutter, reach, spec, bodies)]
+    step = 2 ** depth
+    hs = [h[::step] if len(j[1]) > 1 else h for j, h in zip(jobs, hd)]
+    return hs, ([d[1] for d in dense], hd, depth)
+
+
+def _refine(model, jobs, hs, cutter, reach, spec, bodies, tol=REFINE_TOL, levels=REFINE_LEVELS, pre=None):
     """Passes ``jobs`` (``(theta, xs[, dy])``) de hauteurs ``hs`` subdivisées là où le parcours entre deux points
     calculés passerait sous la pièce : hauteur exacte au milieu de chaque segment (deux points connus), insérée si
     elle dépasse le parcours de plus de ``tol`` ; recommencé sur les deux moitiés, ``levels`` fois au plus.
+    ``pre`` (``_heights_pre``) : milieux des premiers niveaux déjà calculés, relus au lieu d'être recalculés.
     Retourne ``[(xs, hauteurs)]`` (X croissants)."""
     np = _np()
     out = [(np.asarray(j[1], dtype=float), np.asarray(h, dtype=float)) for j, h in zip(jobs, hs)]
@@ -767,7 +801,9 @@ def _refine(model, jobs, hs, cutter, reach, spec, bodies, tol=REFINE_TOL, levels
             where.append((k, seg))
         if not asks:
             break
-        mids = _heights(model, asks, cutter, reach, spec, bodies)
+        mids = _pre_mids(pre, _level, where, asks) if pre is not None and _level < pre[2] else None
+        if mids is None:
+            mids = _heights(model, asks, cutter, reach, spec, bodies)
         todo = [np.zeros(0, dtype=int)] * len(out)
         for (k, seg), (_t, xm, *_r), hm in zip(where, asks, mids):
             xs, h = out[k]
@@ -783,6 +819,19 @@ def _refine(model, jobs, hs, cutter, reach, spec, bodies, tol=REFINE_TOL, levels
             todo[k] = np.unique(np.r_[new_pos - 1, new_pos])
             out[k] = (xs2, h2)
     return out
+
+
+def _pre_mids(pre, level, where, asks):
+    """Hauteurs des milieux ``asks`` lues dans le pré-calcul ``pre`` ; None si un X n'y est pas exactement."""
+    np = _np()
+    dxs, dhs, _depth = pre
+    mids = []
+    for (k, _seg), (_t, xm, *_r) in zip(where, asks):
+        i = np.searchsorted(dxs[k], xm)
+        if len(xm) and (i.max() >= len(dxs[k]) or not np.array_equal(dxs[k][i], xm)):
+            return None
+        mids.append(dhs[k][i])
+    return mids
 
 
 def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, step_down=0.0, leave=0.0,
@@ -839,9 +888,12 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
         thetas = np.arange(n_a) * (2.0 * math.pi / n_a)
         # repère déroulé : 0 = surface du brut ; surépaisseur ajoutée par niveau
         rows = []
-        all_z = _heights(model, [(t, xs) for t in thetas], cutter, reach, spec, bodies)
-        lines = _refine(model, [(t, xs) for t in thetas], all_z, cutter, reach, spec, bodies) if refine else \
-            [(xs, h) for h in all_z]
+        if refine:
+            all_z, pre = _heights_pre(model, [(t, xs) for t in thetas], cutter, reach, spec, bodies)
+            lines = _refine(model, [(t, xs) for t in thetas], all_z, cutter, reach, spec, bodies, pre=pre)
+        else:
+            all_z = _heights(model, [(t, xs) for t in thetas], cutter, reach, spec, bodies)
+            lines = [(xs, h) for h in all_z]
         for k, t in enumerate(thetas):
             xk, z = lines[k][0], np.asarray(lines[k][1], dtype=float) - stock_radius
             order = slice(None) if k % 2 == 0 else slice(None, None, -1)
@@ -1127,8 +1179,8 @@ def tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, ti
     info["tilt_offset"] = D
     n_a = len(thetas)
     jobs = [(float(t), xs, side * D) for side in (1.0, -1.0) for t in thetas]
-    hs = _heights(model, jobs, cutter, tool_radius + 0.5, spec, bodies)
-    lines = _refine(model, jobs, hs, cutter, tool_radius + 0.5, spec, bodies)
+    hs, pre = _heights_pre(model, jobs, cutter, tool_radius + 0.5, spec, bodies)
+    lines = _refine(model, jobs, hs, cutter, tool_radius + 0.5, spec, bodies, pre=pre)
     approach = min(safe_z, top + 1.0)
     moves = []
     for j, ((psi, _xs, dy), (xs, h)) in enumerate(zip(jobs, lines)):
