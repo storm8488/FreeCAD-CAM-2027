@@ -1485,6 +1485,9 @@ def generate(project, op):
     rec = reg[op.Name]
     kind = rec["kind"]
     p = dict(defaults(kind), **rec["params"])
+    for key, value in sorted(p.items()):  # NaN passait les contrôles « <= 0 » (poche enroulée : calcul sans fin)
+        if isinstance(value, float) and not math.isfinite(value):
+            raise UserError("{op}: the setting {name} is not a number (NaN or infinite)", op=op.Label, name=key)
     cy, cz, sign = check_machine(project.machine)
     radius = wrapmod.radius_of_stock(project.job)
     wrapmod.check_stock_axis(project.job, (cy, cz))

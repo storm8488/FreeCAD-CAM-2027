@@ -79,6 +79,53 @@ class TestWrapLevels(unittest.TestCase):
         self.assertEqual(rotary.levels(0.0, -1.0, 0.4), [-0.4, -0.8, -1.0])
 
 
+class TestNonFiniteSettings(unittest.TestCase):
+    """Réglage NaN ou infini d'une opération rotative (script, projet abîmé) : les contrôles ``x <= 0`` le laissaient
+    passer ; poche enroulée au pas NaN : calcul sans fin ; finition 3D rotative à l'intervalle NaN : ValueError
+    brute de ``math.ceil``. Refus clair à l'entrée du calcul, l'opération n'est pas créée."""
+
+    @classmethod
+    def setUpClass(cls):
+        import math
+
+        import Part
+
+        from tests.test_n6_matrix4 import R, _drawing, _project
+
+        cls.proj = _project("N6 nan settings")
+        circ = 2.0 * math.pi * R
+        cls.dr = _drawing(cls.proj, "N6Rect", Part.makePolygon([FreeCAD.Vector(*p) for p in (
+            (5, 10, 0), (30, 10, 0), (30, circ / 3, 0), (5, circ / 3, 0), (5, 10, 0))]))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proj.close()
+
+    def test_refused(self):
+        import time
+
+        from cam2027.i18n import UserError
+        from cam2027.project import rotary
+        from tests.test_n6_matrix4 import _fr_catalog
+
+        fr = _fr_catalog()
+        lib = self.proj.library
+        cases = [("wrap_pocket", "N6 flat 6", {"depth": -1.0, "step_down": 1.0, "stepover": float("nan")}),
+                 ("rotary3d", "N6 ball 6", {"stepover": 3.0, "sample": float("nan")}),
+                 ("rotary4_rough", "N6 flat 6", {"stepover": 3.0, "sample": 1.0, "step_down": 3.0,
+                                                 "leave": float("inf")}),
+                 ("rotary4_finish", "N6 ball 6", {"stepover": 3.0, "sample": 1.0, "rest_threshold": float("nan")})]
+        for kind, name, params in cases:
+            t = [t for t in lib.tools.values() if t.name == name][0]
+            t0 = time.time()
+            with self.assertRaises(UserError, msg=kind) as cm:
+                rotary.add_operation(self.proj, kind, "N", lib.assemblies_for_tool(t.id)[0].id, t.presets[0].id,
+                                     base=[(self.dr, [])] if kind.startswith("wrap") else None, params=params)
+            self.assertLess(time.time() - t0, 30.0, kind)
+            self.assertIn(cm.exception.template, fr)
+        self.assertEqual(self.proj.registry, {})
+
+
 class TestNonFiniteStates(unittest.TestCase):
     """Contrôle matière 4 axes : un état machine avec un Y ou un A non fini (NaN, infini : G-code abîmé) donnait
     des colonnes à -9,2e18 et une IndexError brute dans ``_cells`` ; X ou Z non finis passaient en silence. Refus
