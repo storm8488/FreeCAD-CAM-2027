@@ -67,6 +67,9 @@ def heights(model, jobs, spec, reach, stop=None, bodies=None):
     root = os.path.dirname(os.path.dirname(here))  # dossier du module CAM2027 (paquet cam2027)
     procs = []
     results = [None] * len(jobs)
+    # un seul fil OpenBLAS : importer numpy engageait 2,9 Go par processus (tampons par fil) pour des calculs
+    # élément par élément (8 processus ≈ 23 Go sur la figurine, mémoire de Windows saturée)
+    env = dict(os.environ, OPENBLAS_NUM_THREADS="1")
     try:
         for w, idx in enumerate(chunks):
             task = os.path.join(tmp, "task%d.npz" % w)
@@ -78,7 +81,7 @@ def heights(model, jobs, spec, reach, stop=None, bodies=None):
                      bodies=np.array(repr(tuple(tuple(map(float, b)) for b in bodies or ()))),
                      sizes=np.array([len(x) for x in xs], dtype=np.int64),
                      xs=np.concatenate(xs) if xs else np.zeros(0))
-            procs.append((workers.start([exe, "-I", os.path.abspath(__file__), task, out],
+            procs.append((workers.start([exe, "-I", os.path.abspath(__file__), task, out], env=env,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), idx, out))
         if not workers.wait([p for p, _i, _o in procs], stop, label="rotary 3D finishing"):
             return None

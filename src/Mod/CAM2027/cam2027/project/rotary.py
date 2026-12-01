@@ -527,6 +527,15 @@ class RotaryModel(object):
         for radius, above in bodies or ():
             if above >= self._r_all() - 1e-9:  # pointe jamais sous l'axe : ce corps reste au-dessus de la pièce
                 continue
+            # facettes sous le corps toutes à moins de ``above`` de l'axe : il se poserait pointe sous l'axe (bz <= 0),
+            # jamais au-dessus de z (>= 0) ni sur une ligne vide ; même résultat sans son calcul
+            if len(xs):
+                _yr, _zr, tymin, tymax, tzmax = self._rotated(theta, dy)
+                fxmin, fxmax = self._x_spans()
+                band = ((tymin <= radius + 0.5) & (tymax >= -radius - 0.5)
+                        & (fxmax >= float(np.min(xs)) - radius - 0.5) & (fxmin <= float(np.max(xs)) + radius + 0.5))
+                if not band.any() or float(tzmax[band].max()) <= above:
+                    continue
             bz = self._drop(theta, xs, _body_cutter(radius), radius + 0.5, dy) - above
             # sans pièce sous la fraise, un corps qui touche la relève quand même (au-dessus de l'axe seulement)
             z = np.where(np.isnan(z), np.where(bz > 0.0, bz, np.nan), np.fmax(z, bz))
@@ -539,18 +548,49 @@ class RotaryModel(object):
             r = self.r_all = float(_np().hypot(self.y, self.z).max())
         return r
 
+    def _x_spans(self):
+        """X min et X max de chaque facette (ne dépendent pas de l'angle)."""
+        spans = getattr(self, "_xspan", None)
+        if spans is None:
+            fx = self.v[:, 0][self.f]
+            spans = self._xspan = (fx.min(axis=1), fx.max(axis=1))
+        return spans
+
+    def r_within(self, x0, x1):
+        """Plus grand rayon (distance à l'axe) des facettes (pièce et zones interdites) qui ont un point entre
+        X ``x0`` et ``x1`` ; -inf si aucune."""
+        np = _np()
+        fr = getattr(self, "_fr", None)
+        if fr is None:
+            fr = self._fr = np.hypot(self.y, self.z)[self.f].max(axis=1)
+        fxmin, fxmax = self._x_spans()
+        sel = (fxmax >= x0) & (fxmin <= x1)
+        return float(fr[sel].max()) if sel.any() else -float("inf")
+
+    def _rotated(self, theta, dy):
+        """Pièce amenée à l'angle ``theta`` (point à θ au sommet, +Z : rotation de -θ) et recentrée sur la fraise
+        décalée de ``dy`` : ``(y, z des sommets, y min / y max / z max de chaque facette)``. Le dernier angle est
+        gardé : la fraise et ses corps (``heights``) le demandent l'un après l'autre."""
+        np = _np()
+        key = (float(theta), float(dy))
+        hit = getattr(self, "_rot", None)
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        c, s = math.cos(theta), math.sin(theta)
+        yr = self.y * c - self.z * s - dy
+        zr = self.y * s + self.z * c
+        ty, tz = yr[self.f], zr[self.f]
+        out = (yr, zr, ty.min(axis=1), ty.max(axis=1), tz.max(axis=1))
+        self._rot = (key, out)
+        return out
+
     def _drop(self, theta, xs, cutter, reach, dy=0.0):
         np = _np()
         from .scallop import ocl_module
 
         ocl = ocl_module()
-        c, s = math.cos(theta), math.sin(theta)
-        # point de la pièce à l'angle θ (y = r sin θ, z = r cos θ) amené au sommet (+Z) : rotation de -θ ; puis
-        # recentré sur la fraise décalée de dy
-        yr = self.y * c - self.z * s - dy
-        zr = self.y * s + self.z * c
-        ty, tz = yr[self.f], zr[self.f]
-        keep = (ty.min(axis=1) <= reach) & (ty.max(axis=1) >= -reach) & (tz.max(axis=1) > 0.0)
+        yr, zr, tymin, tymax, tzmax = self._rotated(theta, dy)
+        keep = (tymin <= reach) & (tymax >= -reach) & (tzmax > 0.0)
         if not keep.any():  # aucune facette sous la fraise : OpenCamLib planterait sur une surface vide (T3)
             return np.full(len(xs), np.nan)
         # boule : bord exact ; autres fraises (plate, torique, V) : bord tabulé (V de 12,7 : 535 Mo et 1,6 s par
@@ -558,7 +598,7 @@ class RotaryModel(object):
         ball = type(cutter).__name__ == "BallCutter"
         rise = None if ball else _rise_table(cutter)
         if ball or rise is not None:
-            keep &= _above_floor(self.v[:, 0], yr, zr, self.f, keep, tz.max(axis=1), np.asarray(xs, dtype=float),
+            keep &= _above_floor(self.v[:, 0], yr, zr, self.f, keep, tzmax, np.asarray(xs, dtype=float),
                                  float(cutter.getRadius()), rise)
         stl = ocl.STLSurf()
         X = self.v[:, 0]
@@ -749,10 +789,44 @@ def _path_mid(za, zb, dx):
     return np.where(steep, np.maximum(za, zb), (za + zb) / 2.0)
 
 
-def _refine(model, jobs, hs, cutter, reach, spec, bodies, tol=REFINE_TOL, levels=REFINE_LEVELS):
+#: niveaux de subdivision de ``_refine`` calculés avec la ligne (un appel d'OpenCamLib par ligne coûte surtout sa
+#: surface, ~1,4 s par angle sur la figurine, presque pas ses points) ; les niveaux suivants : appels à part
+REFINE_PRE = 2
+
+
+def _dense(xs, depth):
+    """``xs`` avec les milieux de ``depth`` subdivisions successives, calculés comme ``_refine`` (``(a + b) / 2``) :
+    les X de ``_refine`` jusqu'à ce niveau y sont, bit pour bit ; ``xs`` = résultat[::2 ** depth]."""
+    np = _np()
+    xs = np.asarray(xs, dtype=float)
+    for _k in range(depth):
+        if len(xs) < 2:
+            break
+        out = np.empty(2 * len(xs) - 1)
+        out[0::2], out[1::2] = xs, (xs[:-1] + xs[1:]) / 2.0
+        xs = out
+    return xs
+
+
+def _heights_pre(model, jobs, cutter, reach, spec, bodies, depth=None):
+    """Hauteurs de ``jobs`` (``_heights``) et, du même appel par ligne, celles des milieux des ``depth`` premiers
+    niveaux de ``_refine`` : ``(hauteurs aux X des jobs, pré-calcul pour _refine)``. Mêmes hauteurs qu'en appels
+    séparés (sur plus de points, le tri des facettes de ``_above_floor`` en garde plus ; OpenCamLib donne les mêmes
+    hauteurs)."""
+    np = _np()
+    depth = REFINE_PRE if depth is None else depth
+    dense = [(j[0], _dense(j[1], depth)) + tuple(j[2:]) for j in jobs]
+    hd = [np.asarray(h, dtype=float) for h in _heights(model, dense, cutter, reach, spec, bodies)]
+    step = 2 ** depth
+    hs = [h[::step] if len(j[1]) > 1 else h for j, h in zip(jobs, hd)]
+    return hs, ([d[1] for d in dense], hd, depth)
+
+
+def _refine(model, jobs, hs, cutter, reach, spec, bodies, tol=REFINE_TOL, levels=REFINE_LEVELS, pre=None):
     """Passes ``jobs`` (``(theta, xs[, dy])``) de hauteurs ``hs`` subdivisées là où le parcours entre deux points
     calculés passerait sous la pièce : hauteur exacte au milieu de chaque segment (deux points connus), insérée si
     elle dépasse le parcours de plus de ``tol`` ; recommencé sur les deux moitiés, ``levels`` fois au plus.
+    ``pre`` (``_heights_pre``) : milieux des premiers niveaux déjà calculés, relus au lieu d'être recalculés.
     Retourne ``[(xs, hauteurs)]`` (X croissants)."""
     np = _np()
     out = [(np.asarray(j[1], dtype=float), np.asarray(h, dtype=float)) for j, h in zip(jobs, hs)]
@@ -771,7 +845,9 @@ def _refine(model, jobs, hs, cutter, reach, spec, bodies, tol=REFINE_TOL, levels
             where.append((k, seg))
         if not asks:
             break
-        mids = _heights(model, asks, cutter, reach, spec, bodies)
+        mids = _pre_mids(pre, _level, where, asks) if pre is not None and _level < pre[2] else None
+        if mids is None:
+            mids = _heights(model, asks, cutter, reach, spec, bodies)
         todo = [np.zeros(0, dtype=int)] * len(out)
         for (k, seg), (_t, xm, *_r), hm in zip(where, asks, mids):
             xs, h = out[k]
@@ -787,6 +863,19 @@ def _refine(model, jobs, hs, cutter, reach, spec, bodies, tol=REFINE_TOL, levels
             todo[k] = np.unique(np.r_[new_pos - 1, new_pos])
             out[k] = (xs2, h2)
     return out
+
+
+def _pre_mids(pre, level, where, asks):
+    """Hauteurs des milieux ``asks`` lues dans le pré-calcul ``pre`` ; None si un X n'y est pas exactement."""
+    np = _np()
+    dxs, dhs, _depth = pre
+    mids = []
+    for (k, _seg), (_t, xm, *_r) in zip(where, asks):
+        i = np.searchsorted(dxs[k], xm)
+        if len(xm) and (i.max() >= len(dxs[k]) or not np.array_equal(dxs[k][i], xm)):
+            return None
+        mids.append(dhs[k][i])
+    return mids
 
 
 def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, step_down=0.0, leave=0.0,
@@ -843,9 +932,12 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
         thetas = np.arange(n_a) * (2.0 * math.pi / n_a)
         # repère déroulé : 0 = surface du brut ; surépaisseur ajoutée par niveau
         rows = []
-        all_z = _heights(model, [(t, xs) for t in thetas], cutter, reach, spec, bodies)
-        lines = _refine(model, [(t, xs) for t in thetas], all_z, cutter, reach, spec, bodies) if refine else \
-            [(xs, h) for h in all_z]
+        if refine:
+            all_z, pre = _heights_pre(model, [(t, xs) for t in thetas], cutter, reach, spec, bodies)
+            lines = _refine(model, [(t, xs) for t in thetas], all_z, cutter, reach, spec, bodies, pre=pre)
+        else:
+            all_z = _heights(model, [(t, xs) for t in thetas], cutter, reach, spec, bodies)
+            lines = [(xs, h) for h in all_z]
         for k, t in enumerate(thetas):
             xk, z = lines[k][0], np.asarray(lines[k][1], dtype=float) - stock_radius
             order = slice(None) if k % 2 == 0 else slice(None, None, -1)
@@ -1131,11 +1223,14 @@ def tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, ti
     info["tilt_offset"] = D
     n_a = len(thetas)
     jobs = [(float(t), xs, side * D) for side in (1.0, -1.0) for t in thetas]
-    hs = _heights(model, jobs, cutter, tool_radius + 0.5, spec, bodies)
-    lines = _refine(model, jobs, hs, cutter, tool_radius + 0.5, spec, bodies)
+    hs, pre = _heights_pre(model, jobs, cutter, tool_radius + 0.5, spec, bodies)
+    lines = _refine(model, jobs, hs, cutter, tool_radius + 0.5, spec, bodies, pre=pre)
     approach = min(safe_z, top + 1.0)
-    moves = []
+    rise = _rise_table(cutter)
+    blocks = []  # mouvements de chaque ligne
     for j, ((psi, _xs, dy), (xs, h)) in enumerate(zip(jobs, lines)):
+        moves = []
+        blocks.append(moves)
         c, s = math.cos(psi), math.sin(psi)
         py, pz = dy * c + h * s, -dy * s + h * c  # pointe dans le repère pièce
         k0 = np.floor(np.mod(np.arctan2(py, pz), 2.0 * math.pi) / (2.0 * math.pi / n_a)).astype(int) % n_a
@@ -1162,7 +1257,7 @@ def tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, ti
         # lignes d'un côté sur deux parcourues à l'envers : la suivante repart du bout où la précédente s'arrête
         order = list(range(len(xs))) if j % 2 == 0 else list(range(len(xs) - 1, -1, -1))
         y = psi * stock_radius
-        run = []
+        run, prev = [], None
         for i in order + [None]:
             if i is not None and grown[i]:
                 run.append(i)
@@ -1171,15 +1266,63 @@ def tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, ti
                 pts = [(float(xs[q]), y, float(h[q]) - stock_radius) for q in run]
                 x0, _y0, z0 = pts[0]
                 down = max(approach, z0 + 1.0, 1.0 if near_end is not None and near_end(x0) else -float("inf"))
-                moves += [("rapid", x0, y, safe_z, dy), ("rapid", x0, y, min(safe_z, down), dy),
-                          ("plunge", x0, y, z0, dy)]
+                link = None if prev is None else _rest_link(prev, run[0], xs, h, stock_radius, rise, down, near_end,
+                                                            model, tool_radius)
+                if link is not None and link < safe_z:  # morceau suivant de la même ligne : par-dessus l'écart
+                    moves[-1] = ("rapid", moves[-1][1], y, link, dy)
+                    moves.append(("rapid", x0, y, link, dy))
+                    if down < link - 1e-9:
+                        moves.append(("rapid", x0, y, down, dy))
+                    moves.append(("plunge", x0, y, z0, dy))
+                else:
+                    moves += [("rapid", x0, y, safe_z, dy), ("rapid", x0, y, min(safe_z, down), dy),
+                              ("plunge", x0, y, z0, dy)]
                 moves += [("cut", px, py_, pz_, dy) for px, py_, pz_ in _stairs(pts)[1:]]
                 moves.append(("rapid", pts[-1][0], y, safe_z, dy))
                 info["rest_segments"] += 1
                 info["rest_points"] += len(run)
                 info["rest_depth"] = max(info["rest_depth"], float(depth[run][keep[run]].max()))
+                prev = (run[-1], pts[-1][2])
             run = []
-    return moves, info
+    return _join_sides(blocks[:n_a], blocks[n_a:]), info
+
+
+def _join_sides(plus, minus):
+    """Lignes du côté + puis du côté - de la reprise inclinée ; le côté - dans l'ordre des angles ou à l'envers
+    (chaque ligne gardée telle quelle), celui qui repart le plus près (en A) de la fin du côté + : avant, toujours
+    dans l'ordre, A pouvait faire presque un tour entier en rapide au changement de côté."""
+    plus = [b for b in plus if b]
+    minus = [b for b in minus if b]
+    if plus and minus and abs(minus[-1][0][2] - plus[-1][-1][2]) < abs(minus[0][0][2] - plus[-1][-1][2]):
+        minus = minus[::-1]
+    return [m for b in plus + minus for m in b]
+
+
+def _rest_link(prev, first, xs, h, stock_radius, rise, down, near_end, model, tool_radius):
+    """Hauteur de liaison (repère déroulé) entre deux morceaux d'une même ligne de reprise inclinée, ``prev`` =
+    ``(indice, hauteur)`` du dernier point du morceau d'avant, ``first`` : indice du premier point du suivant ; None
+    si la fraise doit remonter au plan de sécurité (bord de fraise inconnu, points trop écartés). Au moins
+    ``down`` (au-dessus de la matière la plus haute restante, de la plongée suivante), 1 mm au-dessus de la fin du
+    morceau d'avant et des hauteurs de la fraise sur tout l'écart (pièce, zones interdites) plus ce que son bord
+    peut perdre entre deux points calculés ; au-dessus du brut des bouts là où la fraise les dépasse. Et au-dessus
+    de toutes les facettes (pièce, zones interdites) sous la fraise sur l'écart (``model``, rayon de l'outil
+    ``tool_radius``) : une zone étroite plus haute que le brut peut passer entre deux points calculés."""
+    np = _np()
+    if rise is None:
+        return None
+    q, lz = prev
+    lo, hi = min(q, first), max(q, first)
+    gap = h[lo:hi + 1]
+    spacing = float(np.max(np.diff(xs[lo:hi + 1]))) if hi > lo else 0.0
+    if spacing / 2.0 >= rise[0][-1]:
+        return None
+    edge = float(np.interp(spacing / 2.0, rise[0], rise[1])) + 1e-3
+    known = gap[np.isfinite(gap)]
+    top = float(known.max()) - stock_radius + edge + 1.0 if len(known) else -float("inf")
+    ends = 1.0 if near_end is not None and near_end(float(xs[q])) else -float("inf")
+    reach = tool_radius + 0.5
+    under = model.r_within(float(xs[lo]) - reach, float(xs[hi]) + reach) - stock_radius + 1.0
+    return max(down, lz + 1.0, top, ends, under)
 
 
 def cutter_spec(tool):
