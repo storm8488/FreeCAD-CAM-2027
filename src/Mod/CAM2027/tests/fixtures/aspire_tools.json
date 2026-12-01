@@ -1,0 +1,237 @@
+{
+ "source": "Vectric Aspire 12.5 tools.vtdb, table tool_geometry (geometry columns only, read-only)",
+ "count": 21,
+ "tools": [
+  {
+   "tool_type": 0,
+   "units": 0,
+   "diameter": 1.0,
+   "included_angle": null,
+   "flat_diameter": null,
+   "num_flutes": 2,
+   "flute_length": null,
+   "tip_radius": null,
+   "id": "aspire-01"
+  },
+  {
+   "tool_type": 0,
+   "units": 0,
+   "diameter": 1.5,
+   "included_angle": null,
+   "flat_diameter": null,
+   "num_flutes": 2,
+   "flute_length": null,
+   "tip_radius": null,
+   "id": "aspire-02"
+  },
+  {
+   "tool_type": 0,
+   "units": 0,
+   "diameter": 3.0,
+   "included_angle": null,
+   "flat_diameter": null,
+   "num_flutes": 2,
+   "flute_length": null,
+   "tip_radius": null,
+   "id": "aspire-03"
+  },
+  {
+   "tool_type": 0,
+   "units": 0,
+   "diameter": 6.0,
+   "included_angle": null,
+   "flat_diameter": null,
+   "num_flutes": 2,
+   "flute_length": null,
+   "tip_radius": null,
+   "id": "aspire-04"
+  },
+  {
+   "tool_type": 0,
+   "units": 0,
+   "diameter": 9.0,
+   "included_angle": null,
+   "flat_diameter": null,
+   "num_flutes": 2,
+   "flute_length": null,
+   "tip_radius": null,
+   "id": "aspire-05"
+  },
+  {
+   "tool_type": 1,
+   "units": 0,
+   "diameter": 3.0,
+   "included_angle": null,
+   "flat_diameter": null,
+   "num_flutes": 1,
+   "flute_length": null,
+   "tip_radius": null,
+   "id": "aspire-06"
+  },
+  {
+   "tool_type": 1,
+   "units": 0,
+   "diameter": 3.0,
+   "included_angle": null,
+   "flat_diameter": null,
+   "num_flutes": 2,
+   "flute_length": null,
+   "tip_radius": null,
+   "id": "aspire-07"
+  },
+  {
+   "tool_type": 1,
+   "units": 0,
+   "diameter": 3.0,
+   "included_angle": null,
+   "flat_diameter": null,
+   "num_flutes": 2,
+   "flute_length": null,
+   "tip_radius": null,
+   "id": "aspire-08"
+  },
+  {
+   "tool_type": 1,
+   "units": 0,
+   "diameter": 3.0,
+   "included_angle": null,
+   "flat_diameter": null,
+   "num_flutes": 2,
+   "flute_length": null,
+   "tip_radius": null,
+   "id": "aspire-09"
+  },
+  {
+   "tool_type": 1,
+   "units": 0,
+   "diameter": 5.0,
+   "included_angle": null,
+   "flat_diameter": null,
+   "num_flutes": 1,
+   "flute_length": null,
+   "tip_radius": null,
+   "id": "aspire-10"
+  },
+  {
+   "tool_type": 1,
+   "units": 0,
+   "diameter": 6.35,
+   "included_angle": null,
+   "flat_diameter": null,
+   "num_flutes": 1,
+   "flute_length": null,
+   "tip_radius": null,
+   "id": "aspire-11"
+  },
+  {
+   "tool_type": 1,
+   "units": 0,
+   "diameter": 6.35,
+   "included_angle": null,
+   "flat_diameter": null,
+   "num_flutes": 2,
+   "flute_length": null,
+   "tip_radius": null,
+   "id": "aspire-12"
+  },
+  {
+   "tool_type": 1,
+   "units": 0,
+   "diameter": 24.0,
+   "included_angle": null,
+   "flat_diameter": null,
+   "num_flutes": 3,
+   "flute_length": null,
+   "tip_radius": null,
+   "id": "aspire-13"
+  },
+  {
+   "tool_type": 4,
+   "units": 0,
+   "diameter": 6.35,
+   "included_angle": 30.0,
+   "flat_diameter": 0.1,
+   "num_flutes": null,
+   "flute_length": null,
+   "tip_radius": null,
+   "id": "aspire-14"
+  },
+  {
+   "tool_type": 4,
+   "units": 0,
+   "diameter": 6.35,
+   "included_angle": 30.0,
+   "flat_diameter": 0.1,
+   "num_flutes": null,
+   "flute_length": null,
+   "tip_radius": null,
+   "id": "aspire-15"
+  },
+  {
+   "tool_type": 4,
+   "units": 0,
+   "diameter": 6.35,
+   "included_angle": 60.0,
+   "flat_diameter": 0.1,
+   "num_flutes": null,
+   "flute_length": null,
+   "tip_radius": null,
+   "id": "aspire-16"
+  },
+  {
+   "tool_type": 5,
+   "units": 0,
+   "diameter": 3.175,
+   "included_angle": 10.8,
+   "flat_diameter": null,
+   "num_flutes": 2,
+   "flute_length": null,
+   "tip_radius": 0.75,
+   "id": "aspire-17"
+  },
+  {
+   "tool_type": 5,
+   "units": 0,
+   "diameter": 3.175,
+   "included_angle": 10.8,
+   "flat_diameter": null,
+   "num_flutes": 2,
+   "flute_length": null,
+   "tip_radius": 0.75,
+   "id": "aspire-18"
+  },
+  {
+   "tool_type": 5,
+   "units": 0,
+   "diameter": 3.175,
+   "included_angle": 10.8,
+   "flat_diameter": null,
+   "num_flutes": 2,
+   "flute_length": null,
+   "tip_radius": 1.0,
+   "id": "aspire-19"
+  },
+  {
+   "tool_type": 5,
+   "units": 0,
+   "diameter": 6.35,
+   "included_angle": 10.8,
+   "flat_diameter": null,
+   "num_flutes": 2,
+   "flute_length": null,
+   "tip_radius": 0.5,
+   "id": "aspire-20"
+  },
+  {
+   "tool_type": 9,
+   "units": 0,
+   "diameter": 3.0,
+   "included_angle": 90.0,
+   "flat_diameter": null,
+   "num_flutes": null,
+   "flute_length": null,
+   "tip_radius": null,
+   "id": "aspire-21"
+  }
+ ]
+}

@@ -29,7 +29,7 @@ coupe) et tracés par ``wrap.preview_polylines``.
 import math
 
 from ..i18n import Msg, UserError, tr, tr_msg
-from ..tools.model import tapered_ball_cutter
+from ..tools.model import tapered_ball_cutter, taper_cutter
 from . import wrap as wrapmod
 
 KINDS = {
@@ -42,7 +42,7 @@ SIDES = ("outside", "inside", "on")
 WRAP_TOOLS = ("endmill", "ballend", "bullnose")
 #: fraises coniques (V, gravure, chanfrein, conique à bout rond) : la finition 3D rotative les accepte (cône
 #: d'OpenCamLib)
-CONE_TOOLS = ("vbit", "engrave", "chamfer", "taperedball")
+CONE_TOOLS = ("vbit", "engrave", "chamfer", "taperedball", "taper")
 #: écart de discrétisation des contours déroulés (mm)
 DEFLECTION = 0.01
 #: longueur maximale d'un morceau de passe de paroi radiale (le contact est recalculé à chaque point, mm)
@@ -1165,6 +1165,18 @@ def cutter_spec(tool):
         if half <= 1e-6 or top <= ball + 1e-6:
             return ("drop", ball, ball / 2.0, length), ball / 2.0
         return ("ballcone", ball, top, math.radians(half)), top / 2.0
+    if tool.tool_type == "taper":  # conique à bout plat, torique ou rond (``taper_cutter``)
+        _tip, d, rc, top, half = taper_cutter(g)
+        a = math.radians(half)
+        if half <= 1e-6 or top <= d + 1e-6:  # sans cône
+            if rc > 1e-9:
+                return ("drop", d, rc, length), d / 2.0
+            return ("cyl", d, length), d / 2.0
+        if rc >= d / 2.0 - 1e-9:
+            return ("ballcone", d, top, a), top / 2.0
+        if rc > 1e-9:
+            return ("bullcone", d, rc, top, a), top / 2.0
+        return ("cylcone", d, top, a), top / 2.0
     if tool.tool_type in CONE_TOOLS and g.tip_included_angle_deg:
         half = math.radians(g.tip_included_angle_deg / 2.0)
         tip = g.tip_diameter or 0.0
@@ -1183,7 +1195,7 @@ def cutter_from_spec(spec):
         return ball_or_bull(*args)
     ocl = ocl_module()
     return {"cyl": ocl.CylCutter, "cylcone": ocl.CylConeCutter, "cone": ocl.ConeCutter,
-            "ballcone": ocl.BallConeCutter}[kind](*args)
+            "ballcone": ocl.BallConeCutter, "bullcone": ocl.BullConeCutter}[kind](*args)
 
 
 def make_cutter(tool):
