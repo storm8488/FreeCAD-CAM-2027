@@ -138,6 +138,8 @@ class StockPage(Page):
         self.width = spin(setup.get("width", 100.0), 0.1)
         self.height = spin(setup.get("height", 20.0), 0.1)
         self.radius = spin(setup.get("radius", 25.0), 0.1)
+        # brut rond saisi au diamètre (cote d'une barre : Ø49) ; le rayon, caché, reste le réglage enregistré
+        self.diameter = spin(2.0 * setup.get("radius", 25.0), 0.2, 10000.0)
         self.xy = spin(setup.get("xy", 2.0), 0.0, 1000.0)
         self.ztop = spin(setup.get("z_top", 0.0), 0.0, 1000.0)
         self.zbot = spin(setup.get("z_bottom", 0.0), 0.0, 1000.0)
@@ -146,6 +148,7 @@ class StockPage(Page):
         self.size_labels = {}
         for w, label in ((self.length, tr("Length (X)")), (self.width, tr("Width (Y)")),
                          (self.height, tr("Thickness (Z)")), (self.radius, tr("Radius")),
+                         (self.diameter, tr("Diameter")),
                          (self.xy, tr("XY margin")), (self.ztop, tr("Top margin")), (self.zbot, tr("Bottom margin")),
                          (self.thickness, tr("Sheet thickness")),
                          (self.sheet_margin, tr("Sheet margin around the drawing"))):
@@ -244,15 +247,19 @@ class StockPage(Page):
         lay.addStretch(1)
 
         self.fields = {"box_margins": (self.xy, self.ztop, self.zbot), "box": (self.length, self.width, self.height),
-                       "cylinder": (self.radius, self.height), "sheet": (self.thickness, self.sheet_margin),
-                       "cylinder_x": (self.radius, self.xy) if has_models else (self.radius, self.length)}
-        self.lengths = (self.length, self.width, self.height, self.radius, self.xy, self.ztop, self.zbot,
-                        self.thickness, self.sheet_margin, self.off_x, self.off_y)
+                       "cylinder": (self.diameter, self.height), "sheet": (self.thickness, self.sheet_margin),
+                       "cylinder_x": (self.diameter, self.xy) if has_models else (self.diameter, self.length)}
+        self.lengths = (self.length, self.width, self.height, self.radius, self.diameter, self.xy, self.ztop,
+                        self.zbot, self.thickness, self.sheet_margin, self.off_x, self.off_y)
+        self.radius.setVisible(False)
+        self.size_labels[self.radius].setVisible(False)
+        self.diameter.valueChanged.connect(lambda v: self._sync(self.radius, v / 2.0))
+        self.radius.valueChanged.connect(lambda v: self._sync(self.diameter, v * 2.0))
         kind.currentIndexChanged.connect(self._kind_changed)
         self.ptype.buttonClicked.connect(self._type_changed)
         for b in self.unit_buttons.values():
             b.toggled.connect(self._units_changed)
-        for w in (self.length, self.width, self.radius, self.xy):
+        for w in (self.length, self.width, self.radius, self.diameter, self.xy):
             w.valueChanged.connect(self._show_points)
         self.resolution.currentIndexChanged.connect(self._show_points)
         self.use_offset.toggled.connect(self._show_fields)
@@ -294,6 +301,14 @@ class StockPage(Page):
         self.off_y.setEnabled(positioned and self.use_offset.isChecked())
         self.follow_note.setVisible(not positioned)
         self._show_points()
+
+    @staticmethod
+    def _sync(w, value):
+        """Rayon et diamètre du brut rond suivis l'un par l'autre (sans boucle)."""
+        if abs(w.value() - value) > 1e-9:
+            w.blockSignals(True)
+            w.setValue(value)
+            w.blockSignals(False)
 
     def _kind_changed(self, _i=None):
         rotary = self.kind.currentData() == "cylinder_x"
@@ -384,7 +399,7 @@ class StockPage(Page):
         ptype = next(k for k, b in self.ptype_buttons.items() if b.isChecked())
         return jobsetup.normalized({
             "project_type": ptype, "kind": self.kind.currentData(), "length": self._mm(self.length),
-            "width": self._mm(self.width), "height": self._mm(self.height), "radius": self._mm(self.radius),
+            "width": self._mm(self.width), "height": self._mm(self.height), "radius": self._mm(self.diameter) / 2.0,
             "xy": self._mm(self.xy), "z_top": self._mm(self.ztop), "z_bottom": self._mm(self.zbot),
             "thickness": self._mm(self.thickness), "sheet_margin": self._mm(self.sheet_margin), "units": self._unit,
             "z_zero": "bed" if self.z_buttons["bed"].isChecked() else "top",
