@@ -276,6 +276,10 @@ def run_mush(tmp):
 
 def main():
     FreeCAD.ConfigSet("SuppressRecomputeRequiredDialog", "True")
+    if os.environ.get("BENCH_FAULT"):  # trace Python d'un plantage natif
+        import faulthandler
+
+        faulthandler.enable(open(os.environ["BENCH_FAULT"], "w"), all_threads=True)
     if not os.environ.get("BENCH_SERIAL"):
         from cam2027.project import parallel_rotary
 
