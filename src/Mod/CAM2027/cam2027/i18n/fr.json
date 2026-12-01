@@ -1395,6 +1395,7 @@
   "wrapped machining: select the unrolled drawing": "usinage enroulé : sélectionnez le dessin déroulé",
   "wrapped machining: the depth must be below the start (negative, under the surface)": "usinage enroulé : la profondeur doit être sous le départ (négative, sous la surface)",
   "wrapped machining: the step down must be positive": "usinage enroulé : la passe doit être positive",
+  "4-axis material check: move {n} has a coordinate that is not a number (NaN or infinite): recompute the operation": "contrôle matière 4 axes : le mouvement {n} a une coordonnée qui n'est pas un nombre (NaN ou infini) : recalculez l'opération",
   "wrapped machining: {n:.0f} passes from the start to the depth (at most {m}): check the start and the depth, or raise the step down": "usinage enroulé : {n:.0f} passes du départ à la profondeur (au plus {m}) : vérifiez le départ et la profondeur, ou augmentez la passe",
   "wrapped pocket: the drawing has no closed contour": "poche enroulée : le dessin n'a aucun contour fermé",
   "wrapped pocket: the stepover must be between 0 and the tool diameter": "poche enroulée : le pas doit être compris entre 0 et le diamètre de l'outil",

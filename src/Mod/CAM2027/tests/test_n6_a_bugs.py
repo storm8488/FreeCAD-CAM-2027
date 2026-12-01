@@ -79,5 +79,24 @@ class TestWrapLevels(unittest.TestCase):
         self.assertEqual(rotary.levels(0.0, -1.0, 0.4), [-0.4, -0.8, -1.0])
 
 
+class TestNonFiniteStates(unittest.TestCase):
+    """Contrôle matière 4 axes : un état machine avec un Y ou un A non fini (NaN, infini : G-code abîmé) donnait
+    des colonnes à -9,2e18 et une IndexError brute dans ``_cells`` ; X ou Z non finis passaient en silence. Refus
+    clair (``UserError`` traduite) à la place."""
+
+    def test_refused(self):
+        from cam2027.i18n import UserError
+        from cam2027.project import sim, sim_rotary
+
+        for idx in range(4):
+            for bad in (float("nan"), float("inf"), -float("inf")):
+                st = sim_rotary.RadialStock(0.0, 20.0, 12.0, res=0.5)
+                s = [10.0, 0.0, 5.0, 0.3]
+                s[idx] = bad
+                with self.assertRaises(UserError, msg=(idx, bad)) as cm:
+                    st.sweep_states([(False, (10.0, 0.0, 15.0, 0.0)), (False, tuple(s))], sim.ToolProfile("ball", 6.0))
+                self.assertIn(cm.exception.template, __import__("tests.test_n6_matrix4", fromlist=["*"])._fr_catalog())
+
+
 if __name__ == "__main__":
     unittest.main()

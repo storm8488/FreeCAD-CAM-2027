@@ -697,6 +697,9 @@ class RadialStock(object):
         R = self.radius
         step = min(self.res_x, self.res_t * R) / 2.0
         B = np.array([s for _r, s in states], dtype=float).reshape(-1, 4)
+        bad = np.nonzero(~np.isfinite(B).all(axis=1))[0]
+        if len(bad):  # G-code abîmé (NaN, infini) : Y ou A non fini donnait des colonnes hors de la carte
+            raise UserError("4-axis material check: move {n} has a coordinate that is not a number (NaN or infinite): recompute the operation", n=int(bad[0]) + 1)  # noqa: E501
         rapid = np.array([r for r, _s in states], dtype=bool)
         A = np.concatenate([B[:1], B[:-1]])  # mouvement i : état i - 1 -> état i ; le premier : sur place
         xlo, xhi = self.xs[0] - profile.radius - self.res_x, self.xs[-1] + profile.radius + self.res_x
