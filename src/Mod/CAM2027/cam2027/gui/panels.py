@@ -1298,9 +1298,11 @@ def show_tool_library(field=None, tool_id=None):
 
 
 class _UndoObserver(object):
-    """Annuler / Rétablir (Ctrl+Z, Ctrl+Y) : la liste des opérations suit le document. Chaque action CAM2027
-    finit par le calcul des parcours, donc l'état rétabli est un état calculé ; FreeCAD marque pourtant les
-    objets rétablis « modifiés » (« à recalculer » dans la liste) : la marque est retirée."""
+    """Refresh Undo/Redo without marking restored, computed paths as needing recompute.
+
+    Geometry must keep its dirty marks: deferred rotary calculation can have updated model clones
+    outside the edit transaction, so they still need to follow the restored source.
+    """
 
     def slotUndoDocument(self, doc):
         self._restored(doc)
@@ -1313,7 +1315,9 @@ class _UndoObserver(object):
 
         if docobjects.find_info(doc) is not None:
             for obj in doc.Objects:
-                if "Touched" in obj.State:
+                # Deferred rotary refresh updates model clones after the edit transaction.
+                # Undo restores the source; keep geometry dirty so its clones can follow it.
+                if "Touched" in obj.State and not {"Shape", "Mesh"}.intersection(obj.PropertiesList):
                     obj.purgeTouched()
         QtCore.QTimer.singleShot(0, refresh_project_panel)
 
@@ -1346,6 +1350,9 @@ _undo_observer = None
 def ensure_project_panel():
     """Navigateur métier (dock « CAM2027_Project » de la coquille) ; l'observateur du document est posé une fois."""
     global _undo_observer
+    from ..project import autorecompute
+
+    autorecompute.install()
     if _undo_observer is None:
         _undo_observer = _UndoObserver()
         FreeCAD.addDocumentObserver(_undo_observer)

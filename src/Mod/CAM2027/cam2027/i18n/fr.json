@@ -2289,5 +2289,9 @@
   "rotary scallop: unsupported cutter profile": "Crête rotative : profil de fraise non pris en charge",
   "rotary scallop: the height must be finite and positive": "Crête rotative : la hauteur doit être finie et strictement positive",
   "rotary scallop: the radius must be finite and positive": "Crête rotative : le rayon doit être fini et strictement positif",
-  "rotary scallop: unknown stepover mode": "Crête rotative : mode de calcul du pas inconnu"
+  "rotary scallop: unknown stepover mode": "Crête rotative : mode de calcul du pas inconnu",
+  "Automatically recalculate rotary toolpaths": "Recalcul automatique des parcours rotatifs",
+  "Recalculate stale 4-axis operations when the relief or model changes.": "Recalculer les opérations 4 axes périmées lorsque le relief ou le modèle change.",
+  "Recalculating rotary toolpaths after a model change...": "Recalcul des parcours rotatifs après modification du modèle…",
+  "Rotary recalculation is in progress. Wait before exporting.": "Le recalcul rotatif est en cours. Attendez avant d'exporter."
 }

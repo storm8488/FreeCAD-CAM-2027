@@ -1621,6 +1621,9 @@ class Project(object):
                     self._generate_wrap(op)
                 except Exception as exc:  # référence d'arête disparue... : en échec, nommée par l'export
                     self._wrap_failed(op, exc)
+        from . import autorecompute
+
+        autorecompute.flush(self)
 
     def empty_wrap_issues(self):
         """Erreur d'export pour chaque opération enroulée active sans aucun mouvement de coupe (calcul en échec,

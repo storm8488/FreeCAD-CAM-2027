@@ -414,6 +414,13 @@ class Navigator(QtWidgets.QWidget):
         self.recompute_button.clicked.connect(lambda: _run("CAM2027_Compute"))
         # sur sa ligne : à côté de ▲ ▼ et « Plus… », le libellé français était coupé (106 px pour 183, T2)
         lay.addWidget(self.recompute_button)
+        from ..project import autorecompute
+
+        self.auto_rotary = QtWidgets.QCheckBox(tr("Automatically recalculate rotary toolpaths"))
+        self.auto_rotary.setToolTip(tr("Recalculate stale 4-axis operations when the relief or model changes."))
+        self.auto_rotary.setChecked(autorecompute.enabled())
+        self.auto_rotary.toggled.connect(autorecompute.set_enabled)
+        lay.addWidget(self.auto_rotary)
         row2.addStretch(1)
         more = QtWidgets.QToolButton()
         more.setText(tr("More..."))
