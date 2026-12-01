@@ -1149,6 +1149,157 @@ def tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, ti
     return moves, info
 
 
+#: reprise 4 axes : surépaisseur minimale reprise par défaut (mm) ; plus mince, la matière laissée est la crête
+#: normale d'une finition
+EXCESS_MIN = 0.1
+#: reprise 4 axes : pas de la carte de matière restante (contrôle matière, mm)
+REST4_RESOLUTION = 0.25
+REST4_NOTHING = ("4-axis rest machining: the previous operations leave no excess stock thicker than {e:g} mm on the "
+                 "part: nothing to machine")
+REST4_NO_PREVIOUS = ("4-axis rest machining {op}: no previous operation in the program, nothing to take the excess "
+                     "stock from: place it after the roughing or finishing")
+#: dialogue : texte d'information et aide du champ de la surépaisseur minimale
+REST4_INFO = ("Round stock R {r} mm. The material check of the previous operations of the program locates the "
+              "excess stock left on the part; this finer tool only cuts there (radial pass, tilted rest pass "
+              "optional), X, Z and A together (G93).")
+REST4_EXCESS_TIP = ("Only the zones where the previous operations leave more stock than this on the part are "
+                    "machined (thinner: normal scallops of a finishing).")
+
+
+def _windows(stock, x, theta, r, reach):
+    """Fenêtres des cellules de ``stock`` (``RadialStock``) sous l'empreinte d'une fraise de rayon ``reach`` dont la
+    pointe est en ``(x, theta, r)`` (tableaux) : ``(i0, i1, j0, j1)``, lignes ``i0..i1-1`` et colonnes ``j0..j1-1``
+    d'une carte répétée trois fois en angle (``_tiled``, tour complet ; sinon bordée de vide)."""
+    np = _np()
+    nx, nt = stock.r.shape
+    x0, t0 = stock.xs[0] - stock.res_x / 2.0, stock.ts[0] - stock.res_t / 2.0
+    i0 = np.clip(np.floor((x - reach - x0) / stock.res_x), 0, nx).astype(int)
+    i1 = np.clip(np.floor((x + reach - x0) / stock.res_x) + 1, 0, nx).astype(int)
+    half = np.minimum(reach / np.maximum(r, reach), math.pi)  # demi-angle de l'empreinte au rayon de la pointe
+    u = np.mod(theta - t0, 2.0 * math.pi) if stock.full_turn else theta - t0
+    j0 = np.clip(np.floor((u - half) / stock.res_t) + nt, 0, 3 * nt).astype(int)
+    j1 = np.clip(np.floor((u + half) / stock.res_t) + 1 + nt, 0, 3 * nt).astype(int)
+    whole = half >= math.pi - 1e-12
+    j0, j1 = np.where(whole, nt, j0), np.where(whole, 2 * nt, j1)
+    return i0, i1, j0, j1
+
+
+def _tiled(stock, a, fill):
+    """Carte ``a`` (X, angle) répétée trois fois en angle (tour complet) ou bordée de ``fill`` (fenêtre)."""
+    np = _np()
+    if stock.full_turn:
+        return np.concatenate([a, a, a], axis=1)
+    pad = np.full(a.shape, fill, dtype=a.dtype)
+    return np.concatenate([pad, a, pad], axis=1)
+
+
+def rest4_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, stock, excess,
+                excess_min=EXCESS_MIN, tilt=True, tilt_deg=TILT_DEG, rest_threshold=REST_THRESHOLD, spec=None,
+                bodies=None, stock_x=None):
+    """Reprise 4 axes : finition (``finish_moves`` : passe radiale, reprise inclinée si ``tilt``) de la fraise fine,
+    gardée seulement là où son empreinte (rayon ``tool_radius`` autour de la pointe, en X et le long de l'arc)
+    couvre une cellule où les opérations d'avant laissent plus de ``excess_min`` sur la pièce.
+
+    ``stock`` : ``RadialStock`` balayé par les opérations d'avant (``sim_rotary.rest_map``), ``excess`` : sa
+    surépaisseur par cellule (``RadialStock.excess``). Lignes limitées aux X des cellules signalées (plus le rayon de
+    la fraise). Chaque morceau gardé (deux points au moins, élargi d'un point de chaque côté sur sa ligne) : rapide au
+    plan de sécurité, descente rapide à 1 mm au-dessus de la matière restante la plus haute sous les empreintes du
+    morceau, plongée, coupe, retour au plan de sécurité. ``info`` : celui de la finition, plus ``rest_cells``
+    (cellules signalées), ``excess_max``, ``rest_segments``, ``rest_points`` et ``engagement`` (surépaisseur la
+    plus épaisse sous les morceaux gardés).
+
+    Corps de l'outil (``bodies`` : queue, pince, porte-outil) : refus si, sur un morceau, un corps descend sous la
+    matière restante la plus haute sous son empreinte (carte ``stock``, fenêtre du rayon du corps) : contrôle local,
+    au lieu de la matière la plus haute de tout le brut (bouts du brut non usinés)."""
+    np = _np()
+    if excess_min < 0:
+        raise UserError("4-axis rest machining: the minimum excess stock must not be negative")
+    finite = np.isfinite(excess)
+    flagged = finite & (excess > excess_min)
+    if not flagged.any():
+        raise UserError(REST4_NOTHING, e=excess_min)
+    rows = np.flatnonzero(flagged.any(axis=1))
+    half_x = stock.res_x / 2.0
+    lo = max(model.x_min, float(stock.xs[rows[0]]) - half_x - tool_radius)
+    hi = min(model.x_max, float(stock.xs[rows[-1]]) + half_x + tool_radius)
+    if hi - lo < sample:
+        lo, hi = lo - sample / 2.0, hi + sample / 2.0
+    moves, info = finish_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, tilt_deg=tilt_deg,
+                               rest_threshold=rest_threshold, x_range=(lo, hi), spec=spec, bodies=bodies, tilt=tilt,
+                               stock_x=stock_x)
+    feed = [k for k, m in enumerate(moves) if m[0] != "rapid"]
+    info.update(rest_cells=int(flagged.sum()), excess_max=float(excess[finite].max()), rest_segments=0,
+                rest_points=0, engagement=0.0)
+    if not feed:
+        return [], info
+    fm = [moves[k] for k in feed]
+    x = np.array([m[1] for m in fm])
+    dy = np.array([m[4] if len(m) > 4 else 0.0 for m in fm])
+    h = np.array([stock_radius + m[3] for m in fm])
+    theta = np.array([m[2] for m in fm]) / stock_radius + np.arctan2(dy, h)
+    i0, i1, j0, j1 = _windows(stock, x, theta, np.hypot(dy, h), tool_radius)
+    sat = np.zeros((flagged.shape[0] + 1, 3 * flagged.shape[1] + 1))
+    sat[1:, 1:] = _tiled(stock, flagged, False).cumsum(axis=0).cumsum(axis=1)
+    hit = (sat[i1, j1] - sat[i0, j1] - sat[i1, j0] + sat[i0, j0]) > 0.5
+    keep = dict(zip(feed, range(len(feed))))
+    surface = _tiled(stock, stock.surface(), -np.inf)
+    thick = _tiled(stock, np.where(finite, excess, 0.0), 0.0)
+    # lignes : mouvements d'avance consécutifs au même angle et au même décalage Y
+    lines, cur, key = [], [], None
+    for k, m in enumerate(moves):
+        if m[0] == "rapid":
+            if cur:
+                lines.append(cur)
+            cur, key = [], None
+            continue
+        mk = (m[2], m[4] if len(m) > 4 else 0.0)
+        if cur and mk != key:
+            lines.append(cur)
+            cur = []
+        cur.append(k)
+        key = mk
+    if cur:
+        lines.append(cur)
+    out = []
+    for line in lines:
+        q = np.array([keep[k] for k in line])
+        good = hit[q]
+        grown = good.copy()
+        grown[1:] |= good[:-1]
+        grown[:-1] |= good[1:]
+        run = []
+        for n in list(range(len(q))) + [None]:
+            if n is not None and grown[n]:
+                run.append(n)
+                continue
+            if len(run) >= 2:
+                idx = q[run]
+                a0, a1 = int(i0[idx].min()), int(i1[idx].max())
+                b0, b1 = int(j0[idx].min()), int(j1[idx].max())
+                top = float(surface[a0:a1, b0:b1].max()) if a1 > a0 and b1 > b0 else stock_radius
+                info["engagement"] = max(info["engagement"],
+                                         float(thick[a0:a1, b0:b1].max()) if a1 > a0 and b1 > b0 else 0.0)
+                for rb, above in bodies or ():
+                    rr = np.hypot(dy[idx], h[idx] + above)  # bas du corps : distance à l'axe
+                    w0, w1, v0, v1 = _windows(stock, x[idx], theta[idx], rr, rb)
+                    a0b, a1b, b0b, b1b = int(w0.min()), int(w1.max()), int(v0.min()), int(v1.max())
+                    if a1b > a0b and b1b > b0b and float(surface[a0b:a1b, b0b:b1b].max()) > float(rr.min()) + 1e-6:
+                        raise UserError("4-axis machining: the tool holder or shank (radius {r:.1f} mm, {a:.1f} mm above the tip) would rub the stock left around the tool, down to {d:.1f} mm from the axis: lengthen the tool stickout, or rough with a bigger tool first",  # noqa: E501
+                                        r=rb, a=above, d=float(rr.min()))
+                first, last = moves[line[run[0]]], moves[line[run[-1]]]
+                extra = tuple(first[4:])
+                down = min(safe_z, max(top - stock_radius + 1.0, first[3] + 1.0))
+                out += [("rapid", first[1], first[2], safe_z) + extra, ("rapid", first[1], first[2], down) + extra,
+                        ("plunge",) + tuple(first[1:])]
+                out += [moves[line[n]] for n in run[1:]]
+                out.append(("rapid", last[1], last[2], safe_z) + extra)
+                info["rest_segments"] += 1
+                info["rest_points"] += len(run)
+            run = []
+    check_tip_above_axis(out, stock_radius)
+    return _plunge_steps(out), info
+
+
 def cutter_spec(tool):
     """Description de la fraise OpenCamLib d'un outil de la bibliothèque (plate, boule, torique, conique), à
     passer aux processus de calcul : ``(description, rayon)``."""
@@ -1414,10 +1565,13 @@ def check_keepout(moves, zones, stock_radius, tool_radius, bodies=(), cutter=Non
 KINDS4 = {
     "rotary4_rough": "4-axis roughing",
     "rotary4_finish": "4-axis finishing",
+    "rotary4_rest": "4-axis rest machining",
 }
 #: fraises de l'ébauche 4 axes (plate, boule, torique) et de la finition 4 axes (boule, V, conique à bout rond)
 ROUGH4_TOOLS = ("endmill", "ballend", "bullnose")
 FINISH4_TOOLS = ("ballend", "vbit", "engrave", "taperedball")
+#: reprise 4 axes : mêmes fraises que la finition (une plus fine que celles d'avant)
+REST4_TOOLS = FINISH4_TOOLS
 
 
 # -- opérations du projet -------------------------------------------------------------------------------------------
@@ -1439,6 +1593,12 @@ def defaults(kind):
         # ``from_rough`` : nom de l'opération d'ébauche 4 axes dont la finition part (None : brut rond entier)
         base = {"stepover": 0.5, "sample": 0.25, "tilt": True, "tilt_deg": TILT_DEG,
                 "rest_threshold": REST_THRESHOLD, "from_rough": None, "safe_margin": 5.0}
+    elif kind == "rotary4_rest":
+        # ``excess_min`` : surépaisseur laissée par les opérations d'avant à partir de laquelle une zone est reprise ;
+        # ``resolution`` : pas de la carte de matière (contrôle matière 4 axes)
+        base = {"stepover": 0.3, "sample": 0.2, "tilt": True, "tilt_deg": TILT_DEG,
+                "rest_threshold": REST_THRESHOLD, "excess_min": EXCESS_MIN, "resolution": REST4_RESOLUTION,
+                "safe_margin": 5.0}
     return base
 
 
@@ -1650,6 +1810,11 @@ def _compute4(project, op, rec, center, radius, zones):
     asm, _tool, holder = project.library.resolve_assembly(rec["assembly_id"])
     bodies = tool_bodies(tool, asm, holder)
     start, start_key = None, None
+    if kind == "rotary4_rest":
+        prior = _previous_ops(project, op)
+        if not prior:
+            raise UserError(REST4_NO_PREVIOUS, op=op.Label)
+        start_key = ("rest", _paths_digest(prior))  # mémoire : mêmes parcours d'avant, même matière laissée
     if kind == "rotary4_finish" and p.get("from_rough"):
         rough, rrec = _rough_of(project, op, p)
         _m, _i, _h, start = _compute4(project, rough, rrec, center, radius, zones)
@@ -1662,6 +1827,12 @@ def _compute4(project, op, rec, center, radius, zones):
     hit = _MEMO.get(key) if key is not None else None
     if hit is not None:
         return list(hit[1]), dict(hit[2]), hit, hit[3]
+    if kind == "rotary4_rest":
+        from . import sim_rotary
+
+        left, excess, simulated = sim_rotary.rest_map(project, op, p["resolution"])
+        if not simulated:
+            raise UserError(REST4_NO_PREVIOUS, op=op.Label)
     model = RotaryModel(shapes, center, obstacles=_obstacles(zones))
     _check_part_in_stock(model.r_max, radius)
     cutter = cutter_from_spec(spec)
@@ -1669,6 +1840,12 @@ def _compute4(project, op, rec, center, radius, zones):
         moves, info, stock = rough_moves(model, radius, cutter, tool_r, p["stepover"], p["sample"], safe,
                                          p["step_down"], p["leave"], spec=spec, bodies=bodies, stock_x=stock_x)
         top = 0.0
+    elif kind == "rotary4_rest":
+        moves, info = rest4_moves(model, radius, cutter, tool_r, p["stepover"], p["sample"], safe, left, excess,
+                                  excess_min=p["excess_min"], tilt=bool(p.get("tilt", True)), tilt_deg=p["tilt_deg"],
+                                  rest_threshold=p["rest_threshold"], spec=spec, bodies=bodies, stock_x=stock_x)
+        stock, top = None, None  # corps contrôlés contre la matière restante locale (``rest4_moves``)
+        del left, excess
     else:
         moves, info = finish_moves(model, radius, cutter, tool_r, p["stepover"], p["sample"], safe,
                                    tilt_deg=p["tilt_deg"], rest_threshold=p["rest_threshold"], start=start,
@@ -1679,12 +1856,41 @@ def _compute4(project, op, rec, center, radius, zones):
         info.pop(k, None)
     moves = _clear_entry(moves, zones, radius, safe)
     check_keepout(moves, zones, radius, tool_r, bodies, cutter=cutter)
-    check_bodies_clear(moves, bodies, radius, top)
+    if top is not None:
+        check_bodies_clear(moves, bodies, radius, top)
     if key is not None:
         _MEMO[key] = ((), moves, dict(info), stock)
         while len(_MEMO) > MEMO_MAX:
             _MEMO.pop(next(iter(_MEMO)))
     return moves, info, None, stock
+
+
+def _previous_ops(project, op):
+    """Objets du programme (habillages compris) actifs et placés avant ``op`` qui coupent (outil connu, pas un
+    palpage) : la matière qu'ils laissent est celle de la reprise 4 axes ``op``."""
+    from . import dressups as dressupmod
+
+    reg = project.registry
+    out = []
+    for obj in project.operations():
+        base = dressupmod.base_operation(obj)
+        if base.Name == op.Name:
+            break
+        rec = reg.get(base.Name) or {}
+        if getattr(base, "Active", True) is not False and rec.get("tool_id") and rec.get("kind") != "probe":
+            out.append(obj)
+    return out
+
+
+def _paths_digest(objs):
+    """Empreinte des parcours calculés de ``objs`` (clé de la mémoire des calculs de la reprise 4 axes)."""
+    import hashlib
+
+    h = hashlib.sha256()
+    for obj in objs:
+        h.update(obj.Name.encode("utf-8"))
+        h.update(obj.Path.toGCode().encode("utf-8"))
+    return h.hexdigest()
 
 
 def _clear_entry(moves, zones, radius, safe):
@@ -1794,9 +2000,29 @@ def _fingerprint4(project, rec):
         rrec = project.registry.get(name) if name else None
         if rrec is not None:
             data.append(one(rrec))
+        if rec.get("kind") == "rotary4_rest":
+            data.append(_previous_key(project, rec))
         return json.dumps(data, sort_keys=True, default=str)
     except Exception as exc:  # assemblage disparu... : empreinte introuvable, l'export le dira
         return "unknown: %s" % exc
+
+
+def _previous_key(project, rec):
+    """Ce dont dépend la matière laissée avant la reprise 4 axes ``rec`` : opérations actives d'avant (ordre,
+    réglages, outil, empreinte des opérations 4 axes)."""
+    from . import dressups as dressupmod
+
+    reg = project.registry
+    out = []
+    for obj in project.operations():
+        base = dressupmod.base_operation(obj)
+        r = reg.get(base.Name) or {}
+        if r.get("tool_controller") == rec.get("tool_controller"):
+            return out
+        if getattr(base, "Active", True) is not False:
+            out.append([obj.Name, r.get("kind"), r.get("params"), r.get("tool_id"), r.get("assembly_id"),
+                        r.get("index_deg"), r.get("fp4")])
+    return out
 
 
 def export_issues(project):
@@ -1879,6 +2105,8 @@ def add_operation(project, kind, name, assembly_id, preset_id, base=None, params
         raise UserError("4-axis roughing needs a flat, ball or bull nose end mill")
     if kind == "rotary4_finish" and tool.tool_type not in FINISH4_TOOLS:
         raise UserError("4-axis finishing needs a ball, V or tapered ball end mill")
+    if kind == "rotary4_rest" and tool.tool_type not in REST4_TOOLS:
+        raise UserError("4-axis rest machining needs a ball, V or tapered ball end mill")
     if surface:
         make_cutter(tool)
     elif tool.tool_type not in WRAP_TOOLS:
