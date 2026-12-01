@@ -2246,5 +2246,9 @@
   "{name} (not before this operation)": "{name} (pas avant cette opération)",
   "4-axis operation {op} was computed for another model, A axis, stock, tool holder or roughing: recompute it": "L'opération 4 axes {op} a été calculée pour un autre modèle, axe A, brut, porte-outil ou ébauche : recalculez-la",
   "cannot convert rotary feed to G94: use absolute millimetre linear moves with a known start and an F word": "Conversion de l'avance rotative en G94 impossible : utilisez des mouvements linéaires absolus en millimètres, avec une position initiale connue et un mot F",
-  "rotary G94 feed rounds to zero: increase post precision": "L'avance rotative G94 est arrondie à zéro : augmentez la précision du postprocesseur"
+  "rotary G94 feed rounds to zero: increase post precision": "L'avance rotative G94 est arrondie à zéro : augmentez la précision du postprocesseur",
+  "Automatically recalculate rotary toolpaths": "Recalcul automatique des parcours rotatifs",
+  "Recalculate stale 4-axis operations when the relief or model changes.": "Recalculer les opérations 4 axes périmées lorsque le relief ou le modèle change.",
+  "Recalculating rotary toolpaths after a model change...": "Recalcul des parcours rotatifs après modification du modèle…",
+  "Rotary recalculation is in progress. Wait before exporting.": "Le recalcul rotatif est en cours. Attendez avant d'exporter."
 }
