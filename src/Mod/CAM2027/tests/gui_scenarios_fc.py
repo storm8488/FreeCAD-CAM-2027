@@ -48,7 +48,7 @@ def _ensure_tapered(proj):
     return tool
 
 
-def scenario(scenario, tmp, tool_name, kind="rotary3d"):
+def scenario(scenario, tmp, tool_name, kind="rotary3d", length=100.0):
     import numpy as np
 
     from cam2027.gui import shell
@@ -65,7 +65,7 @@ def scenario(scenario, tmp, tool_name, kind="rotary3d"):
     n6r.G = f5.G = G
     try:
         __import__("tests.gui_scenarios_c4", fromlist=["*"])._machine_with_a = lambda h: (real(h), v4._wrap400(h))
-        proj = n6r._figurine_round(scenario, tmp, radius=25.0, length=100.0, fit=True)
+        proj = n6r._figurine_round(scenario, tmp, radius=25.0, length=length, fit=True)
     finally:
         __import__("tests.gui_scenarios_c4", fromlist=["*"])._machine_with_a = real
     if proj is None:
@@ -174,6 +174,49 @@ def scenario(scenario, tmp, tool_name, kind="rotary3d"):
     G.pump(0.3)
 
 
+def scenario_jaws_refused(scenario, tmp):
+    """Figurine ajustée au brut R25 x 100, collée aux mors du K12-100 (2,2 mm) : la finition 3D rotative à la boule
+    de 6 mm est refusée (vraie collision, décision de l'utilisateur du 01/12), avec le mors et l'endroit."""
+    from tests import gui_scenarios_v4 as v4
+    from tests import gui_scenarios_n5f5 as f5
+    from tests import gui_scenarios_n6r as n6r
+
+    v4.G = n6r.G = f5.G = G
+    _user_library()
+    real = __import__("tests.gui_scenarios_c4", fromlist=["*"])._machine_with_a
+    try:
+        __import__("tests.gui_scenarios_c4", fromlist=["*"])._machine_with_a = lambda h: (real(h), v4._wrap400(h))
+        proj = n6r._figurine_round(scenario, tmp, radius=25.0, length=100.0, fit=True)
+    finally:
+        __import__("tests.gui_scenarios_c4", fromlist=["*"])._machine_with_a = real
+    if proj is None:
+        return
+    tool = proj.library.search("6 mm ball end mill")[0]
+    asm = proj.library.assemblies_for_tool(tool.id)[0].id
+
+    def fill(dlg):
+        G.combo_select(G.find_combo_with(dlg, "rotary3d"), "rotary3d")
+        dlg.asm.user_chose = True
+        dlg.asm.set_assembly(asm)
+        dlg._fill_presets()
+        if os.environ.get("FC_STEPOVER"):
+            dlg.manual_stepover.setChecked(True)
+            dlg.stepover.setValue(float(os.environ["FC_STEPOVER"]))
+            dlg.sample.setValue(float(os.environ["FC_SAMPLE"]))
+        return True
+
+    G.driver.handlers[G.tr("Rotary machining (continuous A axis)")] = fill
+    before = set(o.Name for o in proj.wrapped_operations())
+    msgs = G.run_command(scenario, "CAM2027_RotaryMachining") or []
+    new = [o for o in proj.wrapped_operations() if o.Name not in before]
+    text = " | ".join(t for _k, t in msgs)
+    G.log("  FC %s: %d new operation(s), messages %s" % (scenario, len(new), text[:300]))
+    if new:
+        G.problem(scenario, "rotary 3D finishing against the jaws was accepted")
+    if "mors du mandrin" not in text or "X -47.8" not in text:
+        G.problem(scenario, "refusal message without the jaws and X -47.8: %r" % text[:300])
+
+
 def _run(name, fn):
     try:
         fn()
@@ -187,8 +230,12 @@ def scenarios(h, files, tmp):
 
     G = types.SimpleNamespace(**h)
     return (
-        ("fc-tapered", lambda: _run("fc-tapered", lambda: scenario("fc-tapered", tmp, TAPERED))),
-        ("fc-ball6", lambda: _run("fc-ball6", lambda: scenario("fc-ball6", tmp, "6 mm ball end mill"))),
+        # brut de 110 : la figurine (ajustée au rayon) reste à 7 mm des mors du K12-100, comme l'utilisateur la
+        # placerait ; collée aux mors (brut de 100), le refus est vérifié par fc-jaws-refused
+        ("fc-tapered", lambda: _run("fc-tapered", lambda: scenario("fc-tapered", tmp, TAPERED, length=110.0))),
+        ("fc-ball6", lambda: _run("fc-ball6", lambda: scenario("fc-ball6", tmp, "6 mm ball end mill",
+                                                               length=110.0))),
+        ("fc-jaws-refused", lambda: _run("fc-jaws-refused", lambda: scenario_jaws_refused("fc-jaws-refused", tmp))),
         ("fc-4axes-tapered", lambda: _run("fc-4axes-tapered", lambda: scenario("fc-4axes-tapered", tmp, TAPERED,
                                                                               "rotary4_finish"))),
     )
