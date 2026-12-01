@@ -23,6 +23,7 @@ STALL_FACTOR = 4.0
 STALL_MIN_S = 30.0
 
 _JOB = []  # poignée de l'objet job Windows, créé au premier processus
+_LIVE = []  # processus lancés par ``start`` (``live``, ``stop_all``)
 
 
 def _job():
@@ -70,6 +71,7 @@ def start(args, **kw):
     env.setdefault("OPENBLAS_NUM_THREADS", "1")
     kw["env"] = env
     proc = subprocess.Popen(args, **kw)
+    _LIVE[:] = [p for p in _LIVE if p.poll() is None] + [proc]
     job = _job()
     if job is not None:
         try:
@@ -82,6 +84,38 @@ def start(args, **kw):
         except Exception:
             pass
     return proc
+
+
+def live():
+    """Processus de calcul lancés par ``start`` encore vivants."""
+    _LIVE[:] = [p for p in _LIVE if p.poll() is None]
+    return list(_LIVE)
+
+
+def kill_workers(procs, timeout=5.0):
+    """Arrête les processus ``procs`` encore vivants : tous d'abord, puis l'attente de leur fin (``timeout`` en
+    tout). Jamais interrompu par « Arrêter le calcul » (``operations.GuiTicker.PROTECTED``) : avant, l'arrêt répété
+    toutes les 0,3 s tombait dans l'attente du 1er processus tué (1 Go à libérer) et les 7 autres continuaient
+    (retour de l'utilisateur, carpe koï, nuit 6)."""
+    alive = [p for p in procs if p.poll() is None]
+    for p in alive:
+        try:
+            p.kill()
+        except OSError:
+            pass
+    end = time.time() + timeout
+    for p in alive:
+        try:
+            p.wait(max(0.0, end - time.time()))
+        except Exception:
+            pass
+
+
+def stop_all():
+    """Arrête tous les processus de calcul encore vivants : ceux d'un calcul précédent (arrêté, interrompu) quand
+    un nouveau calcul commence, et ceux d'un calcul qu'on vient d'arrêter. Protégé comme ``kill_workers``."""
+    kill_workers(live())
+    live()
 
 
 def wait(procs, stop=None, poll=0.05, label="parallel computation"):
@@ -105,13 +139,7 @@ def wait(procs, stop=None, poll=0.05, label="parallel computation"):
         if first is None and len(alive) < len(procs):
             first = elapsed
         if first is not None and elapsed > STALL_MIN_S + STALL_FACTOR * first:
-            for p in alive:
-                p.kill()
-            for p in alive:
-                try:
-                    p.wait(5)
-                except Exception:
-                    pass
+            kill_workers(alive)
             FreeCAD.Console.PrintWarning("CAM2027 %s: %d process(es) stalled after %.0f s (others done in %.1f s), "
                                          "computed again in series\n" % (label, len(alive), elapsed, first))
             return False

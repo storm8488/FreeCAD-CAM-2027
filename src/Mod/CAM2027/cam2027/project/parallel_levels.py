@@ -194,9 +194,7 @@ def _compute(model_shape, stock_shape, zs, stop=None):
             for i, d in zip(idx, data):
                 results[i] = tuple(_shape(x) for x in d)
     finally:
-        for p, _i, _o in procs:
-            if p.poll() is None:
-                p.kill()
+        workers.kill_workers([p for p, _i, _o in procs])
         for name in os.listdir(tmp):
             try:
                 os.remove(os.path.join(tmp, name))

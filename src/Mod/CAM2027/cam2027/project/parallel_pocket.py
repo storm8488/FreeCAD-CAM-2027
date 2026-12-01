@@ -87,9 +87,7 @@ def _run(tasks, files):
                 results.append(json.load(fp)["result"])
         return results
     finally:
-        for p, _o in procs:
-            if p.poll() is None:
-                p.kill()
+        workers.kill_workers([p for p, _o in procs])
         for name in os.listdir(tmp):
             try:
                 os.remove(os.path.join(tmp, name))

@@ -250,9 +250,7 @@ def _run_parallel(jobs, progress):
             for k, r in zip(idx, data["results"]):
                 results[k] = r
     finally:
-        for p, _i, _o in procs:
-            if p.poll() is None:
-                p.kill()
+        workers.kill_workers([p for p, _i, _o in procs])
         for name in os.listdir(tmp):
             try:
                 os.remove(os.path.join(tmp, name))

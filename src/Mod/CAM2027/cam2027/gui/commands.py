@@ -59,6 +59,10 @@ class busy(object):
         self.ticker = None
 
     def __enter__(self):
+        if not opsmod.GuiTicker._depth:  # nouveau calcul : les processus d'un calcul précédent sont arrêtés
+            from ..project import workers
+
+            workers.stop_all()
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
             FreeCADGui.getMainWindow().statusBar().showMessage(self.message)
@@ -101,6 +105,10 @@ class busy(object):
             pass
         stopped_here = exc_type is not None and issubclass(exc_type, opsmod.ComputationStopped)
         self.stopped = self.stopped or stopped_here
+        if self.stopped:  # « Arrêter le calcul » : aucun processus de calcul ne lui survit
+            from ..project import workers
+
+            workers.stop_all()
         if self.stopped and self.project is not None:
             opsmod.hold_stopped(self.project.doc)
         if self.stopped:

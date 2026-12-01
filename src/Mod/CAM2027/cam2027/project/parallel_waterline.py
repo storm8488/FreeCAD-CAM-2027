@@ -75,9 +75,7 @@ def compute(op, obj, scan_lines, depths, len_sl, pts_per_line):
                 for i, cmds in json.load(fp)["layers"]:
                     results[i] = [Path.Command(name, params) for name, params in cmds]
     finally:
-        for p, _o in procs:
-            if p.poll() is None:
-                p.kill()
+        workers.kill_workers([p for p, _o in procs])
         for name in os.listdir(tmp):
             try:
                 os.remove(os.path.join(tmp, name))
