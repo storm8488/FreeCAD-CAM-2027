@@ -65,6 +65,12 @@ def shot():
         assert page is not None and page.four_axis_group is not None
         evidence.append("4-axis buttons: " + ", ".join(b.text() for b in page.four_axis_buttons.values()))
         evidence.append("first family button: " + list(page.family_buttons.values())[0].text())
+        vp = page.scroll_area.viewport()
+        for b in list(page.four_axis_buttons.values()) + list(page.family_buttons.values()):
+            right = b.mapTo(vp, QtCore.QPoint(b.width(), 0)).x()
+            assert right <= vp.width(), "clipped: %s (%d > %d)" % (b.text(), right, vp.width())
+        evidence.append("no button clipped (viewport %d px): %s" % (vp.width(), "; ".join(
+            b.text() for b in list(page.four_axis_buttons.values()) + list(page.family_buttons.values()))))
         FreeCADGui.getMainWindow().grab().save(os.path.join(OUT, "f2-add-operation.png"))
         page.four_axis_buttons["rotary4_rough"].click()
         QtCore.QTimer.singleShot(1500, second)

@@ -43,6 +43,23 @@ class TestFourAxisGroup(_ProjectCase):
         self.assertEqual(calls, [(True, "rotary4_rough"), (True, "rotary4_finish"), (True, "rotary4_rest"),
                                  (True, None), (False, None), (True, "wrap_contour"), (True, "wrap_pocket")])
 
+    def test_no_button_clipped_at_panel_width(self):
+        from cam2027.gui.qt import QtCore, QtWidgets
+
+        page = self._page(True)
+        page.resize(500, 900)  # panneau de tâche (≈ 440 px réels ; la police hors écran est plus large)
+        page.show()
+        for _ in range(5):
+            _app().processEvents()
+        buttons = list(page.four_axis_buttons.values()) + list(page.family_buttons.values())
+        for b in buttons:
+            right = b.mapTo(page, QtCore.QPoint(b.width(), 0)).x()
+            self.assertLessEqual(right, page.width(), b.text())
+            self.assertTrue(b.text() == b._full or b.text().endswith("…"), b.text())
+            self.assertEqual(b.toolTip(), b._full)
+        self.assertLessEqual(page.scroll_area.widget().minimumSizeHint().width(), page.scroll_area.viewport().width())
+        page.hide()
+
 
 if __name__ == "__main__":
     unittest.main()
