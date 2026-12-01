@@ -179,5 +179,43 @@ class TestNonFiniteStates(unittest.TestCase):
                 self.assertIn(cm.exception.template, __import__("tests.test_n6_matrix4", fromlist=["*"])._fr_catalog())
 
 
+class TestChuckRetract(unittest.TestCase):
+    """Constat du lot C (cas réel : figurine, brut R25, mandrin Ø80) : la finition 4 axes était refusée « la fraise
+    toucherait le mandrin ... (à 40,0 mm de l'axe, rayon du mandrin 40,0 mm) », même avec 15 mm de hauteur de
+    sécurité. Les coupes passaient bien au-dessus du mandrin (obstacle du calcul), mais les remontées rapides se
+    faisaient à la hauteur de sécurité (brut + marge), sous le rayon du mandrin + sa marge, là où la fraise déborde
+    au-dessus de ses mors. Les remontées près du mandrin doivent passer au-dessus de lui ; une vraie collision reste
+    refusée."""
+
+    def test_finish_near_chuck_accepted(self):
+        from cam2027.project import rotary
+        from tests.test_n6_matrix4 import R, _project
+
+        proj = _project("N6 chuck retract", stock_len=60.0, x_start=-1.0)
+        self.addCleanup(proj.close)
+        lib = proj.library
+        t = [t for t in lib.tools.values() if t.name == "N6 ball 6"][0]
+        for safe in (5.0, 15.0):
+            op, _rec = rotary.add_operation(proj, "rotary4_finish", "F%g" % safe, lib.assemblies_for_tool(t.id)[0].id,
+                                            t.presets[0].id,
+                                            params={"stepover": 3.0, "sample": 1.0, "safe_margin": safe})
+            zones, _w = rotary.keepout_zones(proj.machine, (-1.0, 59.0), R)
+            moves = rotary._MEMO[next(reversed(rotary._MEMO))][1]
+            low = [m for m in moves if m[0] == "rapid" and m[1] - 3.0 < -1.0 + rotary.KEEPOUT_MARGIN
+                   and R + m[3] < zones[0][2] + rotary.KEEPOUT_MARGIN - 0.1]
+            self.assertEqual(low, [], safe)
+            proj.remove_operation(op)
+
+    def test_real_collision_still_refused(self):
+        from cam2027.i18n import UserError
+        from cam2027.project import rotary
+
+        zones = [(-60.0, -1.0, 40.0, "chuck")]
+        # coupe à 30 mm de l'axe, la fraise (R3) déborde de 2 mm au-dessus du mandrin (rayon 40)
+        moves = [("rapid", 0.0, 0.0, 20.0), ("cut", 1.0, 0.0, 5.0), ("cut", 5.0, 0.0, 5.0)]
+        with self.assertRaises(UserError):
+            rotary.check_keepout(rotary._lift_rapids(moves, zones, 25.0, 15.0, 3.0), zones, 25.0, 3.0)
+
+
 if __name__ == "__main__":
     unittest.main()

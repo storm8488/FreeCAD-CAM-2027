@@ -1694,6 +1694,7 @@ def _compute4(project, op, rec, center, radius, zones):
     del model
     for k in ("grid", "across"):  # tableaux, infini : ni dans le registre (JSON) ni utiles après le calcul
         info.pop(k, None)
+    moves = _lift_rapids(moves, zones, radius, safe, max([tool_r] + [rb for rb, _a in bodies]))
     moves = _clear_entry(moves, zones, radius, safe)
     check_keepout(moves, zones, radius, tool_r, bodies, cutter=cutter)
     check_bodies_clear(moves, bodies, radius, top)
@@ -1702,6 +1703,20 @@ def _compute4(project, op, rec, center, radius, zones):
         while len(_MEMO) > MEMO_MAX:
             _MEMO.pop(next(iter(_MEMO)))
     return moves, info, None, stock
+
+
+def _lift_rapids(moves, zones, radius, safe, reach):
+    """Remontées au-dessus des zones interdites : quand la fraise (ou un corps, rayon ``reach``) passe à portée d'une
+    zone en X, les rapides faits à la hauteur de sécurité ``safe`` montent au rayon de la zone + ``KEEPOUT_MARGIN``
+    (comme ``_clear_entry``). Les coupes, elles, contournent déjà la zone (obstacle du calcul). Tous ces rapides
+    montent ensemble : un rapide entre deux hauteurs différentes descendrait en biais au-dessus de la zone."""
+    near = [r + KEEPOUT_MARGIN - radius for x0, x1, r, _n in zones
+            if any(x0 - KEEPOUT_MARGIN - reach < m[1] < x1 + KEEPOUT_MARGIN + reach for m in moves)]
+    clear = max(near, default=safe)
+    if clear <= safe:
+        return moves
+    return [(m[0], m[1], m[2], clear) + tuple(m[4:]) if m[0] == "rapid" and abs(m[3] - safe) < 1e-9 else m
+            for m in moves]
 
 
 def _clear_entry(moves, zones, radius, safe):
