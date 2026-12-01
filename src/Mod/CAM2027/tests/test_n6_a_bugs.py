@@ -247,5 +247,37 @@ class TestLevelsNoProgress(unittest.TestCase):
         self.assertIn(cm.exception.template, _fr_catalog())
 
 
+class TestStartTieBreak(unittest.TestCase):
+    """Relecture gpt-6-astra (3) : deux départs d'arête aux mêmes (Y, X) arrondis (contour qui repasse par son point
+    le plus bas) : le départ choisi dépendait encore de l'arête par laquelle OpenCascade fait commencer le fil."""
+
+    def test_cyclic_permutations(self):
+        from cam2027.project import rotary
+
+        keys = [(0.0, 0.0), (2.0, -1.0), (2.0, 1.0), (0.0, 0.0), (3.0, 2.0), (1.0, 3.0)]
+        seen = set()
+        for k in range(len(keys)):
+            rot = keys[k:] + keys[:k]
+            i = rotary._start_index(rot)
+            seen.add(tuple(rot[i:] + rot[:i]))
+        self.assertEqual(len(seen), 1)
+
+    def test_real_wire_rotations(self):
+        """Fil fermé réel : chaque permutation circulaire de ses arêtes recommence au même sommet."""
+        import Part
+
+        from cam2027.project import rotary
+
+        V = FreeCAD.Vector
+        pts = [V(0, 0, 0), V(4, 1, 0), V(5, 4, 0), V(1, 5, 0), V(-2, 3, 0)]
+        edges = [Part.LineSegment(pts[i], pts[(i + 1) % len(pts)]).toShape() for i in range(len(pts))]
+        firsts = set()
+        for k in range(len(edges)):
+            w = rotary._canonical_start(Part.Wire(edges[k:] + edges[:k]))
+            p = w.OrderedEdges[0].firstVertex(True).Point
+            firsts.add((round(p.x, 6), round(p.y, 6)))
+        self.assertEqual(firsts, {(0.0, 0.0)})
+
+
 if __name__ == "__main__":
     unittest.main()

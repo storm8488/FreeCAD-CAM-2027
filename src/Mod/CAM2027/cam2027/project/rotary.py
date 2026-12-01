@@ -124,9 +124,15 @@ def _canonical_start(wire):
     edges = wire.OrderedEdges
     if len(edges) < 2:
         return wire
-    keys = [(round(p.y, 6), round(p.x, 6)) for p in (e.firstVertex(True).Point for e in edges)]
-    i = keys.index(min(keys))
+    i = _start_index([(round(p.y, 6), round(p.x, 6)) for p in (e.firstVertex(True).Point for e in edges)])
     return wire if i == 0 else Part.Wire(edges[i:] + edges[:i])
+
+
+def _start_index(keys):
+    """Indice de départ : plus petite clé ; à égalité (contour qui repasse par son point le plus bas), la suite des
+    départs qui viennent ensuite départage, quelle que soit l'arête par laquelle le fil commence."""
+    low = min(keys)
+    return min((i for i, k in enumerate(keys) if k == low), key=lambda i: keys[i:] + keys[:i])
 
 
 def _polyline(wire, ky_back):
