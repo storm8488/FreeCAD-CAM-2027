@@ -100,7 +100,7 @@ class TestModelFingerprintOnBigMesh(unittest.TestCase):
     """Empreinte 4 axes d'une pièce issue d'un maillage : bon marché une fois les triangles lus, même après la perte
     de sa mémoire par objet (clone recalculé, autre document) ; un relief modifié change toujours l'empreinte."""
 
-    N = 161
+    N = 401  # 320 000 facettes : la relecture à froid reste mesurable (lecture binaire FZ3 : 16 ms à N = 161)
 
     def setUp(self):
         from cam2027.project import importers, rotary, sim
