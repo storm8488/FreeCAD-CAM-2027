@@ -16,6 +16,11 @@ MOD = os.path.dirname(HERE)
 if MOD not in sys.path:
     sys.path.insert(0, MOD)
 
+# résultat d'un lancement précédent effacé tout de suite : un lancement qui casse avant la fin ne laisse jamais un
+# ancien « OK » à lire (le verdict est la ligne « RESULT: » de ce fichier, jamais le code de retour seul)
+with open(os.path.join(HERE, "last-run.txt"), "w", encoding="utf-8") as _fp:
+    _fp.write("RESULT: FAIL (run_all.py not finished)\n")
+
 from tests import no_throttle  # noqa: E402
 
 no_throttle.disable()  # Windows 11 bride un FreeCADCmd sans fenêtre : durées des tests faussées sinon
@@ -35,11 +40,9 @@ only = [a for a in sys.argv[1:] if a.startswith("test_")]
 if only:
     names = [n for n in names if n in only]
 
-suite = unittest.TestSuite()
-loader = unittest.TestLoader()
-for name in names:
-    module = __import__("tests." + name, fromlist=["*"])
-    suite.addTests(loader.loadTestsFromModule(module))
+from tests import run_all_guard  # noqa: E402
+
+suite, _broken = run_all_guard.load_suite(names)  # module qui ne se charge pas = erreur de la suite
 
 stream = open(os.path.join(HERE, "last-run.txt"), "w", encoding="utf-8")
 
@@ -55,7 +58,10 @@ class Tee(object):
 
 
 result = unittest.TextTestRunner(stream=Tee(), verbosity=2).run(suite)
+summary = ("CAM2027 TESTS: run=%d failures=%d errors=%d skipped=%d"
+           % (result.testsRun, len(result.failures), len(result.errors), len(result.skipped)))
+stream.write(summary + "\n" + run_all_guard.verdict(result) + "\n")
 stream.close()
-print("CAM2027 TESTS: run=%d failures=%d errors=%d skipped=%d"
-      % (result.testsRun, len(result.failures), len(result.errors), len(result.skipped)))
+print(summary)
+print(run_all_guard.verdict(result))
 sys.exit(0 if result.wasSuccessful() else 1)
