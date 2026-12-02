@@ -66,86 +66,139 @@ inline real cyl_edge(real x, real R, real ax, real ay, real az, real bx, real by
     return best;
 }
 
-__kernel void drop(__global const real *tri, __global const int *cell_start, __global const int *cell_tris,
-                   __global const real *px, __global const int *pjob,
-                   __global const real *jc, __global const real *js, __global const real *jdy,
-                   __global const int *jsec,
-                   const real x0, const real bxw, const int nxb, const int nsec,
-                   const real R, const int kind, const int off, const int npts, __global real *out) {
-    int i = get_global_id(0);
-    if (i >= npts) return;
-    i += off;
-    real x = px[i];
-    int j = pjob[i];
-    real best = -INFINITY;
-    real xbf = floor((x - x0) / bxw);
-    if (xbf >= 0.0 && xbf < (real)nxb) {
-        int cell = ((int)xbf) * nsec + jsec[j];
-        real c = jc[j], s = js[j], dy = jdy[j];
-        real R2 = R * R;
-        int k1 = cell_start[cell + 1];
-        for (int k = cell_start[cell]; k < k1; ++k) {
-            __global const real *p = tri + 9 * (long)cell_tris[k];
-            real ax = p[0], ay = p[1] * c - p[2] * s - dy, az = p[1] * s + p[2] * c;
-            real bx = p[3], by = p[4] * c - p[5] * s - dy, bz = p[4] * s + p[5] * c;
-            real cx = p[6], cy = p[7] * c - p[8] * s - dy, cz = p[7] * s + p[8] * c;
-            if (fmax(az, fmax(bz, cz)) <= 0.0) continue;                 /* facette sous l'axe (CPU : tzmax > 0) */
-            if (fmin(ax, fmin(bx, cx)) > x + R || fmax(ax, fmax(bx, cx)) < x - R) continue;
-            if (fmin(ay, fmin(by, cy)) > R || fmax(ay, fmax(by, cy)) < -R) continue;
-            /* sommets */
-            real d2;
-            if (kind == 0) {
-                d2 = (ax - x) * (ax - x) + ay * ay; if (d2 <= R2) best = fmax(best, az + sqrt(R2 - d2) - R);
-                d2 = (bx - x) * (bx - x) + by * by; if (d2 <= R2) best = fmax(best, bz + sqrt(R2 - d2) - R);
-                d2 = (cx - x) * (cx - x) + cy * cy; if (d2 <= R2) best = fmax(best, cz + sqrt(R2 - d2) - R);
-            } else {
-                d2 = (ax - x) * (ax - x) + ay * ay; if (d2 <= R2) best = fmax(best, az);
-                d2 = (bx - x) * (bx - x) + by * by; if (d2 <= R2) best = fmax(best, bz);
-                d2 = (cx - x) * (cx - x) + cy * cy; if (d2 <= R2) best = fmax(best, cz);
-            }
-            /* face */
-            real ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
-            real nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-            real nl = sqrt(nx * nx + ny * ny + nz * nz);
-            if (nl > 0.0) {
-                nx /= nl; ny /= nl; nz /= nl;
-                if (nz < 0.0) { nx = -nx; ny = -ny; nz = -nz; }
-                if (nz > 1e-12) {
-                    real qx, qy;
-                    if (kind == 0) { qx = x - R * nx; qy = -R * ny; }
-                    else {
-                        real nxy = sqrt(nx * nx + ny * ny);
-                        if (nxy > 0.0) { qx = x - R * nx / nxy; qy = -R * ny / nxy; } else { qx = x; qy = 0.0; }
-                    }
-                    if (inside_xy(qx, qy, ax, ay, bx, by, cx, cy) > 0.0) {
-                        real zq = az - (nx * (qx - ax) + ny * (qy - ay)) / nz;
-                        best = fmax(best, kind == 0 ? zq + R * nz - R : zq);
-                    }
-                }
-            }
-            /* arêtes */
-            if (kind == 0) {
-                best = fmax(best, ball_edge(x, R, ax, ay, az, bx, by, bz));
-                best = fmax(best, ball_edge(x, R, bx, by, bz, cx, cy, cz));
-                best = fmax(best, ball_edge(x, R, cx, cy, cz, ax, ay, az));
-            } else {
-                best = fmax(best, cyl_edge(x, R, ax, ay, az, bx, by, bz));
-                best = fmax(best, cyl_edge(x, R, bx, by, bz, cx, cy, cz));
-                best = fmax(best, cyl_edge(x, R, cx, cy, cz, ax, ay, az));
-            }
+/* contacts du triangle (repère tourné) avec la fraise au point (x, 0) ; normale unitaire (nx, ny, nz >= 0) */
+inline real contact(real x, real R, int kind, real ax, real ay, real az, real bx, real by, real bz,
+                    real cx, real cy, real cz, real nx, real ny, real nz, int face) {
+    real R2 = R * R, best = -INFINITY, d2;
+    if (kind == 0) {
+        d2 = (ax - x) * (ax - x) + ay * ay; if (d2 <= R2) best = fmax(best, az + sqrt(R2 - d2) - R);
+        d2 = (bx - x) * (bx - x) + by * by; if (d2 <= R2) best = fmax(best, bz + sqrt(R2 - d2) - R);
+        d2 = (cx - x) * (cx - x) + cy * cy; if (d2 <= R2) best = fmax(best, cz + sqrt(R2 - d2) - R);
+    } else {
+        d2 = (ax - x) * (ax - x) + ay * ay; if (d2 <= R2) best = fmax(best, az);
+        d2 = (bx - x) * (bx - x) + by * by; if (d2 <= R2) best = fmax(best, bz);
+        d2 = (cx - x) * (cx - x) + cy * cy; if (d2 <= R2) best = fmax(best, cz);
+    }
+    if (face) {
+        real qx, qy;
+        if (kind == 0) { qx = x - R * nx; qy = -R * ny; }
+        else {
+            real nxy = sqrt(nx * nx + ny * ny);
+            if (nxy > 0.0) { qx = x - R * nx / nxy; qy = -R * ny / nxy; } else { qx = x; qy = 0.0; }
+        }
+        if (inside_xy(qx, qy, ax, ay, bx, by, cx, cy) > 0.0) {
+            real zq = az - (nx * (qx - ax) + ny * (qy - ay)) / nz;
+            best = fmax(best, kind == 0 ? zq + R * nz - R : zq);
         }
     }
+    if (kind == 0) {
+        best = fmax(best, ball_edge(x, R, ax, ay, az, bx, by, bz));
+        best = fmax(best, ball_edge(x, R, bx, by, bz, cx, cy, cz));
+        best = fmax(best, ball_edge(x, R, cx, cy, cz, ax, ay, az));
+    } else {
+        best = fmax(best, cyl_edge(x, R, ax, ay, az, bx, by, bz));
+        best = fmax(best, cyl_edge(x, R, bx, by, bz, cx, cy, cz));
+        best = fmax(best, cyl_edge(x, R, cx, cy, cz, ax, ay, az));
+    }
+    return best;
+}
+
+#define GP 8
+#define WG 64
+
+/* un groupe de travail (WG fils) par groupe d'au plus GP points voisins de la même ligne et de la même case ;
+   chaque fil lit une facette sur WG de la case, la tourne une fois et la teste contre les points du groupe */
+#define TEST_TRIANGLE(T)                                                                                     \
+    {                                                                                                        \
+        __global const real *p = tri + 9 * (long)(T);                                                       \
+        real ax = p[0], ay = p[1] * c - p[2] * s - dy, az = p[1] * s + p[2] * c;                             \
+        real bx = p[3], by = p[4] * c - p[5] * s - dy, bz = p[4] * s + p[5] * c;                             \
+        real cx = p[6], cy = p[7] * c - p[8] * s - dy, cz = p[7] * s + p[8] * c;                             \
+        if (fmax(az, fmax(bz, cz)) > zcut                                                                    \
+            && !(fmin(ax, fmin(bx, cx)) > xhi + R || fmax(ax, fmax(bx, cx)) < xlo - R)                       \
+            && !(fmin(ay, fmin(by, cy)) > R || fmax(ay, fmax(by, cy)) < -R)) {                              \
+            real ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;         \
+            real nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;                     \
+            real nl = sqrt(nx * nx + ny * ny + nz * nz);                                                     \
+            int face = 0;                                                                                    \
+            if (nl > 0.0) {                                                                                  \
+                nx /= nl; ny /= nl; nz /= nl;                                                                \
+                if (nz < 0.0) { nx = -nx; ny = -ny; nz = -nz; }                                              \
+                face = nz > 1e-12;                                                                           \
+            }                                                                                                \
+            for (int q = 0; q < GP; ++q)                                                                     \
+                if (q < np)                                                                                  \
+                    best[q] = fmax(best[q], contact(xs[q], R, kind, ax, ay, az, bx, by, bz, cx, cy, cz,      \
+                                                    nx, ny, nz, face));                                      \
+        }                                                                                                    \
+    }
+
+/* un groupe de travail (WG fils) par groupe d'au plus GP points voisins d'une même ligne ; les facettes du
+   secteur d'angle de la ligne sont triées par X min : recherche dichotomique de la première qui peut toucher,
+   puis chaque fil lit une facette sur WG (facette tournée une fois, testée contre les points du groupe) ;
+   facettes longues en X (rares) : liste à part du secteur, lue en entier. Facettes sous ``zcut`` (0 : sous
+   l'axe, filtre exact du CPU ; corps : sans effet sur le résultat) ignorées. */
+__kernel __attribute__((reqd_work_group_size(WG, 1, 1)))
+void drop(__global const real *tri, __global const real *txmin,
+          __global const int *s_start, __global const int *s_ids, __global const int *l_start,
+          __global const int *l_ids, const real L0,
+          __global const real *px, __global const int *pjob, __global const int *gstart, __global const int *gcount,
+          __global const real *jc, __global const real *js, __global const real *jdy, __global const int *jsec,
+          const real R, const int kind, const real zcut, const int goff, __global real *out) {
+    __local real red[WG * GP];
+    int g = get_group_id(0) + goff;
+    int lid = get_local_id(0);
+    int p0 = gstart[g], np = gcount[g];
+    int j = pjob[p0];
+    real xs[GP], best[GP];
+    real xlo = INFINITY, xhi = -INFINITY;
+    for (int q = 0; q < GP; ++q) {
+        xs[q] = px[p0 + (q < np ? q : 0)];
+        best[q] = -INFINITY;
+        xlo = fmin(xlo, xs[q]); xhi = fmax(xhi, xs[q]);
+    }
+    real c = jc[j], s = js[j], dy = jdy[j];
+    int sec = jsec[j];
+    real lo = xlo - R - L0, hi = xhi + R;
+    int a = s_start[sec], b = s_start[sec + 1];
+    while (a < b) {
+        int m = (a + b) >> 1;
+        if (txmin[s_ids[m]] < lo) a = m + 1; else b = m;
+    }
+    int k1 = s_start[sec + 1];
+    for (int k = a + lid; k < k1; k += WG) {
+        int t = s_ids[k];
+        if (txmin[t] > hi) break;
+        TEST_TRIANGLE(t)
+    }
+    k1 = l_start[sec + 1];
+    for (int k = l_start[sec] + lid; k < k1; k += WG) {
+        int t = l_ids[k];
+        TEST_TRIANGLE(t)
+    }
+    for (int q = 0; q < GP; ++q) red[q * WG + lid] = best[q];
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for (int h = WG / 2; h > 0; h >>= 1) {
+        if (lid < h)
+            for (int q = 0; q < GP; ++q) red[q * WG + lid] = fmax(red[q * WG + lid], red[q * WG + lid + h]);
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
     /* pointe jamais au-delà de l'axe (rotary._drop : np.maximum(z, 0)) ; rien trouvé : NaN */
-    out[i] = isinf(best) ? NAN : fmax(best, 0.0);
+    if (lid < np) {
+        real b = red[lid * WG];
+        out[p0 + lid] = isinf(b) ? NAN : fmax(b, 0.0);
+    }
 }
 """
 
-#: secteurs d'angle de la grille (2° chacun)
-SECTORS = 180
+#: secteurs d'angle de la grille (1° chacun)
+SECTORS = 360
 #: durée visée d'un lancement du noyau (s) : très en dessous des 2 s du TDR de Windows
 TARGET_S = 0.15
-#: premier lot (tests facette-point) avant d'avoir mesuré la vitesse de la carte
-FIRST_BUDGET = 20000000
+#: premier lot (facettes lues par les groupes) avant d'avoir mesuré la vitesse de la carte
+FIRST_BUDGET = 2000000
+#: points au plus par groupe de travail (``GP`` du noyau)
+GROUP = 8
 
 
 def _np():
@@ -172,18 +225,31 @@ def tri_dist_origin(ty, tz):
     return best
 
 
-def build_grid(X, y, z, f, W, sectors=SECTORS, bx=None):
-    """Grille (case de X × secteur d'angle) des facettes qui peuvent toucher une fraise de demi-largeur ``W`` :
-    ``(x0, bx, nxb, sectors, start, ids)`` (``start`` : début de chaque case dans ``ids``, CSR).
+def build_grid(X, y, z, f, W, sectors=SECTORS, rcut=None):
+    """Listes par secteur d'angle des facettes qui peuvent toucher une fraise de demi-largeur ``W``, triées par X
+    min : ``dict(sectors, L0, s_start, s_ids, l_start, l_ids, hist, hx0, hbx)`` (CSR ; ``l_*`` : facettes plus
+    longues que ``L0`` en X ; ``hist`` : nombre de facettes par secteur et tranche de X, pour répartir le travail).
+    ``rcut`` : facettes dont tous les sommets sont à moins de ``rcut`` de l'axe écartées (corps).
 
     Secteur d'un angle θ : ``floor(θ / Δ)``. À l'angle θ, un point de la pièce d'angle ψ = atan2(y, z) et de rayon r
-    est en y = r sin(ψ - θ) : il est sous la fraise (|y| <= W) seulement si θ est à moins de asin(W / r) de ψ (ou de
-    ψ + π, derrière l'axe). Une facette à la distance rmin de l'axe est donc gardée pour les θ de son étendue en
-    angle élargie de asin(W / rmin), et de la même plage + π ; si rmin <= W, pour tous les angles."""
+    est en y = r sin(ψ - θ) : il est sous la fraise (|y| <= W) seulement si θ est à moins de a = asin(W / r) de ψ, ou
+    de ψ + π (derrière l'axe). Une facette à la distance rmin de l'axe est donc gardée pour les θ de son étendue en
+    angle [lo, hi] élargie de asin(W / rmin) ; si rmin <= W, pour tous les angles. Derrière l'axe : la facette
+    ne compte que si un de ses sommets est devant (z > 0 après rotation, filtre exact du noyau), donc à moins de
+    π/2 de θ, alors qu'un de ses points est à moins de a de θ + π : son étendue vaut au moins π/2 - a. Seules ces
+    facettes (rares : près de l'axe ou très grandes) sont gardées derrière l'axe, et alors pour tous les angles."""
     np = _np()
     W = float(W) + 1e-6
-    tx, ty, tz = X[f], y[f], z[f]
-    n = len(f)
+    tx = X[f]
+    txmin, txmax = tx.min(axis=1), tx.max(axis=1)
+    if rcut is not None:
+        sel = np.flatnonzero(np.hypot(y, z)[f].max(axis=1) > rcut)
+    else:
+        sel = np.arange(len(f))
+    # tri par X min une fois : les listes des secteurs le restent (tri stable par secteur ensuite)
+    sel = sel[np.argsort(txmin[sel], kind="stable")]
+    fs = f[sel]
+    ty, tz = y[fs], z[fs]
     two_pi = 2.0 * math.pi
     dsec = two_pi / sectors
     psi = np.arctan2(ty, tz)
@@ -194,49 +260,38 @@ def build_grid(X, y, z, f, W, sectors=SECTORS, bx=None):
     rmin = tri_dist_origin(ty, tz)
     with np.errstate(divide="ignore", invalid="ignore"):
         a = np.arcsin(np.clip(W / np.where(rmin > 0.0, rmin, 1.0), 0.0, 1.0)) + 1e-9
-    full = (rmin <= W) | (hi - lo + 2.0 * a >= math.pi - 1e-9)
-    s0 = np.floor(np.mod(psi[:, 0] + lo - a, two_pi) / dsec).astype(np.int64)
-    width = psi[:, 0] + hi + a - (psi[:, 0] + lo - a)
-    cnt = (np.floor((np.mod(psi[:, 0] + lo - a, two_pi) + width) / dsec).astype(np.int64) - s0 + 1)
-    cnt = np.minimum(cnt, sectors)
-    # deux plages (devant et derrière l'axe) ; facettes « pleines » : tous les secteurs une fois
-    half = sectors // 2
-    s_starts = np.concatenate([np.where(full, 0, s0), np.where(full, 0, s0 + half)])
-    s_counts = np.concatenate([np.where(full, sectors, cnt), np.where(full, 0, cnt)])
-    s_tri = np.concatenate([np.arange(n), np.arange(n)])
-    keep = s_counts > 0
-    s_starts, s_counts, s_tri = s_starts[keep], s_counts[keep], s_tri[keep]
-    tot = int(s_counts.sum())
-    rep = np.repeat(np.arange(len(s_counts)), s_counts)
-    sec = (np.repeat(s_starts, s_counts) + (np.arange(tot) - np.repeat(np.cumsum(s_counts) - s_counts, s_counts)))
-    sec %= sectors
-    tri = s_tri[rep]
-    del rep
-    # doublons de secteurs (deux plages qui se recouvrent) : enlevés
-    key = tri * sectors + sec
-    key = np.unique(key)
-    tri, sec = key // sectors, key % sectors
-    del key
-    # cases de X
-    xmin_all, xmax_all = float(X.min()), float(X.max())
-    if bx is None:
-        bx = max(2.0 * W, 0.5)
-    x0 = xmin_all - W - 1.0
-    nxb = int(math.floor((xmax_all + W + 1.0 - x0) / bx)) + 1
-    txmin, txmax = tx.min(axis=1), tx.max(axis=1)
-    b_lo = np.floor((txmin - W - x0) / bx).astype(np.int64)
-    b_hi = np.floor((txmax + W - x0) / bx).astype(np.int64)
-    bc = (b_hi - b_lo + 1)[tri]
-    tot = int(bc.sum())
-    rep = np.repeat(np.arange(len(tri)), bc)
-    xb = np.repeat(b_lo[tri], bc) + (np.arange(tot) - np.repeat(np.cumsum(bc) - bc, bc))
-    cell = xb * sectors + sec[rep]
-    ids = tri[rep]
-    del rep, xb
-    order = np.argsort(cell, kind="stable")
-    cell, ids = cell[order], ids[order].astype(np.int32)
-    start = np.searchsorted(cell, np.arange(nxb * sectors + 1)).astype(np.int32)
-    return x0, float(bx), nxb, sectors, start, ids
+    full = (rmin <= W) | (hi - lo + 2.0 * a >= math.pi - 1e-9) | (hi - lo >= math.pi / 2.0 - a - 1e-9)
+    start = np.mod(psi[:, 0] + lo - a, two_pi)
+    s0 = np.floor(start / dsec).astype(np.int64)
+    cnt = np.floor((start + (hi - lo + 2.0 * a)) / dsec).astype(np.int64) - s0 + 1
+    cnt = np.where(full, sectors, np.minimum(cnt, sectors))
+    s0 = np.where(full, 0, s0)
+    del psi, d1, d2, lo, hi, rmin, a, start, ty, tz
+    ext = (txmax - txmin)[sel]
+    L0 = max(1.0, float(np.quantile(ext, 0.999)) if len(ext) else 1.0)
+    long_ = ext > L0
+    out = {"sectors": sectors, "L0": L0}
+    xmin_all = float(X.min()) - W - 1.0
+    hbx = 2.0
+    nh = int((float(X.max()) + W + 1.0 - xmin_all) / hbx) + 2
+    for name, part in (("s", ~long_), ("l", long_)):
+        idx = np.flatnonzero(part)
+        c1 = cnt[idx]
+        tot = int(c1.sum())
+        rep = np.repeat(idx.astype(np.int32), c1)
+        sec = (np.repeat(s0[idx], c1) + (np.arange(tot) - np.repeat(np.cumsum(c1) - c1, c1))) % sectors
+        sec = sec.astype(np.int16)
+        order = np.argsort(sec, kind="stable")  # tri par base pour 16 bits : ordre des X min gardé
+        sec, rep = sec[order], rep[order]
+        del order
+        out[name + "_start"] = np.searchsorted(sec, np.arange(sectors + 1)).astype(np.int32)
+        out[name + "_ids"] = sel[rep].astype(np.int32)
+        if name == "s":
+            hb = np.clip(((txmin[sel][rep] - xmin_all) / hbx).astype(np.int64), 0, nh - 1)
+            out["hist"] = np.bincount(sec.astype(np.int64) * nh + hb, minlength=sectors * nh).reshape(sectors, nh)
+        del sec, rep
+    out["hx0"], out["hbx"] = xmin_all, hbx
+    return out
 
 
 class Engine(object):
@@ -294,84 +349,96 @@ class Engine(object):
         tri[:, 0::3], tri[:, 1::3], tri[:, 2::3] = X[f], y[f], z[f]
         self.tri_buf = cl.Buffer(self.ctx, cl.mem_flags.READ_ONLY | cl.mem_flags.COPY_HOST_PTR,
                                  hostbuf=np.ascontiguousarray(tri))
-        self._keep.append(self.tri_buf)
+        self.txmin = np.ascontiguousarray(X[f].min(axis=1))
+        self.txmin_buf = cl.Buffer(self.ctx, cl.mem_flags.READ_ONLY | cl.mem_flags.COPY_HOST_PTR, hostbuf=self.txmin)
+        self._keep += [self.tri_buf, self.txmin_buf]
         self.model_key = key
         self.grids = {}
 
-    def grid(self, W):
+    def grid(self, W, rcut=None):
         np = _np()
-        key = round(float(W), 6)
+        key = (round(float(W), 6), None if rcut is None else round(float(rcut), 6))
         g = self.grids.get(key)
         if g is None:
             cl = self.cl
-            x0, bx, nxb, sectors, start, ids = build_grid(self.X, self.y, self.z, self.f, key)
-            if len(ids) == 0:
-                ids = np.zeros(1, dtype=np.int32)
+            g = build_grid(self.X, self.y, self.z, self.f, key[0], rcut=key[1])
             mf = cl.mem_flags.READ_ONLY | cl.mem_flags.COPY_HOST_PTR
-            g = dict(x0=x0, bx=bx, nxb=nxb, sectors=sectors, start=start,
-                     start_buf=cl.Buffer(self.ctx, mf, hostbuf=start), ids_buf=cl.Buffer(self.ctx, mf, hostbuf=ids),
-                     entries=len(ids))
-            self._keep += [g["start_buf"], g["ids_buf"]]
+            for name in ("s_start", "s_ids", "l_start", "l_ids"):
+                arr = g[name] if len(g[name]) else np.zeros(1, dtype=np.int32)
+                g[name + "_buf"] = cl.Buffer(self.ctx, mf, hostbuf=arr)
+                self._keep.append(g[name + "_buf"])
+            g["cum"] = np.cumsum(g["hist"], axis=1)
+            g["entries"] = len(g["s_ids"]) + len(g["l_ids"])
             self.grids[key] = g
         return g
 
-    def drop(self, jobs, kind, R, W, report=None):
+    def drop(self, jobs, kind, R, W, report=None, zcut=0.0):
         """Pointe de la fraise (``kind`` 0 boule, 1 plate ; rayon ``R``) pour chaque ``(theta, xs, dy)`` :
-        liste de tableaux (NaN : rien sous la fraise), bornée à l'axe comme ``rotary._drop``."""
+        liste de tableaux (NaN : rien sous la fraise), bornée à l'axe comme ``rotary._drop``. ``zcut`` > 0 (corps) :
+        facettes sous cette hauteur ignorées (résultat utile inchangé au-dessus)."""
         np = _np()
         cl = self.cl
-        g = self.grid(W)
+        g = self.grid(W, zcut if zcut > 0.0 else None)
         two_pi = 2.0 * math.pi
         dsec = two_pi / g["sectors"]
-        thetas = np.array([float(j[0]) for j in jobs])
+        thetas = [float(j[0]) for j in jobs]
         # mêmes cos / sin que le CPU (math.cos du float Python)
-        c = np.array([math.cos(t) for t in thetas.tolist()])
-        s = np.array([math.sin(t) for t in thetas.tolist()])
+        c = np.array([math.cos(t) for t in thetas])
+        s = np.array([math.sin(t) for t in thetas])
         dys = np.array([float(j[2]) if len(j) > 2 else 0.0 for j in jobs])
-        sec = (np.floor(np.mod(thetas, two_pi) / dsec).astype(np.int64) % g["sectors"]).astype(np.int32)
+        sec = np.floor(np.mod(np.array(thetas), two_pi) / dsec).astype(np.int64) % g["sectors"]
         sizes = np.array([len(j[1]) for j in jobs], dtype=np.int64)
         px = np.concatenate([np.asarray(j[1], dtype=float) for j in jobs]) if len(jobs) else np.zeros(0)
+        n = len(px)
+        out = np.full(n, np.nan)
+        if not n:
+            return np.split(out, np.cumsum(sizes)[:-1]) if len(jobs) else []
         pjob = np.repeat(np.arange(len(jobs), dtype=np.int32), sizes)
-        out = np.full(len(px), np.nan)
-        if len(px):
-            xb = np.floor((px - g["x0"]) / g["bx"])
-            ok = (xb >= 0) & (xb < g["nxb"])
-            cell = np.where(ok, xb, 0).astype(np.int64) * g["sectors"] + sec[pjob]
-            cost = np.where(ok, g["start"][cell + 1] - g["start"][cell], 0).astype(np.int64) + 1
-            cum = np.cumsum(cost)
-            jc = self._upload("jc", c)
-            js = self._upload("js", s)
-            jdy = self._upload("jdy", dys)
-            jsec = self._upload("jsec", sec)
-            pbuf_all = self._upload("px", px)
-            jbuf_all = self._upload("pjob", pjob)
-            obuf = self._buffer("out", len(px) * 8)
-            a = 0
-            n = len(px)
-            while a < n:
-                budget = FIRST_BUDGET if self.rate is None else max(1e5, self.rate * TARGET_S)
-                b = int(np.searchsorted(cum, (cum[a - 1] if a else 0) + budget, "right"))
-                b = min(n, max(b, a + 64))
-                m = b - a
-                gsz = (m + 63) // 64 * 64
-                t0 = time.perf_counter()
-                self.kernel(self.queue, (gsz,), (64,), self.tri_buf, g["start_buf"], g["ids_buf"], pbuf_all,
-                            jbuf_all, jc, js, jdy, jsec, np.float64(g["x0"]), np.float64(g["bx"]),
-                            np.int32(g["nxb"]), np.int32(g["sectors"]), np.float64(R), np.int32(kind), np.int32(a),
-                            np.int32(m), obuf)
-                self.queue.finish()
-                dt = time.perf_counter() - t0
-                work = float(cum[b - 1] - (cum[a - 1] if a else 0))
-                if dt > 0.005:
-                    r = work / dt
-                    self.rate = r if self.rate is None else 0.5 * (self.rate + r)
-                self.launches.append((m, work, dt))
-                a = b
-                if report is not None:
-                    report(a, n)
-            cl.enqueue_copy(self.queue, out, obuf)
+        # groupes : points consécutifs de la même ligne, GROUP au plus
+        brk = np.ones(n, dtype=bool)
+        brk[1:] = pjob[1:] != pjob[:-1]
+        run = np.cumsum(brk) - 1
+        rank = np.arange(n) - np.flatnonzero(brk)[run]
+        brk |= (rank % GROUP) == 0
+        gstart = np.flatnonzero(brk).astype(np.int32)
+        gcount = np.diff(np.r_[gstart, n]).astype(np.int32)
+        # travail d'un groupe ~ facettes du secteur dans sa fenêtre de X (histogramme) + facettes longues
+        gend = gstart + gcount
+        gx = [np.minimum.reduceat(px, gstart), np.maximum.reduceat(px, gstart)]
+        gsec = sec[pjob[gstart]]
+        nh = g["hist"].shape[1]
+        hb0 = np.clip(((gx[0] - R - g["L0"] - g["hx0"]) / g["hbx"]).astype(np.int64) - 1, 0, nh - 1)
+        hb1 = np.clip(((gx[1] + R - g["hx0"]) / g["hbx"]).astype(np.int64) + 1, 0, nh - 1)
+        cost = g["cum"][gsec, hb1] - np.where(hb0 > 0, g["cum"][gsec, np.maximum(hb0 - 1, 0)], 0)
+        cost = cost + (g["l_start"][gsec + 1] - g["l_start"][gsec]) + 64
+        cum = np.cumsum(cost.astype(np.int64))
+        del gend
+        bufs = [self._upload(k, v) for k, v in (("px", px), ("pjob", pjob), ("gstart", gstart), ("gcount", gcount),
+                                                ("jc", c), ("js", s), ("jdy", dys), ("jsec", sec.astype(np.int32)))]
+        obuf = self._buffer("out", n * 8)
+        ng = len(gstart)
+        a = 0
+        while a < ng:
+            budget = FIRST_BUDGET if self.rate is None else max(1e5, self.rate * TARGET_S)
+            b = int(np.searchsorted(cum, (cum[a - 1] if a else 0) + budget, "right"))
+            b = min(ng, max(b, a + 1))
+            t0 = time.perf_counter()
+            self.kernel(self.queue, ((b - a) * 64,), (64,), self.tri_buf, self.txmin_buf, g["s_start_buf"],
+                        g["s_ids_buf"], g["l_start_buf"], g["l_ids_buf"], np.float64(g["L0"]), *bufs,
+                        np.float64(R), np.int32(kind), np.float64(zcut), np.int32(a), obuf)
             self.queue.finish()
-        return np.split(out, np.cumsum(sizes)[:-1]) if len(jobs) else []
+            dt = time.perf_counter() - t0
+            work = float(cum[b - 1] - (cum[a - 1] if a else 0))
+            if dt > 0.005:
+                r = work / dt
+                self.rate = r if self.rate is None else 0.5 * (self.rate + r)
+            self.launches.append((b - a, work, dt))
+            a = b
+            if report is not None:
+                report(int(gstart[b - 1] + gcount[b - 1]), n)
+        cl.enqueue_copy(self.queue, out, obuf)
+        self.queue.finish()
+        return np.split(out, np.cumsum(sizes)[:-1])
 
     def heights(self, jobs, R, bodies=(), r_all=None, report=None):
         """``RotaryModel.heights`` (fraise boule de rayon ``R``, ``bodies`` [(rayon, hauteur)]) pour chaque job."""
@@ -383,7 +450,7 @@ class Engine(object):
         for radius, above in bodies or ():
             if above >= r_all - 1e-9:
                 continue
-            bz = self.drop(jobs, 1, float(radius), float(radius) + maxdy, report)
+            bz = self.drop(jobs, 1, float(radius), float(radius) + maxdy, report, zcut=max(0.0, float(above)))
             z = [np.where(np.isnan(a), np.where(b - above > 0.0, b - above, np.nan), np.fmax(a, b - above))
                  for a, b in zip(z, bz)]
         return z
