@@ -84,7 +84,9 @@ class AddOperationPage(Page):
 
         # 1. résultat : une famille par bouton
         b1 = block("result", "1. What result do you want?", "cmd-add-operation")
-        self._build_four_axis(b1)
+        rotary_project = self._rotary_project()
+        if rotary_project:
+            self._build_four_axis(b1)  # projet rotatif : le groupe 4 axes passe en premier
         self.family_buttons = {}
         grid = QtWidgets.QGridLayout()
         grid.setSpacing(4)
@@ -102,6 +104,8 @@ class AddOperationPage(Page):
             grid.addWidget(b, i, 0)  # une colonne : deux colonnes dépassaient la largeur du panneau
             self.family_buttons[key] = b
         b1.body_layout.addLayout(grid)
+        if not rotary_project:
+            self._build_four_axis(b1)  # projet 1 ou 2 faces : les choix 3 axes d'abord, le groupe 4 axes après
 
         # 2. stratégie (pictogramme de la stratégie choisie)
         self.strategy_block = b2 = block("strategy", "2. Strategy", "pocket")
@@ -179,8 +183,15 @@ class AddOperationPage(Page):
             first = "contour"
         self._pick_family(first)
 
+    def _rotary_project(self):
+        """Vrai si le type de projet choisi dans PRÉPARER est « Rotatif (axe A) » (C025, décision du 2 décembre 09:10)."""
+        from ..project import jobsetup
+
+        setup = jobsetup.read(self.proj) if self.proj.has_job else None
+        return bool(setup and setup.get("project_type") == "rotary")
+
     def _build_four_axis(self, b1):
-        """Groupe « 4 axes », en premier, quand le job a un axe A : chaque bouton ouvre le dialogue de l'opération."""
+        """Groupe « 4 axes » quand le job a un axe A (en premier dans un projet rotatif, sinon après les familles) : chaque bouton ouvre le dialogue de l'opération."""
         self.four_axis_buttons = {}
         self.four_axis_group = None
         if not self.proj.machine.rotary.present:
