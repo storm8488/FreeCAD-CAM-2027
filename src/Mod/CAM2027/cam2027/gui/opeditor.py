@@ -448,7 +448,7 @@ class OperationEditor(Page):
         if not self.apply():
             return False, self.status.text()
         return True, tr("{tool} applied to {op}: toolpaths computed (Ctrl+Z undoes it).",
-                        tool=self.asm_combo.tool().name, op=self.op.Label)
+                        tool=tr(self.asm_combo.tool().name), op=self.op.Label)
 
     def _fill_presets(self, select=None):
         lib = self.proj.library
@@ -1026,6 +1026,7 @@ class OperationEditor(Page):
         if not self.has_unsaved_changes():
             return
         cb, self.on_close = self.on_close, None
+        self._keep_selection = True
         self.done(0)
         open_editor(self.proj, self.op, on_close=cb)
 
@@ -1071,9 +1072,19 @@ class OperationEditor(Page):
         if self.is_done():
             return
         super(OperationEditor, self).done(code)
+        if not getattr(self, "_keep_selection", False):
+            clear_3d_selection()  # C031/C034 : les faces prises pour cette opération ne doivent pas passer à la suivante
         cb, self.on_close = self.on_close, None
         if cb:
             cb(bool(code))
+
+
+def clear_3d_selection():
+    """Vide la sélection 3D (sans erreur si la vue n'existe pas)."""
+    try:
+        FreeCADGui.Selection.clearSelection()
+    except Exception:
+        pass
 
 
 def extra_label(kind):
@@ -1162,6 +1173,7 @@ def _reload_after_undo(ed):
     focus = QtWidgets.QApplication.focusWidget()
     keep = focus is not None and not ed.isAncestorOf(focus) and focus is not ed
     cb, ed.on_close = ed.on_close, None
+    ed._keep_selection = True
     ed.done(0)
     open_editor(ed.proj, op, on_close=cb)
     if keep:
