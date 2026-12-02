@@ -5,7 +5,7 @@ finition 4 axes (X Y Z A)."""
 import math
 
 from ..i18n import tr, tr_msg
-from .labels import preset_label
+from .labels import cautious_preset_note, preset_label
 from ..project import progress
 from ..project import rotary
 from ..project import wrap as wrapmod
@@ -413,6 +413,9 @@ class RotaryDialog(QtWidgets.QDialog):
         if bad:
             labels = dict(rotary.KINDS, **rotary.KINDS4)
             self.preset_note.setText(tr("{usage} preset: this tool has no preset for {strategy}. Its feeds and speeds are used as they are; add a suitable preset in the tool library (Cutting data tab) if needed.", usage=tr(p.usage), strategy=tr(labels[self.current_kind()])))  # noqa: E501
+        else:  # ébauche prudente de T11 : à vérifier sur la machine [M2]
+            self.preset_note.setText(cautious_preset_note(tool, self.preset.currentData()))
+            bad = bool(self.preset_note.text())
         self.preset_note.setVisible(bad)
 
     def params(self):

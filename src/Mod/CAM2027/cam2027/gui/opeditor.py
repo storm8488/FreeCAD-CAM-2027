@@ -25,7 +25,7 @@ import FreeCADGui
 
 from .qt import QtCore, QtGui, QtWidgets
 from ..i18n import tr, tr_msg
-from .labels import preset_label, v_angle
+from .labels import cautious_preset_id, cautious_preset_note, preset_label, v_angle
 from ..tools import bridge
 from ..project.operations import STRATEGIES, param_kind, read_params, thread_names
 from ..project import paramspec, undo
@@ -431,6 +431,11 @@ class OperationEditor(Page):
         self.preset_combo = QtWidgets.QComboBox()
         self.preset_combo.setToolTip(tr("Values are copied at creation time: a later change of the library never alters this operation. Choosing another tool or preset here and applying copies the new values (another cutter replaces the tool controller; strategy settings are kept)."))
         block.add_row(tr("Cutting preset"), self.preset_combo)
+        self.preset_note = QtWidgets.QLabel()  # ébauche prudente de T11 : à vérifier sur la machine [M2]
+        self.preset_note.setWordWrap(True)
+        theme.set_role(self.preset_note, "warning")
+        self.preset_note.setVisible(False)
+        block.add_widget(self.preset_note)
         self._add_params(block, names)
         self.asm_combo.changed.connect(self._fill_presets)
         self.preset_combo.currentIndexChanged.connect(lambda _i: self._show_values())
@@ -460,12 +465,20 @@ class OperationEditor(Page):
             for p in tool.presets:
                 self.preset_combo.addItem(preset_label(p), p.id)
             idx = self.preset_combo.findData(select) if select else -1
+            if idx < 0:  # ébauche + T11 : préréglage prudent d'office [M2]
+                idx = self.preset_combo.findData(cautious_preset_id(tool, self.rec.get("kind")))
             self.preset_combo.setCurrentIndex(idx if idx >= 0 else 0)
         self.preset_combo.blockSignals(False)
         self._show_values()
 
     def _show_values(self):
         self.asm_combo.preset_id = self.preset_combo.currentData()  # préréglage proposé par la bibliothèque
+        asm_id = self.asm_combo.currentData()
+        lib = self.proj.library
+        note = cautious_preset_note(lib.tool(lib.assembly(asm_id).tool_id) if asm_id else None,
+                                    self.preset_combo.currentData())
+        self.preset_note.setText(note)
+        self.preset_note.setVisible(bool(note))
         self._show_preset_values()
 
     def _show_preset_values(self):
