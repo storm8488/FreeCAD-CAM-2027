@@ -649,6 +649,9 @@ class Project(object):
             reg[op.Name].pop("drawing_fp", None)  # sans empreinte : recalculé à l'export
             self._save_registry(reg)
         FreeCAD.Console.PrintWarning("CAM2027: %s: %s\n" % (op.Label, exc))
+        from . import autorecompute
+
+        autorecompute.hold(self, [op])  # jamais relancée seule aussitôt (processus de calcul tué, refus...)
 
     def _wrap_preview(self, op, polylines):
         """Objet d'aperçu (hors job) : trajet réel de la fraise autour de la pièce."""

@@ -136,6 +136,24 @@ class Observer:
                 refresh_project_panel()
 
 
+def hold(project, ops=None):
+    """Calcul arrêté par l'utilisateur ou en échec (processus de calcul tué) : les opérations rotatives périmées
+    (``ops``, sinon toutes) ne sont pas relancées seules 250 ms plus tard (avant : « Arrêter le calcul » sur la
+    carpe, le recalcul automatique relançait aussitôt les 8 processus, nuit 6) ; elles le seront au prochain
+    changement du modèle, ou par l'utilisateur."""
+    if _observer is None or project is None:
+        return
+    _observer.pending.pop(project.doc.Name, None)
+    failed = _observer.failed.setdefault(project.doc.Name, {})
+    for op in project.wrapped_operations() if ops is None else ops:
+        rec = project.registry.get(op.Name, {})
+        try:
+            if rotary.is_stale4(project, rec):
+                failed[op.Name] = rotary._fingerprint4(project, rec)
+        except Exception:
+            pass
+
+
 def flush(project):
     """Export barrier: finish a queued model edit before building the G-code or its preview."""
     if _observer is not None:

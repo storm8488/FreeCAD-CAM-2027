@@ -117,9 +117,10 @@ class busy(object):
         stopped_here = exc_type is not None and issubclass(exc_type, opsmod.ComputationStopped)
         self.stopped = self.stopped or stopped_here
         if self.stopped:  # « Arrêter le calcul » : aucun processus de calcul ne lui survit
-            from ..project import workers
+            from ..project import autorecompute, workers
 
             workers.stop_all()
+            autorecompute.hold(self.project)  # ni relancé seul par le recalcul automatique
         if self.stopped and self.project is not None:
             opsmod.hold_stopped(self.project.doc)
         if self.stopped:

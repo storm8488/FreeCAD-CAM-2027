@@ -330,3 +330,83 @@ class TestRecoveryCopyFast(unittest.TestCase):
             self.assertAlmostEqual(copy.getObject("S").Shape.Volume, doc.getObject("S").Shape.Volume, 6)
         finally:
             FreeCAD.closeDocument(copy.Name)
+
+
+class TestNoAutomaticRestartAfterStop(unittest.TestCase):
+    """BLOQUANT (points 4 et 6) : « Arrêter le calcul » d'une ébauche 4 axes sur la carpe, et 250 ms plus tard le
+    recalcul automatique (E7) relançait la même opération, périmée puisque arrêtée : 8 nouveaux processus, Fraiz
+    de nouveau occupé (vu dans le scénario ``f1-carp-stop``). Idem après un processus de calcul tué (point 9)."""
+
+    def setUp(self):
+        from cam2027.project import autorecompute
+        from tests.test_n6_post4 import project
+        from tests.test_nuit5_c4 import _app
+
+        self.auto = autorecompute
+        self.app = _app()
+        self.pref = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/CAM2027")
+        self.previous = self.pref.GetBool("AutoRecomputeRotary", True)
+        self.pref.RemBool("AutoRecomputeRotary")
+        self.auto.install()
+        self.proj, self.source = project("F1 hold")
+
+    def tearDown(self):
+        self.auto.uninstall()
+        self.proj.close()
+        self.pref.SetBool("AutoRecomputeRotary", self.previous)
+
+    def edit(self, z=5.0):
+        import Part
+
+        self.source.Shape = self.source.Shape.cut(Part.makeBox(8., 10., 4., FreeCAD.Vector(2., -5., z)))
+        self.proj.doc.recompute()
+
+    def settle(self):
+        from PySide import QtCore
+
+        loop = QtCore.QEventLoop()
+        QtCore.QTimer.singleShot(800, loop.quit)
+        loop.exec_()
+
+    def _count(self):
+        from cam2027.project.project import Project
+
+        real = Project._generate_wrap
+        calls = []
+
+        def spy(proj, op):
+            calls.append(op.Name)
+            return real(proj, op)
+
+        patcher = unittest.mock.patch.object(Project, "_generate_wrap", spy)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return calls
+
+    def test_stopped_operation_is_not_restarted_until_the_model_changes(self):
+        from tests.test_n6_post4 import operation
+
+        operation(self.proj, "rotary4_rough")
+        self.edit()
+        self.auto.hold(self.proj)  # comme busy.__exit__ après « Arrêter le calcul »
+        calls = self._count()
+        self.settle()
+        self.auto.flush(self.proj)
+        self.assertEqual(calls, [])
+        self.edit(z=6.0)  # nouveau changement du modèle : recalcul automatique de nouveau
+        self.settle()
+        self.assertEqual(len(calls), 1)
+
+    def test_failed_operation_is_not_retried_at_once(self):
+        from cam2027.i18n import UserError
+        from tests.test_n6_post4 import operation
+
+        op = operation(self.proj, "rotary4_rough")
+        self.edit()
+        self.proj._wrap_failed(op, UserError("A computation process stopped unexpectedly (exit code {code}): the "
+                                             "computation was cancelled so that Fraiz stays responsive. Run the "
+                                             "computation again; if this happens again, close other programs to "
+                                             "free memory.", code=1))
+        calls = self._count()
+        self.settle()
+        self.assertEqual(calls, [])
