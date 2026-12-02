@@ -33,14 +33,22 @@ inline real inside_xy(real px, real py, real ax, real ay, real bx, real by, real
     return (neg && pos) ? 0.0 : 1.0;
 }
 
+/* distance du point (x, 0) à la droite de l'arête dans le plan XY, calculée comme Point::xyDistanceToLine
+   d'OpenCamLib (vecteur (ey, -ex) normalisé, produit scalaire), pour trancher d <= R exactement comme lui */
+#define OCL_TOL 1e-7
+inline real ocl_line_dist(real x, real ax, real ay, real ex, real ey) {
+    real inv = 1.0 / sqrt(ey * ey + ex * ex + 0.0);
+    real vx = ey * inv, vy = -ex * inv;
+    return fabs(vx * (ax - x) + vy * (ay - 0.0));
+}
+
 inline real ball_edge(real x, real R, real ax, real ay, real az, real bx, real by, real bz) {
     real ex = bx - ax, ey = by - ay;
-    real L2 = ex * ex + ey * ey;
-    if (L2 < 1e-24) return -INFINITY;
-    real L = sqrt(L2);
-    real d = fabs(ex * (0.0 - ay) - ey * (x - ax)) / L;
-    if (d > R + 1e-9) return -INFINITY;          /* tangente (d = R, aux arrondis près) comprise, comme OpenCamLib */
-    real s = sqrt(fmax(R * R - d * d, 0.0));
+    if (fabs(ex) < OCL_TOL && fabs(ey) < OCL_TOL) return -INFINITY;   /* arête verticale : OpenCamLib la saute */
+    real L = sqrt(ex * ex + ey * ey);
+    real d = ocl_line_dist(x, ax, ay, ex, ey);
+    if (d > R) return -INFINITY;                 /* d <= R : même test et même distance qu'OpenCamLib */
+    real s = sqrt(R * R - d * d);
     real u0 = ((x - ax) * ex + (0.0 - ay) * ey) / L;
     real m = (bz - az) / L;
     real k = sqrt(1.0 + m * m);
@@ -51,12 +59,11 @@ inline real ball_edge(real x, real R, real ax, real ay, real az, real bx, real b
 
 inline real cyl_edge(real x, real R, real ax, real ay, real az, real bx, real by, real bz) {
     real ex = bx - ax, ey = by - ay;
-    real L2 = ex * ex + ey * ey;
-    if (L2 < 1e-24) return -INFINITY;
-    real L = sqrt(L2);
-    real d = fabs(ex * (0.0 - ay) - ey * (x - ax)) / L;
-    if (d > R + 1e-9) return -INFINITY;
-    real s = sqrt(fmax(R * R - d * d, 0.0));
+    if (fabs(ex) < OCL_TOL && fabs(ey) < OCL_TOL) return -INFINITY;   /* arête verticale : OpenCamLib la saute */
+    real L = sqrt(ex * ex + ey * ey);
+    real d = ocl_line_dist(x, ax, ay, ex, ey);
+    if (d > R) return -INFINITY;                 /* d <= R : même test et même distance qu'OpenCamLib */
+    real s = sqrt(R * R - d * d);
     real u0 = ((x - ax) * ex + (0.0 - ay) * ey) / L;
     real m = (bz - az) / L;
     real best = -INFINITY;
@@ -70,18 +77,20 @@ inline real cyl_edge(real x, real R, real ax, real ay, real az, real bx, real by
 inline real contact(real x, real R, int kind, real ax, real ay, real az, real bx, real by, real bz,
                     real cx, real cy, real cz, real nx, real ny, real nz, int face) {
     real R2 = R * R, best = -INFINITY, d2;
+    /* sommets : distance q <= R comme MillingCutter::vertexDrop */
     if (kind == 0) {
-        d2 = (ax - x) * (ax - x) + ay * ay; if (d2 <= R2) best = fmax(best, az + sqrt(R2 - d2) - R);
-        d2 = (bx - x) * (bx - x) + by * by; if (d2 <= R2) best = fmax(best, bz + sqrt(R2 - d2) - R);
-        d2 = (cx - x) * (cx - x) + cy * cy; if (d2 <= R2) best = fmax(best, cz + sqrt(R2 - d2) - R);
+        d2 = sqrt((x - ax) * (x - ax) + ay * ay); if (d2 <= R) best = fmax(best, az + sqrt(R2 - d2 * d2) - R);
+        d2 = sqrt((x - bx) * (x - bx) + by * by); if (d2 <= R) best = fmax(best, bz + sqrt(R2 - d2 * d2) - R);
+        d2 = sqrt((x - cx) * (x - cx) + cy * cy); if (d2 <= R) best = fmax(best, cz + sqrt(R2 - d2 * d2) - R);
     } else {
-        d2 = (ax - x) * (ax - x) + ay * ay; if (d2 <= R2) best = fmax(best, az);
-        d2 = (bx - x) * (bx - x) + by * by; if (d2 <= R2) best = fmax(best, bz);
-        d2 = (cx - x) * (cx - x) + cy * cy; if (d2 <= R2) best = fmax(best, cz);
+        d2 = sqrt((x - ax) * (x - ax) + ay * ay); if (d2 <= R) best = fmax(best, az);
+        d2 = sqrt((x - bx) * (x - bx) + by * by); if (d2 <= R) best = fmax(best, bz);
+        d2 = sqrt((x - cx) * (x - cx) + cy * cy); if (d2 <= R) best = fmax(best, cz);
     }
     if (face) {
         real qx, qy;
-        if (kind == 0) { qx = x - R * nx; qy = -R * ny; }
+        if (fabs(nx) < OCL_TOL && fabs(ny) < OCL_TOL) { qx = x; qy = 0.0; }   /* plan horizontal (OpenCamLib) */
+        else if (kind == 0) { qx = x - R * nx; qy = -R * ny; }
         else {
             real nxy = sqrt(nx * nx + ny * ny);
             if (nxy > 0.0) { qx = x - R * nx / nxy; qy = -R * ny / nxy; } else { qx = x; qy = 0.0; }
@@ -124,7 +133,7 @@ inline real contact(real x, real R, int kind, real ax, real ay, real az, real bx
             if (nl > 0.0) {                                                                                  \
                 nx /= nl; ny /= nl; nz /= nl;                                                                \
                 if (nz < 0.0) { nx = -nx; ny = -ny; nz = -nz; }                                              \
-                face = nz > 1e-12;                                                                           \
+                face = nz >= OCL_TOL;   /* |nz| < 1e-7 : facette verticale, sautée par OpenCamLib */                                                                           \
             }                                                                                                \
             for (int q = 0; q < GP; ++q)                                                                     \
                 if (q < np)                                                                                  \
@@ -162,7 +171,7 @@ void drop(__global const real *tri, __global const real *txmin,
     real lo = xlo - R - L0, hi = xhi + R;
     int a = s_start[sec], b = s_start[sec + 1];
     while (a < b) {
-        int m = (a + b) >> 1;
+        int m = a + ((b - a) >> 1);
         if (txmin[s_ids[m]] < lo) a = m + 1; else b = m;
     }
     int k1 = s_start[sec + 1];
@@ -284,6 +293,8 @@ def build_grid(X, y, z, f, W, sectors=SECTORS, rcut=None):
         order = np.argsort(sec, kind="stable")  # tri par base pour 16 bits : ordre des X min gardé
         sec, rep = sec[order], rep[order]
         del order
+        if tot >= 2 ** 31 - 1:  # index 32 bits du noyau
+            raise ValueError("grid too large for the GPU kernel (%d entries)" % tot)
         out[name + "_start"] = np.searchsorted(sec, np.arange(sectors + 1)).astype(np.int32)
         out[name + "_ids"] = sel[rep].astype(np.int32)
         if name == "s":
@@ -357,7 +368,8 @@ class Engine(object):
 
     def grid(self, W, rcut=None):
         np = _np()
-        key = (round(float(W), 6), None if rcut is None else round(float(rcut), 6))
+        # seuil des corps arrondi vers le bas : jamais une facette utile écartée
+        key = (round(float(W), 6), None if rcut is None else math.floor(float(rcut) * 1e6) / 1e6)
         g = self.grids.get(key)
         if g is None:
             cl = self.cl
@@ -386,7 +398,8 @@ class Engine(object):
         c = np.array([math.cos(t) for t in thetas])
         s = np.array([math.sin(t) for t in thetas])
         dys = np.array([float(j[2]) if len(j) > 2 else 0.0 for j in jobs])
-        sec = np.floor(np.mod(np.array(thetas), two_pi) / dsec).astype(np.int64) % g["sectors"]
+        # secteur de l'angle réellement appliqué (atan2 des mêmes cos / sin : juste aussi pour les grands angles)
+        sec = np.floor(np.mod(np.arctan2(s, c), two_pi) / dsec).astype(np.int64) % g["sectors"]
         sizes = np.array([len(j[1]) for j in jobs], dtype=np.int64)
         px = np.concatenate([np.asarray(j[1], dtype=float) for j in jobs]) if len(jobs) else np.zeros(0)
         n = len(px)
@@ -452,7 +465,8 @@ class Engine(object):
         for radius, above in bodies or ():
             if above >= r_all - 1e-9:
                 continue
-            bz = self.drop(jobs, 1, float(radius), float(radius) + maxdy, report, zcut=max(0.0, float(above)))
+            radius = round(float(radius), 6)  # même rayon que la fraise du corps côté CPU (rotary._body_cutter)
+            bz = self.drop(jobs, 1, radius, radius + maxdy, report, zcut=max(0.0, float(above)))
             z = [np.where(np.isnan(a), np.where(b - above > 0.0, b - above, np.nan), np.fmax(a, b - above))
                  for a, b in zip(z, bz)]
         return z

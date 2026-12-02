@@ -158,6 +158,16 @@ class TestGpuFallback(unittest.TestCase):
         if "no answer" in why:  # processus GPU démarré, puis figé : arrêté au bout du délai
             self.assertLess(took, 4.0 + 60.0)
 
+    def test_stall_delay_is_finite(self):
+        """Délai NaN, infini, nul ou négatif : délai par défaut (un processus figé est toujours arrêté)."""
+        from cam2027.gpu import runner
+
+        for bad in ("nan", "inf", "-inf", "0", "-3", "abc"):
+            with _Env(CAM2027_GPU_STALL_S=bad):
+                self.assertEqual(runner._stall_s(), runner.STALL_S, bad)
+        with _Env(CAM2027_GPU_STALL_S="4"):
+            self.assertEqual(runner._stall_s(), 4.0)
+
     def test_failure_disables_for_session(self):
         from cam2027.gpu import runner
 
@@ -237,6 +247,84 @@ class TestGpuMatchesCpu(unittest.TestCase):
             self._compare([(4.0, 6.0)])
         finally:
             type(self).model = old
+
+    def _single(self, pts, xs, theta=0.0, bodies=None, R=1.0):
+        """Une ou plusieurs facettes (sommets ``pts``, par trois) : mêmes hauteurs et mêmes NaN que le CPU."""
+        import numpy as np
+
+        from cam2027.gpu import runner
+        from cam2027.project import rotary
+        from cam2027.project.scallop import ocl_module
+
+        v = np.array(pts, dtype=float)
+        m = rotary.RotaryModel.__new__(rotary.RotaryModel)
+        m.v, m.f = v, np.arange(len(v), dtype=np.int64).reshape(-1, 3)
+        m.y, m.z = v[:, 1], v[:, 2]
+        m.r = np.hypot(m.y, m.z)
+        cutter = ocl_module().BallCutter(2.0 * R, 50.0)
+        jobs = [(theta, np.asarray(xs, dtype=float), 0.0)]
+        cpu = m.heights(theta, jobs[0][1], cutter, 3.5, 0.0, bodies)
+        with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0"):
+            gpu = runner.rotary_heights(m, jobs, cutter, bodies)
+            self.assertIsNotNone(gpu, runner.status())
+        np.testing.assert_array_equal(np.isnan(cpu), np.isnan(gpu[0]), "CPU %s GPU %s" % (cpu, gpu[0]))
+        ok = np.isfinite(cpu)
+        if ok.any():
+            self.assertLessEqual(float(np.abs(cpu[ok] - gpu[0][ok]).max()), TOL, "CPU %s GPU %s" % (cpu, gpu[0]))
+        return cpu
+
+    def test_near_vertical_facet_skipped_like_opencamlib(self):
+        """|nz| < 1e-7 : facette sautée comme OpenCamLib (sinon hauteur du plan amplifiée par 1/nz : ~25 mm)."""
+        self._single([(1 - 5e-8, -10, 10), (1 + 5e-8, -10, 110), (1, 10, 60)], [0.0, 0.5])
+
+    def test_edge_just_out_of_reach(self):
+        """Arête à R + 5e-10 du point : pas de contact (OpenCamLib : d <= R), donc NaN des deux côtés."""
+        import math
+
+        d = 1.0 + 5e-10
+        self._single([(0.0, math.sqrt(2) * d, 10.0), (math.sqrt(2) * d, 0.0, 10.0), (2.0, 2.0, 10.0)], [0.0])
+
+    def test_body_radius_rounded_like_cpu(self):
+        """Rayon de corps arrondi au millionième comme ``rotary._body_cutter``."""
+        self._single([(4.0000002, 0.0, 10.0), (4.1, -0.1, 10.0), (4.1, 0.1, 10.0)], [0.0], bodies=[(4.0000004, 6.0)])
+
+    def test_body_cutoff_keeps_facets_just_above(self):
+        """Facette à peine au-dessus de la hauteur du corps : gardée (seuil de la grille arrondi vers le bas)."""
+        h = 6.0000008
+        self._single([(2.9, -0.0001, h), (3.1, -0.0001, h), (3.0, 0.0001, h)], [0.0], bodies=[(4.0, 6.0000006)])
+
+    def test_huge_angle_sector(self):
+        """Angle très grand (1e16 rad) : secteur pris sur l'angle réellement appliqué (atan2 des cos / sin)."""
+        import math
+
+        th = 1e16
+        s, c = math.sin(th), math.cos(th)
+        cy, cz = 10.0 * s, 10.0 * c  # tourné : (0, 10)
+        py, pz = c, -s  # direction tournée vers +Y
+        pts = [(-0.3, cy - 0.3 * py, cz - 0.3 * pz), (0.3, cy - 0.3 * py, cz - 0.3 * pz), (0.0, cy + 0.3 * py, cz + 0.3 * pz)]
+        z = self._single(pts, [0.0], theta=th)
+        self.assertTrue(math.isfinite(z[0]))
+
+    def test_result_read_error_falls_back(self):
+        """Erreur ordinaire côté Fraiz (fichier de résultat illisible) : None, GPU coupé, pas d'exception."""
+        import numpy as np
+
+        from cam2027.gpu import runner
+
+        orig = np.load
+
+        def broken(*a, **k):
+            raise EOFError("truncated")
+
+        with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0"):
+            np.load = broken
+            try:
+                self.assertIsNone(runner.rotary_heights(self.model, _jobs()[:2], self.cutter))
+            finally:
+                np.load = orig
+            active, why = runner.status()
+            self.assertFalse(active)
+            self.assertIn("EOFError", why)
 
     def test_heights_entry_point(self):
         """``rotary._heights`` passe par le GPU (processus gardé d'un appel à l'autre) et rend les mêmes hauteurs."""

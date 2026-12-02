@@ -60,10 +60,14 @@ def reset():
 
 
 def _stall_s():
+    """Délai fini et positif (``CAM2027_GPU_STALL_S`` ; sinon ``STALL_S``) : un processus figé est toujours arrêté."""
+    import math
+
     try:
-        return float(os.environ.get("CAM2027_GPU_STALL_S", STALL_S))
+        v = float(os.environ.get("CAM2027_GPU_STALL_S", STALL_S))
     except ValueError:
         return STALL_S
+    return v if math.isfinite(v) and v > 0.0 else STALL_S
 
 
 def wanted(model, jobs, cutter):
@@ -113,14 +117,14 @@ def _stop():
 
 def _next(q, stall, tick=None):
     """Ligne suivante du processus GPU ; ``RuntimeError`` si rien pendant ``stall`` secondes ou s'il est mort."""
-    end = time.time() + stall
+    end = time.monotonic() + stall
     while True:
         try:
             line = q.get(timeout=0.05)
         except queue.Empty:
             if tick is not None:
                 tick()
-            if time.time() > end:
+            if time.monotonic() > end:
                 raise RuntimeError("no answer from the GPU process for %.0f s (driver hang?)" % stall)
             continue
         if line is None:
@@ -239,10 +243,10 @@ def rotary_heights(model, jobs, cutter, bodies=None):
         out = np.split(z, np.cumsum(sizes)[:-1])
         _log("%d lines, %d points in %.2f s" % (len(jobs), int(sizes.sum()), time.time() - t0))
         return out
-    except (RuntimeError, OSError, ValueError, KeyError) as e:
+    except Exception as e:  # tout échec du GPU (y compris mémoire, fichier tronqué) : calcul CPU
         _stop()
-        _STATE["disabled"] = str(e)
-        _warn("disabled for this session, computing on the processor: %s" % e)
+        _STATE["disabled"] = "%s: %s" % (type(e).__name__, e)
+        _warn("disabled for this session, computing on the processor: %s" % _STATE["disabled"])
         return None
     except BaseException:  # « Arrêter le calcul » : le processus GPU est arrêté, l'arrêt remonte
         _stop()
