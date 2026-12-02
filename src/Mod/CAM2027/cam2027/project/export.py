@@ -593,6 +593,27 @@ def _rewrite_code_words(line, replacements):
     return "".join(parts)
 
 
+def output_path(text, default_dir):
+    """Fichier d'export saisi : un chemin absolu est gardé tel quel, un nom relatif va dans ``default_dir``.
+    Refusé avant le post-traitement s'il ne peut pas être un fichier : deux chemins collés par une saisie au
+    milieu du champ (« C:\\Users\\damoC:\\Users\\damou\\...\\astra-s3.ncu\\astra-s3.nc », Astra C032 : [Errno 22])."""
+    path = os.path.expanduser((text or "").strip().strip('"').strip())
+    if not path:
+        raise UserError("choose the output file of the G-code")
+    if not os.path.isabs(path):
+        path = os.path.join(default_dir, path)
+    path = os.path.normpath(path)
+    rest = os.path.splitdrive(path)[1]
+    if os.name == "nt" and any(c in rest for c in ':<>"|?*'):
+        raise UserError("invalid output file: {path} (a Windows path cannot contain : < > | ? * after the drive letter)", path=path)
+    if os.path.isdir(path):
+        raise UserError("the output file is a folder: {path} (add a file name)", path=path)
+    folder = os.path.dirname(path)
+    if not os.path.isdir(folder):
+        raise UserError("the folder of the output file does not exist: {folder}", folder=folder)
+    return path
+
+
 def write_gcode(sections, path):
     """Écrit les sections dans ``path`` (plusieurs sections -> suffixes)."""
     written = []

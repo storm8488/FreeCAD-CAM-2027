@@ -5,7 +5,7 @@ contrôles, fiche de réglage. Les protections d'export du projet restent les m�
 
 import os
 
-from .qt import QtGui, QtWidgets
+from .qt import QtCore, QtGui, QtWidgets
 from ..i18n import tr, tr_msg
 from ..project import export as exportmod
 from ..project.project import ExportBlocked
@@ -28,6 +28,15 @@ def preview_text(text, limit=PREVIEW_LINES):
     return "\n".join(head)
 
 
+class PathEdit(QtWidgets.QLineEdit):
+    """Champ du fichier de sortie : tout le chemin est sélectionné quand on clique dedans, la saisie le remplace
+    (un clic suivi d'une frappe insérait le chemin tapé au milieu de l'ancien, Astra C032)."""
+
+    def focusInEvent(self, event):
+        super(PathEdit, self).focusInEvent(event)
+        QtCore.QTimer.singleShot(0, self.selectAll)  # après le clic, qui place le curseur
+
+
 class ExportPage(Page):
     def __init__(self, proj, parent=None):
         super(ExportPage, self).__init__(tr("Export G-code"), parent)
@@ -45,10 +54,8 @@ class ExportPage(Page):
         form.addRow(tr("Post processor"), self.post)
         self.args = QtWidgets.QLineEdit(proj.job.PostProcessorArgs)
         form.addRow(tr("Arguments"), self.args)
-        default_out = proj.job.PostProcessorOutputFile or os.path.join(
-            os.path.dirname(proj.doc.FileName) if proj.doc.FileName else os.path.expanduser("~"),
-            (proj.doc.Label or "program") + ".nc")
-        self.out = QtWidgets.QLineEdit(default_out)
+        default_out = proj.job.PostProcessorOutputFile or os.path.join(self._default_dir(), (proj.doc.Label or "program") + ".nc")
+        self.out = PathEdit(default_out)
         browse = QtWidgets.QPushButton(tr("Browse..."))
         browse.clicked.connect(self._pick)
         row = QtWidgets.QHBoxLayout()
@@ -84,6 +91,11 @@ class ExportPage(Page):
         theme.apply(self)
         self.do_preview()
 
+    def _default_dir(self):
+        """Dossier d'un nom de fichier sans chemin : celui du projet, sinon le dossier de l'utilisateur."""
+        name = self.proj.doc.FileName
+        return os.path.dirname(name) if name else os.path.expanduser("~")
+
     def _pick(self):
         p, _f = QtWidgets.QFileDialog.getSaveFileName(self, tr("Output file"), self.out.text(), "G-code (*.nc *.gcode *.ngc)")
         if p:
@@ -118,8 +130,14 @@ class ExportPage(Page):
 
         proj = self.proj
         try:
+            path = exportmod.output_path(self.out.text(), self._default_dir())
+        except Exception as exc:
+            _warn(tr("Export failed: {error}", error=tr_msg(exc)))
+            return
+        self.out.setText(path)
+        try:
             with busy(tr("Post-processing..."), stoppable=proj) as b:
-                result = twosided.exporter(proj)(self.out.text(), self.post.currentText(), self.args.text())  # recto-verso : un fichier par face
+                result = twosided.exporter(proj)(path, self.post.currentText(), self.args.text())  # recto-verso : un fichier par face
         except ExportBlocked as exc:
             self.checks.setHtml(_format_checks(exc.analysis, exc.issues))
             self.tabs.setCurrentWidget(self.checks)
