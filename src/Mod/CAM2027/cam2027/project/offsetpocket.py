@@ -16,7 +16,7 @@ import math
 import FreeCAD
 import Part
 
-from ..i18n import Msg, UserError
+from ..i18n import Msg, UserError, tr_msg
 from . import flatfinish
 from .stockrough import _helix, depth_levels, moves_to_commands  # noqa: F401  (mêmes mouvements : link / plunge / arc / cut)
 
@@ -168,6 +168,13 @@ def pocket_moves(region, floor, start, final, step_down, radius, step, leave, he
     return moves, stats
 
 
+def shown(err):
+    """``UserError`` levée pendant le recalcul : FreeCAD en affiche ``str()`` dans ses notifications, d'où le texte
+    traduit (anglais dans une interface française, Astra C027) ; le gabarit reste pour ``tr_msg``."""
+    err.args = (tr_msg(err),)
+    return err
+
+
 # -- opération FreeCAD -------------------------------------------------------------------------------------
 
 import Path.Op.Base as PathOp  # noqa: E402  (FreeCAD CAM : chargé seulement dans FreeCAD)
@@ -196,11 +203,11 @@ class ObjectOffsetPocket(PathOp.ObjectOp):
 
         base = list(obj.Base or [])
         if not base:
-            raise UserError("2D pocket: select the faces to pocket (drawing faces or pocket floors)")
+            raise shown(UserError("2D pocket: select the faces to pocket (drawing faces or pocket floors)"))
         start = float(obj.StartDepth.Value)
         zones = regions(base, start)
         if not zones:
-            raise UserError("2D pocket: no flat horizontal face in the selection")
+            raise shown(UserError("2D pocket: no flat horizontal face in the selection"))
         step = 2.0 * self.radius * max(1, min(100, int(obj.StepOver))) / 100.0
         total = {"helix": 0, "plunges": 0, "narrow": 0}
         moves = []

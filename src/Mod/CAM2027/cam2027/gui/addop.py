@@ -388,8 +388,8 @@ def create_operation(proj, k, label, asm_id, preset_id, base, index_deg=None):
     a, tool, _h = lib.resolve_assembly(asm_id)
     values = tool.preset(preset_id).resolve(tool)
     params = default_params(k, tool, values)
-    if k == "millface" and base and all(not subs for _o, subs in base):
-        base = []  # pièce sélectionnée en entier : comme sans sélection (faces du dessus, sinon dessus du brut)
+    if opsmod.whole_part_means_auto(k, base):
+        base = []  # pièce sélectionnée en entier : comme sans sélection (fonds de poche, faces du dessus...)
     explicit = bool(base)
     turned = _index_view(proj, k, index_deg)
     if not base:
