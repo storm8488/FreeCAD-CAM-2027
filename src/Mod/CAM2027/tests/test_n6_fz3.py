@@ -67,19 +67,27 @@ class TestShapeBoundBox(unittest.TestCase):
         _same_box(self, got, ref)
         self.assertEqual(seen, [o.Name for o in job.Model.Group])
 
-    def test_estimate_keeps_the_box(self):
-        """L'estimation du dialogue (appelée à chaque réglage) ne recalcule pas la boîte de la pièce."""
+    def test_estimate_never_computes_the_surface_box(self):
+        """L'estimation du dialogue (appelée à chaque réglage) ne calcule jamais la boîte de la surface d'une pièce
+        maillage (boîte du maillage, patch F9) : ni ``wrap.shape_bound_box`` ni sa mémoire ; même résultat à chaque
+        appel. (Remplace « l'estimation garde la boîte », contraire à F9 ; décision de l'orchestrateur, nuit 6.)"""
         from cam2027.project import rotary, wrap
 
         proj, surf, _mesh, kind = _mesh_project("FZ3 estimate")
         self.addCleanup(proj.close)
         ball = proj.library.search("6 mm ball end mill")[0]
-        first = rotary.estimate_seconds(proj, "rotary4_rough", {}, ball)
         model = proj.job.Model.Group[0]
-        held = wrap._BB_MEMO.get((proj.doc.Uid, model.Name))
-        self.assertIsNotNone(held)
-        self.assertEqual(rotary.estimate_seconds(proj, "rotary4_rough", {}, ball), first)
-        self.assertIs(wrap._BB_MEMO.get((proj.doc.Uid, model.Name)), held)
+        wrap._BB_MEMO.pop((proj.doc.Uid, model.Name), None)
+        real, seen = wrap.shape_bound_box, []
+        wrap.shape_bound_box = lambda obj: seen.append(obj.Name) or real(obj)
+        try:
+            first = rotary.estimate_seconds(proj, "rotary4_rough", {}, ball)
+            second = rotary.estimate_seconds(proj, "rotary4_rough", {}, ball)
+        finally:
+            wrap.shape_bound_box = real
+        self.assertEqual(second, first)
+        self.assertEqual(seen, [])
+        self.assertIsNone(wrap._BB_MEMO.get((proj.doc.Uid, model.Name)))
 
 
 class TestMeshSourceArrays(unittest.TestCase):
