@@ -1393,6 +1393,7 @@
   "Stepover along the surface (mm)": "Pas le long de la surface (mm)",
   "rotary finishing needs a flat, ball or bull nose end mill": "la finition rotative exige une fraise plate, boule ou torique",
   "{op}: the part (radius {r:.2f} mm) is larger than the round stock (Ø{sd:.2f} mm, radius {s:.2f} mm); a round stock of at least Ø{d:.1f} mm fits": "{op} : la pièce (rayon {r:.2f} mm) dépasse le brut rond (Ø{sd:.2f} mm, rayon {s:.2f} mm) ; un brut rond d'au moins Ø{d:.1f} mm la contient",
+  "Enlarge the stock to Ø{d} mm": "Agrandir le brut à Ø{d} mm",
   "rotary finishing: the stepover and the sample interval must be positive": "finition rotative : le pas et l'intervalle d'échantillonnage doivent être positifs",
   "unknown rotary operation {kind}": "opération rotative inconnue : {kind}",
   "wrapped contour and pocket need an end mill (flat, ball or bull nose)": "le contour et la poche enroulés exigent une fraise (plate, boule ou torique)",

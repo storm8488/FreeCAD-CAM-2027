@@ -31,6 +31,25 @@ def _warn(text):
     QtWidgets.QMessageBox.warning(FreeCADGui.getMainWindow(), "Fraiz", text)
 
 
+def _warn_failed(proj, exc):
+    """« Échec de l'opération » ; brut rond trop petit pour le 4 axes : bouton qui l'agrandit au diamètre proposé
+    (le recalcul reste à l'utilisateur). Retourne True si le brut a été agrandi [N6 K3, C106]."""
+    text = tr("Operation failed: {error}", error=tr_msg(exc))
+    d = jobsetup.stock_fix_diameter(exc)
+    if d is None or proj is None or not proj.has_job:
+        _warn(text)
+        return False
+    box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, "Fraiz", text, QtWidgets.QMessageBox.Ok,
+                                FreeCADGui.getMainWindow())
+    enlarge = box.addButton(tr("Enlarge the stock to Ø{d} mm", d="%.1f" % d), QtWidgets.QMessageBox.AcceptRole)
+    exec_dialog(box)
+    if box.clickedButton() is not enlarge:
+        return False
+    with undo.transaction(proj.doc, tr("Stock and fixture")):
+        jobsetup.set_round_diameter(proj, d)
+    return True
+
+
 def _info(text):
     QtWidgets.QMessageBox.information(FreeCADGui.getMainWindow(), "Fraiz", text)
 

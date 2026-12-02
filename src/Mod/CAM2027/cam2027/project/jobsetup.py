@@ -149,6 +149,26 @@ def write(proj, setup):
     return s
 
 
+def set_round_diameter(proj, diameter):
+    """Brut rond du job porté au diamètre ``diameter`` (mm), même axe, même longueur ; réglage enregistré suivi
+    (la page « Brut et montage » le relit) [N6 K3, C106]."""
+    proj.job.Stock.Radius = diameter / 2.0
+    proj.doc.recompute()
+    setup = read(proj)
+    if setup:
+        write(proj, dict(setup, radius=diameter / 2.0))
+
+
+def stock_fix_diameter(exc):
+    """Diamètre de brut rond proposé par le refus « pièce plus grosse que le brut rond » du contrôle 4 axes, ou
+    None pour une autre erreur [N6 K3, C106]."""
+    from .rotary import PART_OUT_OF_STOCK
+
+    if getattr(exc, "template", None) == PART_OUT_OF_STOCK:
+        return exc.params["d"]
+    return None
+
+
 def project_resolution(proj):
     """Pas du contrôle matière choisi pour le projet (mm), None s'il n'a pas été réglé (défaut du module sim)."""
     if SETUP_PROP not in proj.info.PropertiesList or not proj.info.JobSetup:

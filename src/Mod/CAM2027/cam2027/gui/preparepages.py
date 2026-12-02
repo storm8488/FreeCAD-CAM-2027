@@ -80,6 +80,31 @@ def _block(title, icon, parent_layout):
     return box, content
 
 
+class _LengthSpin(QtWidgets.QDoubleSpinBox):
+    """Cote suivie de « mm » : un curseur posé derrière le suffixe (clic en bout de champ, Fin) est ramené derrière
+    le dernier chiffre avant la frappe ; sinon Retour arrière bute sur « mm » et les chiffres tapés sont refusés,
+    le champ garde son ancienne valeur [N6 K3, Astra C107]."""
+
+    def __init__(self, parent=None):
+        super(_LengthSpin, self).__init__(parent)
+        self.lineEdit().installEventFilter(self)  # touches reçues par le champ lui-même (focus clavier)
+
+    def _before_suffix(self):
+        edit = self.lineEdit()
+        end = len(edit.text()) - len(self.suffix())
+        if not edit.hasSelectedText() and edit.cursorPosition() > end:
+            edit.setCursorPosition(end)
+
+    def eventFilter(self, obj, event):
+        if obj is self.lineEdit() and event.type() == QtCore.QEvent.KeyPress:
+            self._before_suffix()
+        return super(_LengthSpin, self).eventFilter(obj, event)
+
+    def keyPressEvent(self, event):
+        self._before_suffix()
+        super(_LengthSpin, self).keyPressEvent(event)
+
+
 class StockPage(Page):
     """Réglage du travail : type de projet, taille et forme du brut, zéro Z, origine XY et repère (G54…),
     résolution du contrôle matière, couleur du brut. Au début d'un projet (``new_project``), OK crée le job sans
@@ -145,7 +170,7 @@ class StockPage(Page):
         form.addRow(tr("Stock shape"), kind)
 
         def spin(value, lo=0.0, hi=5000.0):
-            w = QtWidgets.QDoubleSpinBox()
+            w = _LengthSpin()
             w.setRange(lo, hi)
             w.setDecimals(2)
             w.setSuffix(" mm")
