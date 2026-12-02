@@ -114,12 +114,27 @@ class SequentialStock(sim_rotary.RadialStock):
         first = np.argmax(ins, axis=2)
         b = np.take_along_axis(S, first[..., None], axis=2)[..., 0]
         a = np.take_along_axis(S, np.maximum(first - 1, 0)[..., None], axis=2)[..., 0]
+        # rayons qui ne traversent la fraise qu'entre deux échantillons : même reprise que le moteur par paquets
+        # (``RadialStock._missed``, vérifiée à part contre un échantillonnage fin dans ``test_n6_rapid_taper``)
+        shape, n = found.shape, S.shape[-1]
+        q = np.sqrt(dx[..., None] * dx[..., None] + (S * sd[..., None] - dy) ** 2)
+        M = S * cd[..., None] - h - profile.lift(np.minimum(q, rt))
+        flat = [np.broadcast_to(v, shape).reshape(-1) for v in (dx, sd, cd, dy, h)]
+        m, peak, before = sim_rotary.RadialStock._missed(profile, S.reshape(-1, n), M.reshape(-1, n),
+                                                         np.nonzero(~found.reshape(-1))[0], *flat)
+        rescued = np.zeros(found.size, dtype=bool)
+        rescued[m] = True
+        rescued = rescued.reshape(shape)
+        a, b = a.copy().reshape(-1), b.copy().reshape(-1)
+        a[m], b[m] = before, peak
+        a, b = a.reshape(shape), b.reshape(shape)
+        found = found | rescued
         for _ in range(sim_rotary.BISECT):
             m = (a + b) / 2.0
             im = inside(m)
             b = np.where(im, m, b)
             a = np.where(im, a, m)
-        return np.where(first == 0, lo, b), found
+        return np.where((first == 0) & ~rescued, lo, b), found
 
     def sweep_states(self, states, profile, tolerance=0.02, resume=False):
         step = min(self.res_x, self.res_t * self.radius) / 2.0

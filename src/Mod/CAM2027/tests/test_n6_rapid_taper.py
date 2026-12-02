@@ -81,6 +81,42 @@ class TestTaperEntry(unittest.TestCase):
         self.assertEqual(missed, [])
 
 
+class TestBallAndBullEntry(unittest.TestCase):
+    """Même défaut, plus petit, avec la boule et la torique (décision de l'utilisateur : étendre la correction) :
+    rayon presque parallèle à l'axe de la fraise qui ne traverse le bout qu'entre les deux derniers échantillons
+    (0,118 mm d'écart sur la carte de ``test_same_maps_with_a_floor``, boule Ø3)."""
+
+    def test_grazing_ray_of_the_floor_test(self):
+        """Rayon de ce test (boule Ø3, pointe à h 10,248, dy 0,020) : dedans autour de 11,73, entre les
+        échantillons 11,537 et 11,749 (avant : rien trouvé)."""
+        p = sim.ToolProfile("ball", 3.0)
+        exact = _dense(p, -1.3722222222222222, -0.04986655005698104, 0.02014891577172745, 10.247931475713157)
+        self.assertIsNotNone(exact)
+        smin, found = _first(p, -1.3722222222222222, -0.04986655005698104, 0.02014891577172745,
+                             10.247931475713157)
+        self.assertTrue(found)
+        self.assertAlmostEqual(smin, exact[0], delta=1e-3)
+
+    def test_entry_matches_dense_sampling_for_ball_and_bull(self):
+        rng = np.random.default_rng(7)
+        profiles = [sim.ToolProfile("ball", 3.0), sim.ToolProfile("ball", 6.0),
+                    sim.ToolProfile("bull", 6.0, corner_radius=1.0)]
+        missed = []
+        for p in profiles:
+            for _ in range(400):  # rayons près du bord du cylindre de la fraise, presque parallèles à son axe
+                dx = rng.choice([-1.0, 1.0]) * rng.uniform(0.85, 0.99) * p.radius
+                d = rng.uniform(-0.3, 0.3)
+                dy = rng.uniform(-0.3, 0.3)
+                h = rng.uniform(4.0, 12.0)
+                exact = _dense(p, dx, d, dy, h, s_max=20.0, n=100001)
+                if exact is None or exact[1] - exact[0] < 1e-3:
+                    continue
+                smin, found = _first(p, dx, d, dy, h)
+                if not found or abs(smin - exact[0]) > 1e-3:
+                    missed.append((p.kind, round(dx, 3), round(d, 4), round(dy, 3), round(h, 3), exact, smin, found))
+        self.assertEqual(missed, [])
+
+
 class TestRetractAlongTheToolAxis(unittest.TestCase):
     def test_vertical_retract_after_the_last_cut_is_not_in_material(self):
         """Pièce déjà ébauchée (rayon 8,871 partout, celui de la cellule signalée), dernière position de coupe de

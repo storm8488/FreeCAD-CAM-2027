@@ -43,10 +43,6 @@ from . import sim
 SAMPLES = 8
 #: itérations de la dichotomie (intervalle / 2^n)
 BISECT = 14
-#: fraises à cône long (vraie forme des coniques : 28 mm de cône pour 8 échantillons) dont les rayons sans
-#: échantillon dedans sont repris (``_missed``) ; les autres gardent les échantillons seuls, comme la référence
-#: séquentielle des tests (``test_rot_sim_a``)
-RESCUE_KINDS = ("taperball", "taperbull", "cone")
 #: itérations de la section dorée (point le plus enfoncé du rayon dans la fraise, entre deux échantillons :
 #: intervalle x 0,618^n)
 PEAK = 30
@@ -421,7 +417,7 @@ class RadialStock(object):
         col = (dx[:, None], sd[:, None], cd[:, None], dy[:, None], h[:, None])
         ins, M = RadialStock._inside_margin(profile, S, *col)
         miss = np.nonzero(~ins.any(axis=1))[0]
-        if len(miss) and profile.kind in RESCUE_KINDS:
+        if len(miss):
             # rayon qui ne traverse la fraise qu'entre deux échantillons : son point le plus enfoncé en plus
             m, peak, _before = RadialStock._missed(profile, S, M, miss, dx, sd, cd, dy, h)
             if len(m):
@@ -757,11 +753,12 @@ class RadialStock(object):
         smin = lo.copy()
         k = np.nonzero(first > 0)[0]  # dedans dès le plan du bout : ``lo`` (pas de dichotomie)
         b, a = S[k, first[k]], S[k, first[k] - 1]
-        miss = np.nonzero(~found)[0] if profile.kind in RESCUE_KINDS else ()
+        miss = np.nonzero(~found)[0]
         if len(miss):
             # aucun échantillon dedans : le rayon peut ne traverser la fraise qu'entre deux d'entre eux (cône long et
             # fin, 28 mm pour 8 échantillons : 0,7 mm traversés sur la figurine, coupe perdue puis remontée vue dans
-            # la matière) ; l'entrée est entre l'échantillon d'avant et son point le plus enfoncé
+            # la matière ; boule ou torique effleurée près du bord) ; l'entrée est entre l'échantillon d'avant et son
+            # point le plus enfoncé
             m, peak, before = RadialStock._missed(profile, S, M, miss, dx, sd, cd, dy, h)
             found[m] = True
             k = np.concatenate([k, m])
