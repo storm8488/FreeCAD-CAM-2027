@@ -811,7 +811,7 @@
   "Nesting is done before Stock and fixture (the job is already created).": "L'imbrication se fait avant Brut et montage (le job est déjà créé).",
   "Placed: {n} part(s), sheet use {u} %.": "Placées : {n} pièce(s), panneau utilisé à {u} %.",
   "Not placed (no room): {parts}": "Non placées (pas de place) : {parts}",
-  "Next: Stock and fixture > sheet under the 2D drawing (the sheet keeps the nesting size).": "Ensuite : Brut et montage > panneau sous le dessin 2D (le panneau garde la taille de l'imbrication).",
+  "Next: Prepare > Stock and origin > Set..., then Stock shape: Sheet under the 2D drawing (the sheet keeps the nesting size).": "Ensuite : Préparer > Brut et repère > Régler…, puis Forme du brut : Panneau sous le dessin 2D (le panneau garde la taille de l'imbrication).",
   "Depth limited by the final depth; for wide areas use Machine > Flat depth clearing (flat end mill, V-bit outline, sharp corners).": "Profondeur limitée par la profondeur finale ; pour les zones larges, Usiner > Fond plat (fraise plate, contour et angles vifs au V-bit).",
   "No tool of the right type in the library for this strategy: add one in the tool library.": "Aucun outil du bon type dans la bibliothèque pour cette stratégie : ajoutez-en un dans la bibliothèque d'outils.",
   "(nothing selected: whole part, or pocket floors / top faces found automatically)": "(rien de sélectionné : toute la pièce, ou fonds de poche / faces du dessus trouvés automatiquement)",
@@ -910,7 +910,7 @@
   "holder": "porte-outil",
   "Importing {file}...": "Import de {file}...",
   "Imported: {objects}": "Importé : {objects}",
-  "2D drawing: next, Stock and fixture > Sheet under the 2D drawing.": "Dessin 2D : ensuite, Brut et montage > Panneau sous le dessin 2D.",
+  "2D drawing: next, Prepare > Stock and origin > Set..., then Stock shape: Sheet under the 2D drawing.": "Dessin 2D : ensuite, Préparer > Brut et repère > Régler…, puis Forme du brut : Panneau sous le dessin 2D.",
   "Computing the toolpaths...": "Calcul des parcours...",
   "material check: the tool cuts {d:.2f} mm into the part (worst at X {x:.1f} Y {y:.1f})": "contrôle matière : la fraise entre de {d:.2f} mm dans la pièce (pire point X {x:.1f} Y {y:.1f})",
   "{n} bodies merged": "{n} corps fusionnés",
@@ -2329,5 +2329,13 @@
   "Plywood through-cut": "Découpe traversante contreplaqué",
   "Wood V-carve": "V-carving bois",
   "Wood drilling": "Perçage bois",
-  "Aluminium threading": "Filetage aluminium"
+  "Aluminium threading": "Filetage aluminium",
+  "6 mm flat end mill 2F": "Fraise 2 tailles 6 mm, 2 dents",
+  "3 mm flat end mill 2F": "Fraise 2 tailles 3 mm, 2 dents",
+  "6 mm ball end mill 2F": "Fraise hémisphérique 6 mm, 2 dents",
+  "6 mm compression 2F": "Fraise compression 6 mm, 2 dents",
+  "60° V-bit": "Fraise en V 60°",
+  "90° V-bit": "Fraise en V 90°",
+  "3 mm drill": "Foret 3 mm",
+  "4 mm thread mill (M5-M8, pitch 0.5-1.25)": "Fraise à fileter 4 mm (M5-M8, pas 0,5-1,25)"
 }
