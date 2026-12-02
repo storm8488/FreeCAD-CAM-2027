@@ -137,11 +137,21 @@ class _FastProjectSave(object):
             except Exception:  # noqa: BLE001 - jamais d'échec de l'enregistrement pour un indicateur
                 pass
 
-    def slotFinishSaveDocument(self, doc, _filename):
+    def slotFinishSaveDocument(self, doc, filename):
+        from . import docobjects
+
         if doc.Name in self.reset:
             self.reset.discard(doc.Name)
             FreeCAD.ParamGet(_FastSave.PARAMS).RemInt("CompressionLevel")
         self._idle(doc.Name)
+        try:
+            # [H1] projet enregistré sous son nom (pas une copie : copie de secours, Enregistrer une copie)
+            saved = docobjects.find_info(doc) is not None and \
+                os.path.normcase(os.path.abspath(filename)) == os.path.normcase(os.path.abspath(doc.FileName))
+        except Exception:  # noqa: BLE001 - document en cours de fermeture
+            saved = False
+        if saved:
+            _notify_saved(doc, filename)
 
     def _idle(self, name):
         """Curseur d'attente et message de l'enregistrement de ``name`` retirés (une fois)."""
@@ -155,6 +165,39 @@ class _FastProjectSave(object):
                 FreeCADGui.getMainWindow().statusBar().clearMessage()
             except Exception:  # noqa: BLE001
                 pass
+
+
+def saved_message(filename):
+    return tr("Project saved: {file}", file=os.path.basename(filename))
+
+
+def _notify_saved(doc, filename):
+    """[H1] Retour immédiat d'un enregistrement dans l'interface (Astra C091 : titre et indicateur « non enregistré »
+    jusqu'au retour de la commande, ~1 s après l'écriture sur la carpe 4 axes, et aucune confirmation) : document
+    marqué enregistré (FreeCAD le refait juste après), titre et indicateur du projet mis à jour et peints, message
+    « Projet enregistré » 5 s dans la barre d'état."""
+    if not FreeCAD.GuiUp:
+        return
+    try:
+        import FreeCADGui
+
+        gdoc = FreeCADGui.getDocument(doc.Name)
+        gdoc.Modified = False
+        mw = FreeCADGui.getMainWindow()
+        active = FreeCADGui.ActiveDocument
+        if active is not None and active.Document is doc:
+            mw.setWindowModified(False)
+            from ..gui import shell
+
+            sh = shell.shell()
+            if sh is not None:
+                sh.refresh_project_label()
+                sh.project_label.repaint()
+        bar = mw.statusBar()
+        bar.showMessage(saved_message(filename), 5000)
+        bar.repaint()
+    except Exception:  # noqa: BLE001 - jamais d'échec de l'enregistrement pour un indicateur
+        pass
 
 
 _fast_save = None
