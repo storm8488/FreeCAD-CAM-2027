@@ -65,6 +65,32 @@ def snapshot_preset_id(tool, preset_id, name=None):
     return tool.presets[0].id if tool.presets else None
 
 
+def _edited_copy(proj, user, tool):
+    """Outil de la bibliothèque modifié (cotes, type ou nom) depuis sa copie dans l'instantané du projet : sa
+    version actuelle y est ajoutée sous un nouvel identifiant, avec son assemblage (même numéro), ou retrouvée si
+    elle y est déjà. L'ancienne copie reste pour les opérations calculées avec elle. Retourne son identifiant."""
+    from ..tools.model import ToolAssembly, ToolDefinition
+
+    snap = proj.library
+    key = tool_key(tool)
+    same = next((t.id for t in snap.tools.values() if tool_key(t) == key), None)
+    if same is not None:
+        return same
+    data = tool.to_dict()
+    data.pop("id", None)
+    copy = snap.add_tool(ToolDefinition.from_dict(data))
+    for asm in user.assemblies_for_tool(tool.id):
+        data = asm.to_dict()
+        data.pop("id", None)
+        data["tool_id"] = copy.id
+        try:
+            snap.add_assembly(ToolAssembly.from_dict(data))
+        except ValueError:  # sortie trop courte pour les nouvelles cotes : assemblage par défaut (assembly_for)
+            pass
+    proj.update_library_snapshot(snap)
+    return copy.id
+
+
 def assembly_for(proj, tool_id):
     """Assemblage de l'outil dans l'instantané du projet (l'outil y est ajouté s'il le faut) ; None si
     l'outil est introuvable."""
@@ -77,7 +103,12 @@ def assembly_for(proj, tool_id):
                 pass
         proj.merge_library(user)
     lib = proj.library
-    tool_id = snapshot_tool_id(lib, user.tools.get(tool_id)) or tool_id
+    mine = user.tools.get(tool_id)
+    if mine is not None and tool_id in lib.tools and tool_key(lib.tools[tool_id]) != tool_key(mine):
+        tool_id = _edited_copy(proj, user, mine)  # modifié depuis sa copie dans le projet [C135]
+        lib = proj.library
+    else:
+        tool_id = snapshot_tool_id(lib, mine) or tool_id
     asms = sorted(lib.assemblies_for_tool(tool_id), key=lambda a: a.output.tool_number)
     if not asms and tool_id in lib.tools:
         lib.ensure_usable(tool_id, tr("New preset"))
