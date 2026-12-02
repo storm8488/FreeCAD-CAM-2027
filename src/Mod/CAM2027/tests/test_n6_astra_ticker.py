@@ -54,6 +54,24 @@ class TestTickerSkipsImports(unittest.TestCase):
             with self.assertRaises(opsmod.ComputationStopped):
                 opsmod.GuiTicker._handler(None, sys._getframe())
 
+    def test_no_event_loop_while_a_fraiz_module_is_loading(self):
+        """Constat Astra C103 (C016 revenu) : l'horloge peut tomber dans le corps d'une classe ou une fonction appelée
+        par le module en chargement, pas seulement sur sa ligne ``<module>`` : tant qu'un module cam2027 est à moitié
+        chargé, pas de boucle Qt (le navigateur y lirait ``modelplace.stock_size_text`` absent)."""
+        import types
+        spec = types.SimpleNamespace(_initializing=True)
+        half = types.ModuleType("cam2027.project._astra_c103_half")
+        half.__spec__ = spec
+        with unittest.mock.patch.object(opsmod, "keep_gui_alive") as pump, \
+                unittest.mock.patch.object(opsmod.GuiTicker, "_thread", object()), \
+                unittest.mock.patch.object(opsmod.GuiTicker, "_stop", False), \
+                unittest.mock.patch.dict(sys.modules, {half.__name__: half}):
+            opsmod.GuiTicker._handler(None, sys._getframe())
+            pump.assert_not_called()
+            spec._initializing = False
+            opsmod.GuiTicker._handler(None, sys._getframe())
+            pump.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

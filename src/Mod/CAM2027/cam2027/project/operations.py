@@ -18,6 +18,7 @@ import csv
 import importlib
 import math
 import os
+import sys
 
 STRATEGIES = {
     "profile": {
@@ -1318,8 +1319,13 @@ class GuiTicker(object):
         f = frame
         while f is not None and f.f_code.co_filename.startswith("<frozen importlib"):
             f = f.f_back
-        return f is not None and f.f_code.co_name == "<module>" and \
-            bool(getattr(f.f_globals.get("__spec__"), "_initializing", False))
+        if f is not None and f.f_code.co_name == "<module>" and \
+                bool(getattr(f.f_globals.get("__spec__"), "_initializing", False)):
+            return True
+        # [C103] l'horloge peut aussi tomber dans un corps de classe ou une fonction appelée au chargement : tant qu'un
+        # module Fraiz est à moitié chargé, l'interface (qui le lit) attend.
+        return any(bool(getattr(getattr(m, "__spec__", None), "_initializing", False))
+                   for name, m in list(sys.modules.items()) if name.startswith("cam2027"))
 
     @classmethod
     def _run(cls, halt, signum):
