@@ -420,7 +420,11 @@ def _surface_chunk(points, block, tolerance):
     return shape
 
 
-def mesh_to_surface(doc, mesh_obj, tolerance=0.05):
+#: tolérance de ``makeShapeFromMesh`` des surfaces de maillage (aussi à leur reconstruction, ``restore_light_surface``)
+MESH_SURFACE_TOLERANCE = 0.05
+
+
+def mesh_to_surface(doc, mesh_obj, tolerance=MESH_SURFACE_TOLERANCE):
     """Faces du maillage dans un ``Part::Feature`` sans couture (14 s pour 215 000 triangles, contre 10 min
     cousu et converti en solide) ; le maillage est masqué. ``TypeError`` sur FreeCAD 1.0 (pas de paramètre
     ``sewShape``)."""
@@ -448,11 +452,114 @@ def mesh_to_surface(doc, mesh_obj, tolerance=0.05):
     obj.Shape = shape
     obj.addProperty("App::PropertyBool", MESH_SURFACE_PROPERTY, "CAM2027", "3D surface from a mesh: not a solid")
     setattr(obj, MESH_SURFACE_PROPERTY, True)
+    if mesh_obj.Mesh.CountFacets > LIGHT_SURFACE_MIN_FACETS:
+        make_light_surface(obj, mesh=mesh_obj.Mesh)
     name = mesh_obj.Label
     mesh_obj.Label = tr("{name} (mesh)", name=name)
     obj.Label = name
     doc.recompute()
     return obj
+
+
+#: [F8] surface d'un maillage de plus de triangles que cela : ses faces ne sont pas enregistrées dans le projet
+#: (``make_light_surface``). Carpe koï (1,15 M triangles) : ``<nom>_surface.Shape.brp`` de 1 365 Mo, 333 Mo
+#: compressés, Fraiz figé ~1 min 40 à chaque copie de secours ; ses triangles en ``MeshKernel.bms`` : 35 Mo.
+#: En dessous, la forme reste enregistrée (rapide à écrire, rien à reconstruire à l'ouverture).
+LIGHT_SURFACE_MIN_FACETS = 20000
+#: triangles d'origine d'une surface allégée (repère de la forme, sans son placement)
+SURFACE_MESH_PROPERTY = "CAM2027SurfaceMesh"
+#: surface allégée dont celle-ci partage les faces (copie retournée du recto-verso : seul le placement change)
+SURFACE_SOURCE_PROPERTY = "CAM2027SurfaceSource"
+
+
+def make_light_surface(obj, mesh=None, source=None):
+    """[F8] Forme de la surface ``obj`` non enregistrée (``Transient``) ; à l'ouverture, ``restore_light_surface``
+    la reconstruit des triangles ``mesh`` (gardés dans l'objet, en binaire : 30 fois moins que les faces) ou la
+    reprend de la surface allégée ``source`` (mêmes faces partagées). Le placement de l'objet est enregistré."""
+    if mesh is not None:
+        import Mesh  # noqa: F401  (type de la propriété)
+
+        local = mesh.copy()
+        placement = local.Placement  # points de la forme = ceux de ``Topology`` : placement du maillage compris
+        local.Placement = FreeCAD.Placement()
+        local.transform(placement.toMatrix())
+        if SURFACE_MESH_PROPERTY not in obj.PropertiesList:
+            obj.addProperty("Mesh::PropertyMeshKernel", SURFACE_MESH_PROPERTY, "CAM2027",
+                            "Triangles of the 3D surface: its faces are rebuilt from them when the project is opened")
+            obj.setEditorMode(SURFACE_MESH_PROPERTY, 2)
+        setattr(obj, SURFACE_MESH_PROPERTY, local)
+    else:
+        if SURFACE_SOURCE_PROPERTY not in obj.PropertiesList:
+            obj.addProperty("App::PropertyLink", SURFACE_SOURCE_PROPERTY, "CAM2027",
+                            "3D surface whose faces this one shares (rebuilt when the project is opened)")
+            obj.setEditorMode(SURFACE_SOURCE_PROPERTY, 2)
+        setattr(obj, SURFACE_SOURCE_PROPERTY, source)
+    if "Transient" not in obj.getPropertyStatus("Shape"):
+        obj.setPropertyStatus("Shape", "Transient")
+
+
+def is_light_surface(obj):
+    return "Transient" in obj.getPropertyStatus("Shape") and (
+        SURFACE_MESH_PROPERTY in obj.PropertiesList or SURFACE_SOURCE_PROPERTY in obj.PropertiesList)
+
+
+_REBUILD_FAILED = set()  # (dossier temporaire du document ouvert, objet) : reconstruction en échec
+
+
+def _rebuild_shape(mesh):
+    """Faces de ``mesh`` comme à l'import : par les processus de calcul de ``parallel_surface`` s'il existe [F5]
+    (carpe : ~30 s au lieu de ~100 s en série), sinon en série."""
+    try:
+        from . import parallel_surface
+    except ImportError:
+        parallel_surface = None
+    shape = parallel_surface.surface(mesh, MESH_SURFACE_TOLERANCE) if parallel_surface is not None else None
+    if shape is None:  # petit maillage, processus indisponibles, ou module absent
+        points, facets = mesh.Topology
+        shape = _surface_from_topology(points, facets, MESH_SURFACE_TOLERANCE)
+    return shape
+
+
+def restore_light_surface(obj):
+    """[F8] Surface allégée rouverte (forme vide) : faces reconstruites, placement gardé, document non modifié.
+    Retourne True si la forme a été remise."""
+    import Part
+
+    if not is_light_surface(obj) or not obj.Shape.isNull():
+        return False
+    if SURFACE_MESH_PROPERTY in obj.PropertiesList:
+        mesh = getattr(obj, SURFACE_MESH_PROPERTY)
+        key = (obj.Document.TransientDir, obj.Name)  # ce document ouvert : rouvert, il est réessayé
+        if not mesh.CountFacets or key in _REBUILD_FAILED:
+            return False
+        try:
+            shape = _rebuild_shape(mesh)
+        except Exception as exc:  # processus de calcul en échec : pas de reprise en série, ni de nouvel essai seul
+            _REBUILD_FAILED.add(key)
+            FreeCAD.Console.PrintError("Fraiz: the faces of the 3D surface %s could not be rebuilt (%s): reopen the project to retry\n"
+                                       % (obj.Label, exc))
+            return False
+    else:
+        src = getattr(obj, SURFACE_SOURCE_PROPERTY)
+        if src is None:
+            return False
+        restore_light_surface(src)
+        if src.Shape.isNull():
+            return False
+        shape = Part.getShape(src, noElementMap=True)
+    gdoc = None
+    if FreeCAD.GuiUp:
+        import FreeCADGui
+
+        gdoc = FreeCADGui.getDocument(obj.Document.Name)
+    modified = gdoc.Modified if gdoc is not None else None
+    placement = obj.Placement  # affecter la forme remet le placement à celui de la forme
+    obj.Shape = shape
+    obj.Placement = placement
+    obj.purgeTouched()
+    if gdoc is not None:
+        gdoc.Modified = modified
+    return True
 
 
 def surface_clone(src):
