@@ -94,6 +94,47 @@ class _FastSave(object):
         return False
 
 
+class _FastProjectSave(object):
+    """[FZ4] Enregistrement d'un projet Fraiz (Enregistrer, Enregistrer sous, copie) : compression au niveau 1 si
+    l'utilisateur n'a pas choisi de niveau, préférence rétablie (absente) ensuite. FreeCAD 1.1.4 compresse au niveau
+    7 par défaut : projet 4 axes de la carpe koï (Astra C023), 5,6 s figées pour 33,7 Mo ; au niveau 1, 1,9 s pour
+    31,5 Mo (triangles du maillage, aperçu du parcours et G-code se compressent mal plus fort)."""
+
+    def __init__(self):
+        self.reset = set()  # documents dont la préférence est à remettre absente
+
+    def slotStartSaveDocument(self, doc, _filename):
+        from . import docobjects
+
+        g = FreeCAD.ParamGet(_FastSave.PARAMS)
+        # jamais réglé, ou réglé par un enregistrement qui n'a pas fini (erreur d'écriture : pas de signal de fin)
+        if g.GetInt("CompressionLevel", 7) != g.GetInt("CompressionLevel", 3) or self.reset:
+            try:
+                ours = docobjects.find_info(doc) is not None
+            except Exception:  # noqa: BLE001 - document en cours de fermeture
+                ours = False
+            if ours:
+                g.SetInt("CompressionLevel", 1)
+                self.reset.add(doc.Name)
+
+    def slotFinishSaveDocument(self, doc, _filename):
+        if doc.Name in self.reset:
+            self.reset.discard(doc.Name)
+            FreeCAD.ParamGet(_FastSave.PARAMS).RemInt("CompressionLevel")
+
+
+_fast_save = None
+
+
+def install_fast_save():
+    """Observateur ``_FastProjectSave`` (une fois) : posé par l'interface de Fraiz et par ``Project.save``."""
+    global _fast_save
+    if _fast_save is None:
+        _fast_save = _FastProjectSave()
+        FreeCAD.addDocumentObserver(_fast_save)
+    return _fast_save
+
+
 def surface_faces(doc):
     """Faces **enregistrées** des surfaces importées d'un maillage (``importers.is_mesh_surface``) du document : ce
     qui rend sa copie lente (comptées par leur maillage source, sans parcourir les formes). Une surface allégée

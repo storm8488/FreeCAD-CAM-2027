@@ -1352,9 +1352,10 @@ _undo_observer = None
 def ensure_project_panel():
     """Navigateur métier (dock « CAM2027_Project » de la coquille) ; l'observateur du document est posé une fois."""
     global _undo_observer
-    from ..project import autorecompute
+    from ..project import autorecompute, recovery
 
     autorecompute.install()
+    recovery.install_fast_save()  # Enregistrer / Enregistrer sous rapides (C023)
     if _undo_observer is None:
         _undo_observer = _UndoObserver()
         FreeCAD.addDocumentObserver(_undo_observer)
