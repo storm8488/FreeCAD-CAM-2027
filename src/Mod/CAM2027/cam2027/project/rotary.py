@@ -873,6 +873,7 @@ def _refine(model, jobs, hs, cutter, reach, spec, bodies, tol=REFINE_TOL, levels
             break
         mids = _pre_mids(pre, _level, where, asks) if pre is not None and _level < pre[2] else None
         if mids is None:
+            progress.phase("Refining the passes")
             mids = _heights(model, asks, cutter, reach, spec, bodies)
         todo = [np.zeros(0, dtype=int)] * len(out)
         for (k, seg), (_t, xm, *_r), hm in zip(where, asks, mids):
@@ -941,6 +942,7 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
     x0, x1 = x_range or (model.x_min, model.x_max)
     near_end = _end_guard(x0, x1, tool_radius, stock_x)
     reach = tool_radius + 0.5
+    progress.phase("Radial passes")
     if spiral:
         # point i : u = i / n_a tours, angle 2 pi u, X = x0 + pas (u - 1) borné à [x0, x1]
         n_a = max(8, int(math.ceil(2.0 * math.pi * model.r_max / sample)))
@@ -1269,6 +1271,7 @@ def tilted_rest_moves(model, stock_radius, cutter, tool_radius, grid, safe_z, ti
         raise UserError("4-axis finishing: the tilt angle must be between 0 and {m:g} degrees", m=MAX_TILT_DEG)
     if rest_threshold < 0:
         raise UserError("4-axis finishing: the rest threshold must not be negative")
+    progress.phase("Tilted rest pass")
     thetas, xs, zr = grid
     hr = np.asarray(zr, dtype=float) + stock_radius  # pointe radiale au-dessus de l'axe
     finite = hr[np.isfinite(hr)]
@@ -2060,6 +2063,7 @@ def _generate(project, op):
         key = _memo_key(project, op, shapes, (cy, cz), radius, spec, dict(p, _flute=flute))
         hit = _MEMO.get(key) if key is not None else None
         if hit is None:
+            progress.phase("Preparing the part mesh", busy=True)  # allègement : 30 à 80 s sans unités [FZ8 C038]
             model = RotaryModel(shapes, (cy, cz), mesh_tol=p["mesh_tol"])
             extent = (model.r_max, model.x_min, model.x_max, model.r_part)
         else:
@@ -2271,9 +2275,11 @@ def _compute4(project, op, rec, center, radius, zones):
     if kind == "rotary4_rest":
         from . import sim_rotary
 
+        progress.phase("Mapping the stock left by the previous operations", busy=True)  # ~4 min [FZ8 C043]
         left, excess, simulated = sim_rotary.rest_map(project, op, p["resolution"])
         if not simulated:
             raise UserError(REST4_NO_PREVIOUS, op=op.Label)
+    progress.phase("Preparing the part mesh", busy=True)  # allègement : 30 à 80 s sans unités [FZ8 C038]
     model = RotaryModel(shapes, center, obstacles=_obstacles(zones), mesh_tol=p["mesh_tol"])
     _check_part_in_stock(model.r_part, radius, op.Label)
     cutter = cutter_from_spec(spec)
