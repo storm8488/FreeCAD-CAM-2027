@@ -517,7 +517,11 @@ class Engine(object):
         return buf
 
     def name(self):
-        return "%s (%s)" % (self.dev.name.strip(), self.dev.version.strip())
+        try:  # nom commercial (extension AMD), sinon nom de puce (« gfx1100 »)
+            board = self.dev.board_name_amd.strip("\x00 ")
+        except Exception:
+            board = ""
+        return "%s (%s)" % (board or self.dev.name.strip(), self.dev.version.strip())
 
     def set_model(self, key, X, y, z, f):
         np = _np()

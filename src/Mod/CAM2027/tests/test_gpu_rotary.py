@@ -126,6 +126,38 @@ def _gpu_available():
         return False
 
 
+class TestGpuName(unittest.TestCase):
+    """Nom affiché de la carte : nom commercial AMD (« AMD Radeon RX 7900 XTX ») plutôt que le nom de puce
+    (« gfx1100 ») ; nom de puce si l'extension AMD manque. Sans carte : faux périphérique."""
+
+    def _dev(self, board=None):
+        class Dev(object):
+            name = "gfx1100 "
+            version = "OpenCL 2.0 AMD-APP (3686.0) "
+
+            @property
+            def board_name_amd(self):
+                if board is None:
+                    raise RuntimeError("clGetDeviceInfo failed: INVALID_VALUE")
+                return board
+
+        return Dev()
+
+    def _name(self, dev):
+        from cam2027.gpu import drop
+
+        eng = drop.Engine.__new__(drop.Engine)
+        eng.dev = dev
+        return eng.name()
+
+    def test_amd_board_name(self):
+        self.assertEqual(self._name(self._dev("AMD Radeon RX 7900 XTX\x00")),
+                         "AMD Radeon RX 7900 XTX (OpenCL 2.0 AMD-APP (3686.0))")
+
+    def test_device_name_without_amd_extension(self):
+        self.assertEqual(self._name(self._dev()), "gfx1100 (OpenCL 2.0 AMD-APP (3686.0))")
+
+
 class TestGpuSettings(unittest.TestCase):
     """Dossier de pyopencl trouvé tout seul, préférence « Utiliser la carte graphique », variable d'environnement
     prioritaire, détection non bloquante et gardée, installation des wheels. Sans carte : la sonde est remplacée
