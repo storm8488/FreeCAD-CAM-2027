@@ -1633,6 +1633,10 @@ class Project(object):
 
     def compute(self):
         """Recalcule le document et retourne un résumé par opération."""
+        with opsmod.computation():  # [S5] jamais lancé dans un rendu de main d'un autre calcul
+            return self._compute()
+
+    def _compute(self):
         wrapped = self.wrapped_operations()
         with _rotary().batch_progress(self, wrapped) as batch:  # un temps restant pour tout le lot [C047]
             for op in wrapped:

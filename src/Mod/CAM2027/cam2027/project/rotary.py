@@ -2009,6 +2009,13 @@ def generate(project, op):
 
     Finition 3D rotative et 4 axes : avancement réel (``progress``, angles calculés) ouvert avec la durée estimée
     avant le calcul, fermé à la fin."""
+    from . import operations
+
+    with operations.computation():  # [S5] jamais lancé dans un rendu de main d'un autre calcul
+        return _generate_with_progress(project, op)
+
+
+def _generate_with_progress(project, op):
     rec = project.registry.get(op.Name) or {}
     started = False
     if rec.get("kind") in EST_CALLS and not progress.active() and not memo_hit(project, op):

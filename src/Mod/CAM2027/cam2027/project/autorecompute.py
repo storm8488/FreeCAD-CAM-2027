@@ -68,7 +68,10 @@ class Observer:
             return
         from ..gui.qt import QtWidgets
 
-        if operations.GuiTicker._depth or undo._open or QtWidgets.QApplication.activeModalWidget():
+        # [S5] minuterie livrée pendant un rendu de main d'un calcul (attente des processus) : jamais de calcul
+        # imbriqué, repasse après lui
+        if operations.GuiTicker._depth or operations.computing() or undo._open or \
+                QtWidgets.QApplication.activeModalWidget():
             self.timer.start()
             return
         pending, self.pending = self.pending, {}
