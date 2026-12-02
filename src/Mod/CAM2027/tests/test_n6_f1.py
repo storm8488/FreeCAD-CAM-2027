@@ -463,3 +463,34 @@ class TestProgressShown(unittest.TestCase):
             with unittest.mock.patch.object(pkg, "progress", fake, create=True):
                 b.show_progress()  # hors calcul : inchangé
         self.assertEqual(b.dialog.labelText(), "x")
+
+
+class TestRecoveryNeverFreezes(unittest.TestCase):
+    def test_no_copy_of_a_document_with_huge_imported_surfaces(self):
+        """F8 / point 9 : la copie de la carpe (surface importée de 1,15 M faces, 648 Mo de BREP) figeait Fraiz 24 s
+        d'un seul appel ; chez l'utilisateur, un projet de 356 Mo. Au-delà de ``MAX_SURFACE_FACES`` faces de surfaces
+        importées (comptées par leur maillage, sans parcourir la forme), pas de copie : avertissement, rien écrit."""
+        import Mesh
+        import Part
+
+        from cam2027.project import importers, recovery
+
+        doc = FreeCAD.newDocument("F1Huge")
+        self.addCleanup(lambda: "F1Huge" in FreeCAD.listDocuments() and FreeCAD.closeDocument("F1Huge"))
+        src = doc.addObject("Mesh::Feature", "Carp")
+        src.Mesh = Mesh.createSphere(10.0, 50)
+        surf = doc.addObject("Part::Feature", "Carp_surface")
+        surf.Shape = Part.makeSphere(10.0)
+        surf.addProperty("App::PropertyBool", importers.MESH_SURFACE_PROPERTY, "CAM2027", "")
+        setattr(surf, importers.MESH_SURFACE_PROPERTY, True)
+        self.assertEqual(recovery.surface_faces(doc), src.Mesh.CountFacets)
+        with unittest.mock.patch.object(recovery, "MAX_SURFACE_FACES", src.Mesh.CountFacets - 1):
+            t0 = time.time()
+            self.assertIsNone(recovery.save_before_computation(doc))
+            self.assertLess(time.time() - t0, 1.0)
+        self.assertEqual(recovery.LAST.get("skipped"), src.Mesh.CountFacets)
+        path = recovery.path_for(doc)
+        self.assertFalse(os.path.exists(path) or os.path.exists(path[:-len(".FCStd")] + ".part.FCStd"))
+        path = recovery.save_before_computation(doc)  # sous le seuil : copie
+        self.addCleanup(lambda: path and os.path.isfile(path) and os.remove(path))
+        self.assertTrue(path and os.path.isfile(path))

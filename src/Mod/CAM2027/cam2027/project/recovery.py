@@ -9,6 +9,8 @@ nom de fichier et son état « modifié » ne changent pas) :
 - projet enregistré : ``<projet>.recovery.FCStd`` à côté de lui (jamais le projet lui-même) ;
 - jamais enregistré : ``<dossier utilisateur de FreeCAD>/Fraiz-recovery/<nom du document>.FCStd``.
 
+Jamais de gros enregistrement d'un bloc dans le fil de l'interface : rien n'est écrit si le projet contient plus de
+``MAX_SURFACE_FACES`` faces de surfaces importées d'un maillage (leur BREP : 648 Mo pour la carpe, 24 s de gel).
 Chaque copie remplace la copie précédente du même projet (et seulement elle). Rien n'est écrit si le projet est
 enregistré et inchangé depuis (le fichier est déjà la copie), ni si la dernière copie a moins de ``MIN_INTERVAL_S``.
 """
@@ -27,6 +29,10 @@ LAST = {}
 #: pas avant chaque calcul d'une série de réglages ; au pire 10 min de modifications perdues
 MIN_INTERVAL_S = 600.0
 _DONE = {}  # nom du document -> (chemin, instant de la copie)
+#: au-delà de ce nombre de faces de surfaces importées d'un maillage, pas de copie : leur BREP (648 Mo pour la
+#: carpe koï, 1,15 M faces) ferait de la copie, d'un seul appel C++ dans le fil de l'interface, un gel de 24 s et
+#: plus (356 Mo de projet chez l'utilisateur, point F8). Le maillage seul s'écrit en une seconde.
+MAX_SURFACE_FACES = 200000
 
 
 def path_for(doc):
@@ -79,12 +85,36 @@ class _FastSave(object):
         return False
 
 
+def surface_faces(doc):
+    """Faces des surfaces importées d'un maillage (``importers.is_mesh_surface``) du document : ce qui rend sa copie
+    lente (comptées par leur maillage source, sans parcourir les formes)."""
+    from .importers import is_mesh_surface
+
+    total = 0
+    for obj in doc.Objects:
+        if not is_mesh_surface(obj):
+            continue
+        src = doc.getObject(obj.Name[:-len("_surface")]) if obj.Name.endswith("_surface") else None
+        if src is not None and hasattr(src, "Mesh"):
+            total += src.Mesh.CountFacets
+        else:
+            total += obj.Shape.countElement("Face")
+    return total
+
+
 def save_before_computation(doc):
     """Écrit la copie de secours de ``doc`` (voir le module) ; retourne son chemin, ou None (inchangé, échec)."""
     if doc is None:
         return None
     if doc.FileName and not _modified(doc):
         LAST.pop("path", None)
+        return None
+    faces = surface_faces(doc)
+    if faces > MAX_SURFACE_FACES:  # jamais de gros enregistrement d'un bloc dans le fil de l'interface
+        LAST.clear()
+        LAST.update(skipped=faces)
+        FreeCAD.Console.PrintWarning("Fraiz: no recovery copy before the computation: %d faces of imported surfaces "
+                                     "would freeze Fraiz while writing it; save the project yourself\n" % faces)
         return None
     path = path_for(doc)
     t0 = time.time()
