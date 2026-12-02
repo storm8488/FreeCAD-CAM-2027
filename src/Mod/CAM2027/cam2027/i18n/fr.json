@@ -2313,6 +2313,7 @@
   "A computation process stopped responding: the computation was cancelled so that Fraiz stays responsive. Run the computation again. A copy of the project was saved before the computation: {path}": "Un processus de calcul ne répond plus : le calcul est annulé pour que Fraiz reste utilisable. Relancez le calcul. Une copie du projet a été enregistrée avant le calcul : {path}",
   "Saving a recovery copy of the project...": "Copie de secours du projet...",
   "Saving the project...": "Enregistrement du projet...",
+  "Project saved: {file}": "Projet enregistré : {file}",
   "Computation processes at low priority": "Processus de calcul en priorité basse",
   "Keeps the computer responsive during long computations; they take longer when other programs are busy.": "Garde l'ordinateur fluide pendant les longs calculs ; ils durent plus longtemps quand d'autres programmes travaillent.",
   "Mesh tolerance (mm)": "Tolérance du maillage (mm)",
