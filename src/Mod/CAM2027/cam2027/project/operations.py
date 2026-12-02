@@ -1279,6 +1279,8 @@ class GuiTicker(object):
 
         if cls._thread is None:
             return
+        if cls.importing(frame):  # [C016] module à moitié chargé : ni boucle Qt ni arrêt, au tick suivant
+            return
         if cls._stop:
             f, protected = frame, False
             while f is not None:
@@ -1293,6 +1295,18 @@ class GuiTicker(object):
                 raise ComputationStopped()
             return
         keep_gui_alive()  # jamais imbriqué (garde de keep_gui_alive)
+
+    @staticmethod
+    def importing(frame):
+        """Vrai si ``frame`` est le corps d'un module en cours de chargement (``__spec__._initializing``), ou la
+        mécanique d'import appelée de ce corps : faire tourner la boucle Qt là, c'est rafraîchir l'interface avec un
+        module à moitié chargé (constat Astra C016). Une fonction appelée par un module en chargement (scripts lancés
+        par FreeCAD, qui les importe) ne compte pas."""
+        f = frame
+        while f is not None and f.f_code.co_filename.startswith("<frozen importlib"):
+            f = f.f_back
+        return f is not None and f.f_code.co_name == "<module>" and \
+            bool(getattr(f.f_globals.get("__spec__"), "_initializing", False))
 
     @classmethod
     def _run(cls, halt, signum):
