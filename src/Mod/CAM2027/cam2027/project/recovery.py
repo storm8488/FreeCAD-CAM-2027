@@ -45,6 +45,36 @@ def _modified(doc):
         return True
 
 
+class _FastSave(object):
+    """Pendant la copie : formes en BREP binaire et compression rapide, comme la récupération automatique de FreeCAD
+    (``AutoSaver``) ; préférences de l'utilisateur rétablies ensuite. Carpe koï (1,15 M triangles) : 152 s en BREP
+    texte compressé niveau 7 (Fraiz figé), voir le bilan F1."""
+
+    PARAMS = "User parameter:BaseApp/Preferences/Document"
+
+    def __enter__(self):
+        g = self.grp = FreeCAD.ParamGet(self.PARAMS)
+        self.binary = g.GetBool("SaveBinaryBrep", True) if g.GetBool("SaveBinaryBrep", False) == \
+            g.GetBool("SaveBinaryBrep", True) else None  # None : jamais réglé
+        self.level = g.GetInt("CompressionLevel", 7) if g.GetInt("CompressionLevel", 7) == \
+            g.GetInt("CompressionLevel", 3) else None
+        g.SetBool("SaveBinaryBrep", True)
+        g.SetInt("CompressionLevel", 1)
+        return self
+
+    def __exit__(self, *_exc):
+        g = self.grp
+        if self.binary is None:
+            g.RemBool("SaveBinaryBrep")
+        else:
+            g.SetBool("SaveBinaryBrep", self.binary)
+        if self.level is None:
+            g.RemInt("CompressionLevel")
+        else:
+            g.SetInt("CompressionLevel", self.level)
+        return False
+
+
 def save_before_computation(doc):
     """Écrit la copie de secours de ``doc`` (voir le module) ; retourne son chemin, ou None (inchangé, échec)."""
     if doc is None:
@@ -59,7 +89,8 @@ def save_before_computation(doc):
         part = path[:-len(".FCStd")] + ".part.FCStd"  # saveCopy ajoute « .FCStd » à tout autre nom
         if os.path.exists(part):
             os.remove(part)  # reste d'une copie interrompue (sinon FreeCAD en ferait une sauvegarde .FCBak)
-        doc.saveCopy(part)
+        with _FastSave():
+            doc.saveCopy(part)
         os.replace(part, path)  # la copie précédente n'est remplacée qu'une fois la nouvelle entière
     except Exception as exc:
         FreeCAD.Console.PrintWarning("Fraiz: recovery copy not written (%s)\n" % exc)

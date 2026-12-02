@@ -303,3 +303,30 @@ class TestWorkersYieldToTheInterface(unittest.TestCase):
         self.assertEqual(state(wintypes.HANDLE(int(p._handle))), (1, 0))
         self.assertTrue(workers.full_speed())
         self.assertEqual(state(k32.GetCurrentProcess()), (1, 0))
+
+
+class TestRecoveryCopyFast(unittest.TestCase):
+    def test_fast_copy_restores_the_user_preferences(self):
+        """La copie de la carpe prenait 152 s (BREP texte, compression 7) : Fraiz figé avant chaque calcul. Copie en
+        BREP binaire, compression 1 (comme la récupération automatique de FreeCAD), préférences rétablies, copie
+        relue à l'identique."""
+        import Part
+
+        from cam2027.project import recovery
+
+        g = FreeCAD.ParamGet(recovery._FastSave.PARAMS)
+        before = (g.GetBool("SaveBinaryBrep", False), g.GetBool("SaveBinaryBrep", True),
+                  g.GetInt("CompressionLevel", 7), g.GetInt("CompressionLevel", 3))
+        doc = FreeCAD.newDocument("F1Fast")
+        self.addCleanup(lambda: "F1Fast" in FreeCAD.listDocuments() and FreeCAD.closeDocument("F1Fast"))
+        doc.addObject("Part::Feature", "S").Shape = Part.makeSphere(5).fuse(Part.makeBox(3, 3, 12))
+        path = recovery.save_before_computation(doc)
+        self.addCleanup(lambda: path and os.path.isfile(path) and os.remove(path))
+        after = (g.GetBool("SaveBinaryBrep", False), g.GetBool("SaveBinaryBrep", True),
+                 g.GetInt("CompressionLevel", 7), g.GetInt("CompressionLevel", 3))
+        self.assertEqual(after, before)
+        copy = FreeCAD.openDocument(path, hidden=True)
+        try:
+            self.assertAlmostEqual(copy.getObject("S").Shape.Volume, doc.getObject("S").Shape.Volume, 6)
+        finally:
+            FreeCAD.closeDocument(copy.Name)
