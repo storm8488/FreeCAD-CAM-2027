@@ -225,10 +225,18 @@ class AddOperationPage(Page):
         # passaient pour des cadenas : chaque bouton ouvre sa propre fenêtre, les étapes 2 à 5 servent aux autres
         self.four_axis_hint = opblocks.muted(tr("Each 4-axis button opens its own window (strategy, tool, settings): the steps below are for the 3-axis operations."))
         grid.addWidget(self.four_axis_hint, 0, 0)
+        # [P3] C118 : comme les entrées de menu (H7) et « Simulation 4 axes » (M3), grisés en simple ou double face
+        # avec un brut ; sans brut, ils restent actifs (même règle que H7)
+        flat = self.proj.has_job and not self._rotary_project()
+        reason = tr("Reserved for rotary projects (A axis): Prepare > Stock and origin > Set..., project type Rotary (A axis).")
         for i, (key, label, icon) in enumerate(FOUR_AXIS):
             b = ElidedButton(tr(label))
-            # infobulle = libellé complet (bouton abrégé) ; l'explication va dans la barre d'état
+            # infobulle = libellé complet (bouton abrégé) ; l'explication va dans la barre d'état et « Qu'est-ce que c'est ? »
             b.setStatusTip(tr("{op}: opens its window (strategy, tool, settings)", op=tr(label)))
+            if flat:
+                b.setStatusTip(tr(label) + " : " + reason)
+                b.setWhatsThis(reason)
+                b.setEnabled(False)
             b.setIcon(theme.icon(icon))
             b.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
             b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)

@@ -57,6 +57,27 @@ class TestFourAxisGroup(_ProjectCase):
         self.assertEqual(calls, [(True, "rotary4_rough"), (True, "rotary4_finish"), (True, "rotary4_rest"),
                                  (True, None), (False, None), (True, "wrap_contour"), (True, "wrap_pocket")])
 
+    def test_buttons_greyed_outside_rotary_projects(self):
+        """[P3] C118 : mêmes règles que le menu (H7) et « Simulation 4 axes » (M3) : grisés en simple/double face
+        avec un brut, avec la raison ; actifs en projet rotatif ; l'infobulle reste le libellé complet."""
+        reason = "Réservé aux projets rotatifs (axe A) : Préparer > Brut et repère > Régler…, type de projet Rotatif (axe A)."
+        from cam2027 import i18n
+
+        previous = i18n.language()
+        i18n.set_language("fr")
+        self.addCleanup(i18n.set_language, previous)
+        for ptype in ("single", "double"):
+            page = self._page(True, ptype)
+            for key, b in page.four_axis_buttons.items():
+                self.assertFalse(b.isEnabled(), (ptype, key))
+                self.assertEqual(b.toolTip(), b._full, (ptype, key))
+                self.assertIn(reason, b.statusTip(), (ptype, key))
+                self.assertIn(reason, b.whatsThis(), (ptype, key))
+        page = self._page(True, "rotary")
+        for key, b in page.four_axis_buttons.items():
+            self.assertTrue(b.isEnabled(), key)
+            self.assertNotIn("Réservé", b.statusTip(), key)
+
     def test_no_button_clipped_at_panel_width(self):
         from cam2027.gui.qt import QtCore, QtWidgets
 
