@@ -2471,6 +2471,8 @@ def part_objects(project):
     """Objets du groupe Modèle du job qui forment la pièce 4 axes, sans les clones des dessins 2D (vecteurs dessinés
     ou importés et leurs faces : plats, sans solide). Avant, dessiner un rectangle dans un projet rotatif rendait les
     opérations 4 axes « à recalculer » et le recalcul automatique les mettait en échec (C115)."""
+    from . import importers
+
     out = []
     for obj in project.job.Model.Group:
         shape = getattr(obj, "Shape", None)
@@ -2480,10 +2482,11 @@ def part_objects(project):
         key = (getattr(project.doc, "Uid", project.doc.Name), obj.Name)
         held = _FLAT_MEMO.get(key)
         if held is None or not held[0].isSame(shape):
-            # un dessin 2D a peu de faces : la boîte d'une surface maillée (1,15 M faces : 1,4 s) n'est jamais lue,
-            # comme dans l'estimation F9 (test_n6_f9_estimate) ; un relief maillé n'est jamais un dessin plat
-            flat = not shape.isNull() and not shape.countElement("Solid") and \
-                shape.countElement("Face") <= FLAT_MAX_FACES and shape.BoundBox.ZLength <= 1e-6
+            # surface d'un maillage importé (ou son clone) : un relief, jamais un dessin plat ; sa boîte (1,15 M
+            # faces : 1,4 s) n'est pas lue, comme dans l'estimation F9 (test_n6_f9_estimate). Un dessin, même de
+            # milliers de faces (texte, logo vectorisé), reste reconnu par sa forme.
+            flat = not importers.is_mesh_model(obj) and not shape.isNull() and \
+                not shape.countElement("Solid") and shape.BoundBox.ZLength <= 1e-6
             if len(_FLAT_MEMO) >= 64:
                 _FLAT_MEMO.clear()
             held = _FLAT_MEMO[key] = (shape, flat)
@@ -2493,8 +2496,6 @@ def part_objects(project):
 
 
 _FLAT_MEMO = {}
-#: au-delà, un objet sans solide n'est pas un dessin 2D (surface d'un maillage importé)
-FLAT_MAX_FACES = 5000
 
 
 def _model_fingerprint(project):

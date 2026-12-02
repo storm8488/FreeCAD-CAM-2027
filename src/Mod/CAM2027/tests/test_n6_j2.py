@@ -68,5 +68,33 @@ class TestPocketOnDrawingFace(unittest.TestCase):
         self.assertEqual(operations.drawing_faces(proj.doc, [(part, [])]), [(part, [])])  # pièce 3D : inchangée
 
 
+class TestBigDrawingStaysADrawing(unittest.TestCase):
+    """Un dessin de plus de 5000 faces planes (texte détaillé, logo vectorisé) reste un dessin : hors du relief 4 axes
+    et utilisable entier pour une poche ou une gravure (le critère ne dépend pas du nombre de faces)."""
+
+    def tearDown(self):
+        for name in list(FreeCAD.listDocuments()):
+            if name.lower().startswith("j2"):
+                FreeCAD.closeDocument(name)
+
+    def test_drawing_with_many_faces(self):
+        import Part
+
+        from cam2027.project import operations, rotary
+
+        proj, _lib = _round_project("J2 big drawing")
+        faces = [Part.makePlane(0.5, 0.5, FreeCAD.Vector(i % 80, (i // 80) * 1.0, 0)) for i in range(5200)]
+        logo = proj.doc.addObject("Part::Feature", "Logo")
+        logo.Shape = Part.makeCompound(faces)
+        proj.job.Model.addObject(logo)
+        proj.doc.recompute()
+        self.assertGreater(logo.Shape.countElement("Face"), 5000)
+        names = [o.Name for o in rotary.part_objects(proj)]
+        self.assertNotIn(logo.Name, names)  # pas du relief
+        self.assertTrue(names)  # la pièce, elle, reste
+        base = operations.drawing_faces(proj.doc, [(logo, [])])
+        self.assertEqual(len(base[0][1]), logo.Shape.countElement("Face"))  # poche / gravure : toutes ses faces
+
+
 if __name__ == "__main__":
     unittest.main()
