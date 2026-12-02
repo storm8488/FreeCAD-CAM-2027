@@ -97,10 +97,11 @@ class ToolField(QtWidgets.QWidget):
 
     changed = QtCore.Signal()
 
-    def __init__(self, proj, kind=None, parent=None, accept=None):
+    def __init__(self, proj, kind=None, parent=None, accept=None, others=True):
         super(ToolField, self).__init__(parent)
         self.proj = proj
         self.kind = kind
+        self.others = others  # liste des autres outils du document (fenêtre 4 axes : le résumé suffit)
         self.accept = accept  # filtre propre au dialogue (fraise plate, V-bit...) ; sinon la stratégie
         self.reject_reason = None  # (outil) -> texte : pourquoi ``accept`` le refuse (None : raison générale)
         self._asm_id = None
@@ -185,7 +186,7 @@ class ToolField(QtWidgets.QWidget):
         idx = self.combo.findData(self._asm_id)
         self.combo.setCurrentIndex(idx)
         self.combo.blockSignals(False)
-        self.combo.setVisible(len(ids) > 1)  # un autre outil du document à proposer ; sinon le nom suffit
+        self.combo.setVisible(self.others and len(ids) > 1)  # un autre outil du document à proposer ; sinon le nom suffit
 
     def set_assembly(self, asm_id):
         from .panels import TOOL_TYPE_ICONS

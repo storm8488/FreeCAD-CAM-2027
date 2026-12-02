@@ -524,7 +524,7 @@ class ToolLibraryPanel(QtWidgets.QWidget):
 
     def load_tool(self, tool):
         self._building = True
-        self.f_name.setText(tool.name)
+        self.f_name.setText(tr(tool.name))  # nom de démarrage traduit à l'affichage ; nom enregistré inchangé
         self.f_type.setCurrentIndex(self.f_type.findData(tool.tool_type))
         self.f_flutes.setValue(tool.flute_count)
         self.f_rotation.setCurrentIndex(self.f_rotation.findData(tool.rotation))
@@ -582,11 +582,16 @@ class ToolLibraryPanel(QtWidgets.QWidget):
             g["profile"] = [s.to_dict() for s in (self.current.geometry.profile or [])]
         return g
 
+    def _tool_name(self):
+        """Nom saisi ; le nom français affiché d'un outil de démarrage garde son nom enregistré (catalogue)."""
+        text = self.f_name.text().strip()
+        return self.current.name if text == tr(self.current.name) else text
+
     def _tool_from_form(self):
         """Outil tel que saisi dans la fiche (non enregistré) ; ``ValueError`` si une valeur est incohérente."""
         data = self.current.to_dict()
         data.update({
-            "name": self.f_name.text().strip(),
+            "name": self._tool_name(),
             "tool_type": self.f_type.currentData(),
             "geometry": self._geometry_from_form(),
             "flute_count": self.f_flutes.value(),
@@ -612,7 +617,7 @@ class ToolLibraryPanel(QtWidgets.QWidget):
         try:
             data = self.current.to_dict()
             data.update({
-                "name": self.f_name.text().strip(),
+                "name": self._tool_name(),
                 "tool_type": self.f_type.currentData(),
                 "geometry": self._geometry_from_form(),
                 "flute_count": self.f_flutes.value(),

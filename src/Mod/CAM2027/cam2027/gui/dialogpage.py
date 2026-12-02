@@ -69,6 +69,7 @@ class DialogPage(Page):
         # arrivée dans la page, au lieu d'une seconde passe sur tout le formulaire à la fin
         theme.apply(self)
         self.dialog = dlg
+        dlg.windowTitleChanged.connect(self.setWindowTitle)  # le titre suit le dialogue (stratégie changée)
         self.work = work
         self.doc = doc
         self.value = None  # retour de ``work`` (scénarios : la page est traitée sur place, synchrone)
