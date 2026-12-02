@@ -61,6 +61,11 @@ def verification_rows(rep):
         words = {"ok": ("ok", tr("No conflict detected on the checked items")), "collision": ("danger", tr("Collision")),
                  "not_checked": ("not_checked", tr("Not checked"))}
         st, text = words[col["flute_length"]]
+        flute = [e for e in col["events"] if e[0] == "flute_length"]
+        if st == "danger" and flute:  # C083 : combien, où, dans quelle opération
+            worst = max(flute, key=lambda e: e[4])
+            text = tr("Collision: {d} mm of material above the flute length - {op}, command {n} ({k} operation(s))",
+                      d="%.2f" % worst[4], op=worst[1], n=worst[2], k=len({e[1] for e in flute}))
         rows.append((tr("Flute length"), st, text, tr("material above the flute length (shank rubbing)")))
         st, text = words[col["holder"]]
         if col["no_holder"]:
@@ -79,6 +84,8 @@ def verification_rows(rep):
         for e in col["events"]:
             x, y, z = e[3] if e[3] else (0.0, 0.0, 0.0)
             what = kinds[e[0]] + (" %s (%s)" % (e[5], e[6]) if e[0] == "clamp" else "")
+            if e[0] in ("flute_length", "holder") and e[4] > 0:
+                what += " (%.2f mm)" % e[4]
             rows.append((tr("Collision"), "danger", tr("{what} - {op}, command {n}", what=what, op=e[1], n=e[2]),
                          tr("tip at X {x} Y {y} Z {z}", x="%.2f" % x, y="%.2f" % y, z="%.2f" % z)))
     for label, reason in rep["skipped"]:

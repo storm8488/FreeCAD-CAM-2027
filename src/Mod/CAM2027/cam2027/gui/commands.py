@@ -1015,12 +1015,7 @@ def show_material_result(proj, rep):
     objs = []
     if rep.get("rotary"):  # [C4] brut rond : carte de rayon enroulée autour de l'axe A
         st = proj.last_rotary
-        stock = st.surface_mesh(rep["center"])
-        if stock.CountFacets > DISPLAY_MESH_MAX_FACETS:  # affichage seulement, comme sim.display_mesh
-            try:
-                stock.decimate(0.01, 0.9)
-            except Exception:
-                pass
+        stock = st.display_mesh(rep["center"], DISPLAY_MESH_MAX_FACETS)  # affichage seulement (C082)
         meshes = (stock, st.surface_mesh(rep["center"], st.gouge_mask(rep["tolerance"]), lift=0.02))
     else:
         meshes = (sim.display_mesh(proj.last_zmap, DISPLAY_MESH_MAX_FACETS),
@@ -1135,6 +1130,8 @@ def material_report_text(rep):
         for e in col["events"]:
             x, y, z = e[3] if e[3] else (0.0, 0.0, 0.0)
             what = kinds[e[0]] + (" %s (%s)" % (e[5], e[6]) if e[0] == "clamp" else "")
+            if e[0] in ("flute_length", "holder") and e[4] > 0:
+                what += " (%.2f mm)" % e[4]
             lines.append(tr("COLLISION: {what} - {op}, command {n}, tip at X {x} Y {y} Z {z}",
                             what=what, op=e[1], n=e[2], x="%.2f" % x, y="%.2f" % y, z="%.2f" % z))
     from . import twosided as tsgui

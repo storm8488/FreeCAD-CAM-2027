@@ -63,6 +63,23 @@ class TestVerificationRows(unittest.TestCase):
         self.assertEqual(by["Operation not simulated"][0], "warning")
         self.assertEqual(overall_status(rows)[0], "warning")
 
+    def test_flute_length_collision_gives_its_numbers(self):
+        """Astra C083 : « Longueur de dent : Collision » seul, sans valeur ni position."""
+        rep = report()
+        rep["collisions"].update({"flute_length": "collision", "events": [
+            ("flute_length", "Finishing 4 axes", 42, (52.18, 0.0, 9.5), 1.734),
+            ("flute_length", "Roughing", 7, (10.0, 1.0, 2.0), 0.41)]})
+        rows = verification_rows(rep)
+        by = self._by_check(rows)
+        st, text, _scope = by["Flute length"]
+        self.assertEqual(st, "danger")
+        self.assertIn("1.73", text)  # pire dépassement
+        self.assertIn("Finishing 4 axes", text)
+        self.assertIn("42", text)
+        self.assertIn("2", text)  # nombre d'opérations
+        events = [r for c, _s, r, _p in rows if c == "Collision"]
+        self.assertTrue(any("1.73" in r for r in events), events)
+
 
 class TestFeedOverrides(unittest.TestCase):
     def setUp(self):
