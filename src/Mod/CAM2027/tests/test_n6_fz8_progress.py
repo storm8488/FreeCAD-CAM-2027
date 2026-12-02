@@ -91,9 +91,13 @@ class TestMonotonicProgress(unittest.TestCase):
         self.assertIn(tr("Mapping the stock left by the previous operations"), text)
         self.assertIsNone(_pct(text))
         self.assertIn(p.duration(240.0), text)
+        self.assertAlmostEqual(st["remaining"], 1200.0)  # l'estimation ne prévoit pas cette étape
         p.phase("Radial passes")
+        self.assertAlmostEqual(p.current()["remaining"], 1200.0)
+        self.now[0] += 60.0
         p.advance(5)
         self.assertEqual(_pct(p.text()), 10)
+        self.assertAlmostEqual(p.current()["remaining"], 0.9 * 1200.0 + 0.1 * 600.0 - 60.0)  # sans les 240 s
         self.assertFalse(p.current()["busy"])
 
 

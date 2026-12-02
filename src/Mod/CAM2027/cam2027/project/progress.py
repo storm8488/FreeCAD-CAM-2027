@@ -30,7 +30,7 @@ def begin(label, total, estimate=None):
     """Nouveau calcul ``label`` de ``total`` unités, ``estimate`` secondes prévues (None : inconnue)."""
     _STATE.clear()
     _STATE.update(label=label, done=0, total=max(0, int(total)), estimate=estimate, t0=_clock(), f0=0.0, d0=0,
-                  phase=None, busy=False, finished=False)
+                  phase=None, busy=False, finished=False, waited=0.0)
     _STATE["phase_t0"] = _STATE["t0"]
     _notify()
 
@@ -38,8 +38,17 @@ def begin(label, total, estimate=None):
 def phase(name, busy=False):
     """Étape ``name`` (texte anglais, traduit à l'affichage) ; ``busy`` : sans unités, temps écoulé affiché."""
     if _STATE:
+        _leave_busy()
         _STATE.update(phase=name, busy=bool(busy), phase_t0=_clock())
         _notify()
+
+
+def _leave_busy():
+    """Fin d'une étape sans unités : son temps ne compte pas dans la vitesse mesurée (ni dans l'estimation, qui ne
+    le prévoit pas : la carte de la matière restante de la reprise n'y est pas)."""
+    if _STATE.get("busy"):
+        _STATE["waited"] += max(0.0, _clock() - _STATE["phase_t0"])
+        _STATE["busy"] = False
 
 
 def active():
@@ -57,7 +66,7 @@ def advance(done):
         _rebase()
         _STATE["total"] = done
     _STATE["done"] = done
-    _STATE["busy"] = False
+    _leave_busy()
     _notify()
 
 
@@ -117,15 +126,17 @@ def current():
         return None
     done, total, est = _STATE["done"], _STATE["total"], _STATE["estimate"]
     elapsed = max(0.0, _clock() - _STATE["t0"])
+    waited = _STATE["waited"] + (max(0.0, _clock() - _STATE["phase_t0"]) if _STATE["busy"] else 0.0)
+    work = max(0.0, elapsed - waited)  # temps des unités : sans les étapes sans unités
     f = min(1.0, done / float(total)) if total else 0.0
     if f >= 1.0:
         remaining = 0.0
     elif f > 0.0:
-        measured = elapsed / f
+        measured = work / f
         whole = measured if est is None else (1.0 - f) * est + f * measured
-        remaining = max(0.0, whole - elapsed)
+        remaining = max(0.0, whole - work)
     elif est is not None:
-        remaining = max(0.0, est - elapsed)
+        remaining = max(0.0, est - work)
     else:
         remaining = None
     return {"label": _STATE["label"], "done": done, "total": total, "fraction": f, "elapsed": elapsed,
@@ -134,7 +145,8 @@ def current():
 
 
 def text(state=None):
-    """« 42 % — environ 3 min restantes » (texte traduit) ; vide hors calcul."""
+    """« Reprise : Passes radiales : 42 % fait, environ 3 min restantes » (opération, étape ; texte traduit) ;
+    vide hors calcul."""
     from ..i18n import tr
 
     state = state if state is not None else current()
@@ -142,7 +154,16 @@ def text(state=None):
         return ""
     name = state.get("phase")
     if state.get("busy") and name:
-        return tr("{phase}... ({t} so far)", phase=tr(name), t=duration(state.get("phase_elapsed", 0.0)))
+        out = tr("{phase}... ({t} so far)", phase=tr(name), t=duration(state.get("phase_elapsed", 0.0)))
+    else:
+        out = _done_text(state, name)
+    # opération nommée : « Calculer » enchaîne les opérations, chacune repart de 0 %
+    return tr("{phase}: {rest}", phase=state["label"], rest=out) if state.get("label") else out
+
+
+def _done_text(state, name):
+    from ..i18n import tr
+
     pct = int(math.floor(100.0 * state.get("shown", state["fraction"]) + 1e-9))
     if state["remaining"] is None:
         out = tr("{p} % done", p=pct)
