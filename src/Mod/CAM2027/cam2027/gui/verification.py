@@ -42,6 +42,12 @@ def verification_rows(rep):
         rows.append((tr("Stock left on the part"), "info",
                      tr("max {m} mm (at X {x} Y {y}), mean {a} mm", m="%.2f" % rep["leftover_max"], x="%.1f" % x, y="%.1f" % y,
                         a="%.2f" % rep["leftover_mean"]), tr("columns of the part top")))
+    corner = rep.get("unreachable_left") or {}
+    if corner.get("max", 0.0) > tol:
+        x, y, _z = corner["at"]
+        rows.append((tr("Inside corners out of reach of the cutter"), "info",
+                     tr("max {m} mm (at X {x} Y {y}), {n} cells", m="%.2f" % corner["max"], x="%.1f" % x, y="%.1f" % y,
+                        n=corner["cells"]), tr("corners tighter than the cutter radius, not counted as stock left")))
     if rep.get("hidden_leftover_max", 0.0) > tol:
         x, y, _z = rep["hidden_leftover_at"]
         rows.append((tr("Stock left under overhangs"), "info",

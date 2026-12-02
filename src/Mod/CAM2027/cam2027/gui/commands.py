@@ -1099,6 +1099,11 @@ def material_report_text(rep):
         x, y, _z = rep["leftover_at"]
         lines.append(tr("Stock left on the part: max {m} mm (at X {x} Y {y}), mean {a} mm",
                         m="%.2f" % rep["leftover_max"], x="%.1f" % x, y="%.1f" % y, a="%.2f" % rep["leftover_mean"]))
+    corner = rep.get("unreachable_left") or {}
+    if corner.get("max", 0.0) > rep["tolerance"]:
+        x, y, _z = corner["at"]
+        lines.append(tr("Inside corners out of reach of the cutter (not counted as stock left): max {m} mm (at X {x} Y {y}), {n} cells",
+                        m="%.2f" % corner["max"], x="%.1f" % x, y="%.1f" % y, n=corner["cells"]))
     if rep.get("hidden_leftover_max", 0.0) > rep["tolerance"]:
         x, y, _z = rep["hidden_leftover_at"]
         lines.append(tr("Stock left under overhangs: max {m} mm (at X {x} Y {y}), {n} cells",

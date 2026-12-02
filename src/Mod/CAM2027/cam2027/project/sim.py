@@ -1529,18 +1529,58 @@ def gouge_mask(zmap, heights, tolerance=0.02):
     return np.isfinite(heights) & (zmap.top < heights - tolerance)
 
 
-def compare(zmap, heights, tolerance=0.02, gouge_heights=None):
+def reachable_heights(zmap, heights, profiles):
+    """Plus basse surface que les fraises ``profiles`` peuvent atteindre sur la pièce ``heights`` (fermeture de la
+    carte de hauteur par la forme de chaque fraise, centres aux nœuds de la grille) : au-dessus de la pièce dans
+    les coins intérieurs plus serrés que la fraise, égale à la pièce ailleurs. Hors pièce : -inf."""
+    np = _np()
+    H = np.where(np.isfinite(heights), heights, -np.inf)
+    nx, ny = H.shape
+    best = np.full(H.shape, np.inf)
+    for prof in profiles:
+        n = int(math.floor(prof.radius / zmap.res + 1e-9))
+        ii, jj = np.mgrid[-n:n + 1, -n:n + 1]
+        dist = np.hypot(ii, jj) * zmap.res
+        keep = dist <= prof.radius + 1e-9
+        offs = list(zip(ii[keep].tolist(), jj[keep].tolist(), prof.lift(np.minimum(dist[keep], prof.radius)).tolist()))
+        # pointe la plus basse de la fraise centrée sur chaque nœud (grille élargie de n : fraise hors de la carte)
+        Hp = np.pad(H, 2 * n, constant_values=-np.inf)
+        tip = np.full((nx + 2 * n, ny + 2 * n), -np.inf)
+        for a, b, lift in offs:
+            np.maximum(tip, Hp[n + a:n + a + nx + 2 * n, n + b:n + b + ny + 2 * n] - lift, out=tip)
+        reach = np.full(H.shape, np.inf)
+        for a, b, lift in offs:
+            np.minimum(reach, tip[n + a:n + a + nx, n + b:n + b + ny] + lift, out=reach)
+        np.minimum(best, reach, out=best)
+    if not profiles:
+        best = H
+    return np.where(np.isfinite(heights), np.maximum(best, H), -np.inf)
+
+
+def compare(zmap, heights, tolerance=0.02, gouge_heights=None, reachable=None):
     """Entailles et reste sur les colonnes de pièce : dict de mesures (mm, mm³).
 
     ``gouge_heights`` : hauteurs pour l'entaille seulement (tolérance latérale aux parois, voir
-    ``model_heights``) ; le reste se mesure toujours au centre des colonnes."""
+    ``model_heights``) ; le reste se mesure toujours au centre des colonnes. ``reachable`` (voir
+    ``reachable_heights``) : le reste se mesure au-dessus de ce que les fraises peuvent atteindre ; la matière des
+    coins intérieurs hors de leur portée est comptée à part (``unreachable_left``)."""
     np = _np()
     on_part = np.isfinite(heights)
     report = {"part_cells": int(on_part.sum()), "gouge_max": 0.0, "gouge_cells": 0, "gouge_at": None,
-              "leftover_max": 0.0, "leftover_mean": 0.0, "leftover_at": None}
+              "leftover_max": 0.0, "leftover_mean": 0.0, "leftover_at": None,
+              "unreachable_left": {"max": 0.0, "cells": 0, "at": None}}
     if not on_part.any():
         return report
-    diff = np.where(on_part, zmap.top - heights, np.nan)  # > 0 : reste ; < 0 : entaille
+    if reachable is not None:
+        with np.errstate(invalid="ignore"):  # hors pièce : -inf - nan, écarté par le masque
+            corner = np.where(on_part, np.minimum(zmap.top, reachable) - heights, -np.inf)
+        cmax = float(np.max(corner))
+        if cmax > tolerance:
+            i, j = np.unravel_index(int(np.argmax(corner)), corner.shape)
+            report["unreachable_left"] = {"max": cmax, "cells": int((corner > tolerance).sum()),
+                                          "at": (float(zmap.xs[i]), float(zmap.ys[j]), float(heights[i, j]))}
+    floor = heights if reachable is None else np.where(on_part, np.maximum(heights, reachable), heights)
+    diff = np.where(on_part, zmap.top - floor, np.nan)  # > 0 : reste ; < 0 : entaille
     gh = heights if gouge_heights is None else gouge_heights
     gouge = np.where(on_part, gh - zmap.top, -np.inf)
     gmax = float(np.max(gouge))
