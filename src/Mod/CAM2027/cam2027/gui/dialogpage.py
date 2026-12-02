@@ -142,6 +142,8 @@ class DialogPage(Page):
 
     def apply(self):
         dlg = self.dialog
+        if _refused_during_computation():  # [Z2] message clair, dialogue et projet non touchés (C152)
+            return False
         self._applying = True
         try:
             dlg.setResult(0)
@@ -163,9 +165,61 @@ class DialogPage(Page):
         # le OK a fermé (caché) le dialogue : remontré, sinon la page restait vide pendant le calcul (plusieurs
         # minutes pour une ébauche 4 axes, retour de l'utilisateur, nuit 6)
         dlg.show()
-        with undo.transaction(self.doc or FreeCAD.ActiveDocument, self.windowTitle()):
-            self.value = self.work(dlg)
+        # [Z2] pendant le calcul, le bouton le dit (un clic bloqué par la fenêtre de progression ne montrait rien, C152)
+        button = self.primary_button
+        text = button.text() if button is not None else None
+        if button is not None:
+            button.setEnabled(False)
+            button.setText(tr("Computing the toolpaths..."))
+        try:
+            with undo.transaction(self.doc or FreeCAD.ActiveDocument, self.windowTitle()):
+                self.value = self.work(dlg)
+        finally:
+            if button is not None:
+                try:
+                    button.setText(text)
+                    button.setEnabled(self.ok_button is None or self.ok_button.isEnabled())
+                except RuntimeError:  # page détruite pendant le travail
+                    pass
         return True
+
+
+#: [Z2] dernier message « calcul déjà en cours » (fenêtre non modale : gardée en vie ici)
+_REFUSAL = []
+
+
+def _show_refusal(text):
+    """[Z2] Message clair dans une fenêtre NON modale (une fenêtre modale arrêterait le calcul en cours jusqu'à sa
+    fermeture) et dans la barre d'état."""
+    import FreeCAD
+
+    parent = None
+    if FreeCAD.GuiUp:
+        try:
+            import FreeCADGui
+
+            parent = FreeCADGui.getMainWindow()
+            parent.statusBar().showMessage(text, 8000)
+        except Exception:  # noqa: BLE001 - jamais d'échec pour un indicateur
+            parent = None
+    box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, "Fraiz", text, QtWidgets.QMessageBox.Ok, parent)
+    box.setWindowModality(QtCore.Qt.NonModal)
+    box.show()
+    _REFUSAL[:] = [box]
+    FreeCAD.Console.PrintWarning("Fraiz: %s\n" % text)
+
+
+def _refused_during_computation():
+    """[Z2] « Appliquer » livré pendant un rendu de main d'un calcul (attente des processus, Astra C152) : refusé
+    avant de toucher au dialogue, message de S5 comme pour le navigateur. Vrai si refusé."""
+    import sys
+
+    from ..project import operations as opsmod
+
+    if not opsmod.pumped_computation(sys._getframe(1)):
+        return False
+    _show_refusal(tr(opsmod.NESTED_COMPUTATION))
+    return True
 
 
 def run(dlg, work, doc=None, primary=None, space=None):
