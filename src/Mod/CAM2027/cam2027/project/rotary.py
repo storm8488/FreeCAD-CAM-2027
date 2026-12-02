@@ -2126,7 +2126,7 @@ def _generate(project, op):
             moves = pocket_moves(wires, radius, tool_r, p["stepover"] * 2.0 * tool_r, depth,
                                  p["step_down"], safe, p["start"], radial_walls=radial)
     elif kind == "rotary3d":
-        shapes = [o.Shape for o in project.job.Model.Group if getattr(o, "Shape", None) is not None]
+        shapes = [o.Shape for o in part_objects(project)]
         spec, tool_r = cutter_spec(tool)
         key = _memo_key(project, op, shapes, (cy, cz), radius, spec, dict(p, _flute=flute))
         hit = _MEMO.get(key) if key is not None else None
@@ -2320,7 +2320,7 @@ def _compute4(project, op, rec, center, radius, zones):
         raise UserError("4-axis machining: the safe height must be above the stock (positive)")
     tool = project.library.tool(rec["tool_id"])
     flute = float(tool.geometry.flute_length or 0.0) or None
-    shapes = [o.Shape for o in project.job.Model.Group if getattr(o, "Shape", None) is not None]
+    shapes = [o.Shape for o in part_objects(project)]
     spec, tool_r = cutter_spec(tool)
     asm, _tool, holder = project.library.resolve_assembly(rec["assembly_id"])
     bodies = tool_bodies(tool, asm, holder)
@@ -2467,6 +2467,31 @@ GEN4 = 2
 _MODEL_FP_MEMO = {}
 
 
+def part_objects(project):
+    """Objets du groupe Modèle du job qui forment la pièce 4 axes, sans les clones des dessins 2D (vecteurs dessinés
+    ou importés et leurs faces : plats, sans solide). Avant, dessiner un rectangle dans un projet rotatif rendait les
+    opérations 4 axes « à recalculer » et le recalcul automatique les mettait en échec (C115)."""
+    out = []
+    for obj in project.job.Model.Group:
+        shape = getattr(obj, "Shape", None)
+        if shape is None:
+            continue
+        # boîte gardée par forme : celle de la figurine maillée (578 000 faces) coûtait 0,2 s à chaque empreinte
+        key = (getattr(project.doc, "Uid", project.doc.Name), obj.Name)
+        held = _FLAT_MEMO.get(key)
+        if held is None or not held[0].isSame(shape):
+            flat = not shape.isNull() and not shape.countElement("Solid") and shape.BoundBox.ZLength <= 1e-6
+            if len(_FLAT_MEMO) >= 64:
+                _FLAT_MEMO.clear()
+            held = _FLAT_MEMO[key] = (shape, flat)
+        if not held[1]:
+            out.append(obj)
+    return out
+
+
+_FLAT_MEMO = {}
+
+
 def _model_fingerprint(project):
     """Persistent model geometry, ignoring display meshes and OCC check flags.
 
@@ -2478,10 +2503,8 @@ def _model_fingerprint(project):
     import re
 
     out = []
-    for obj in project.job.Model.Group:
-        shape = getattr(obj, "Shape", None)
-        if shape is None:
-            continue
+    for obj in part_objects(project):
+        shape = obj.Shape
         # The memo keeps the shape alive: an OCC hashCode alone can be reused by a new shape allocated at the
         # freed address after a model edit, which would return the old digest (edit missed).
         key = (getattr(project.doc, "Uid", project.doc.Name), obj.Name)
@@ -2622,9 +2645,9 @@ def _model_triangles(project):
 
     total = meshed = 0
     x0, x1 = float("inf"), -float("inf")
-    for obj in project.job.Model.Group:
-        shape = getattr(obj, "Shape", None)
-        if shape is None or shape.isNull():
+    for obj in part_objects(project):
+        shape = obj.Shape
+        if shape.isNull():
             continue
         sources = [obj] + list(getattr(obj, "Objects", None) or [])
         mesh = surface = None
