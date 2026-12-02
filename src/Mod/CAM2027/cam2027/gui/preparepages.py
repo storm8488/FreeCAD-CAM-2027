@@ -678,6 +678,7 @@ class MachinePage(Page):
                                   ("accel", "A axis acceleration (deg/s²)", m.rotary.acceleration_deg_s2)):
             w = QtWidgets.QLineEdit("" if value is None else str(value))
             w.setPlaceholderText(tr("to fill in"))
+            w.setMinimumWidth(90)  # J3 : champ de l'axe A trop étroit, texte tronqué (« à rense... »)
             aform.addRow(tr(label), w)
             self.a_fields[key] = w
         # mandrin et contre-pointe (contrôle des collisions 4 axes) ; mandrin vide : cotes catalogue du K12-100
@@ -694,6 +695,7 @@ class MachinePage(Page):
                 value = K12_100[key]
             w = QtWidgets.QLineEdit("" if value is None else _number_text(value))
             w.setPlaceholderText(tr("to fill in"))
+            w.setMinimumWidth(90)
             if key == "tailstock_diameter_mm":
                 self.tailstock = QtWidgets.QCheckBox(tr("Tailstock"))
                 self.tailstock.setChecked(bool(m.rotary.tailstock))
@@ -717,6 +719,7 @@ class MachinePage(Page):
         self.rot.toggled.connect(abox.setEnabled)
         outer.addWidget(abox)
         outer.addStretch(1)
+        outer.addSpacing(24)  # J3 : les dernières lignes ne collent plus au bouton Appliquer
         self.add_buttons(tr("Apply"), tr("Cancel"))
         theme.apply(self)
         self._snapshot = self._state()
