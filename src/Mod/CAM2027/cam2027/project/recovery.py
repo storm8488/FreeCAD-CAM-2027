@@ -98,29 +98,63 @@ class _FastProjectSave(object):
     """[FZ4] Enregistrement d'un projet Fraiz (Enregistrer, Enregistrer sous, copie) : compression au niveau 1 si
     l'utilisateur n'a pas choisi de niveau, préférence rétablie (absente) ensuite. FreeCAD 1.1.4 compresse au niveau
     7 par défaut : projet 4 axes de la carpe koï (Astra C023), 5,6 s figées pour 33,7 Mo ; au niveau 1, 1,9 s pour
-    31,5 Mo (triangles du maillage, aperçu du parcours et G-code se compressent mal plus fort)."""
+    31,5 Mo (triangles du maillage, aperçu du parcours et G-code se compressent mal plus fort).
+
+    [G3] Dans l'interface : curseur d'attente et message dans la barre d'état pendant l'écriture (Astra C057 :
+    ~4 s figées sans indicateur pour la carpe 4 axes)."""
 
     def __init__(self):
         self.reset = set()  # documents dont la préférence est à remettre absente
+        self.busy = set()  # documents dont le curseur d'attente est posé
 
     def slotStartSaveDocument(self, doc, _filename):
         from . import docobjects
 
         g = FreeCAD.ParamGet(_FastSave.PARAMS)
         # jamais réglé, ou réglé par un enregistrement qui n'a pas fini (erreur d'écriture : pas de signal de fin)
-        if g.GetInt("CompressionLevel", 7) != g.GetInt("CompressionLevel", 3) or self.reset:
+        level = g.GetInt("CompressionLevel", 7) != g.GetInt("CompressionLevel", 3) or self.reset
+        try:
+            ours = docobjects.find_info(doc) is not None
+        except Exception:  # noqa: BLE001 - document en cours de fermeture
+            ours = False
+        if not ours:
+            return
+        if level:
+            g.SetInt("CompressionLevel", 1)
+            self.reset.add(doc.Name)
+        if FreeCAD.GuiUp and not self.busy:
             try:
-                ours = docobjects.find_info(doc) is not None
-            except Exception:  # noqa: BLE001 - document en cours de fermeture
-                ours = False
-            if ours:
-                g.SetInt("CompressionLevel", 1)
-                self.reset.add(doc.Name)
+                from PySide import QtCore, QtWidgets
+                import FreeCADGui
+
+                QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+                self.busy.add(doc.Name)
+                # enregistrement en échec (pas de signal de fin) : retiré au retour de la boucle d'événements
+                QtCore.QTimer.singleShot(0, lambda name=doc.Name: self._idle(name))
+                bar = FreeCADGui.getMainWindow().statusBar()
+                bar.showMessage(tr("Saving the project..."))
+                bar.repaint()  # peint tout de suite : l'écriture tient la boucle d'événements
+            except Exception:  # noqa: BLE001 - jamais d'échec de l'enregistrement pour un indicateur
+                pass
 
     def slotFinishSaveDocument(self, doc, _filename):
         if doc.Name in self.reset:
             self.reset.discard(doc.Name)
             FreeCAD.ParamGet(_FastSave.PARAMS).RemInt("CompressionLevel")
+        self._idle(doc.Name)
+
+    def _idle(self, name):
+        """Curseur d'attente et message de l'enregistrement de ``name`` retirés (une fois)."""
+        if name in self.busy:
+            self.busy.discard(name)
+            try:
+                from PySide import QtWidgets
+                import FreeCADGui
+
+                QtWidgets.QApplication.restoreOverrideCursor()
+                FreeCADGui.getMainWindow().statusBar().clearMessage()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 _fast_save = None
