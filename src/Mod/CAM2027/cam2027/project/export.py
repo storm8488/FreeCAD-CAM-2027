@@ -1051,15 +1051,18 @@ def tool_number_issues(project):
     import Fusion T1..T11 dans la même bibliothèque). Liste de (niveau, message)."""
     lib = project.library
     by_number = {}
-    for _name, rec in exported_records(project)[0]:
+    for label, rec in exported_records(project)[0]:
         try:
             asm = lib.assembly(rec["assembly_id"])
             tool = lib.tool(asm.tool_id)
         except KeyError:
             continue
-        by_number.setdefault(asm.output.tool_number, {})[tool.id] = tool.name
+        by_number.setdefault(asm.output.tool_number, {}).setdefault(tool.id, (tool, []))[1].append(label)
+    # chaque fraise avec son diamètre et ses opérations [C135] : deux copies d'un outil modifié ont le même nom
     return [("error", Msg("T{n} is used by several tools ({tools}): the program would not stop to change the tool. Give each tool its own number.",
-                          n=n, tools=", ".join(sorted(tools.values()))))
+                          n=n, tools="; ".join(sorted("%s Ø%.4g mm: %s" % (tool.name, tool.geometry.diameter,
+                                                                          ", ".join(labels))
+                                                      for tool, labels in tools.values()))))
             for n, tools in sorted(by_number.items()) if len(tools) > 1]
 
 

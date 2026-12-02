@@ -1419,6 +1419,39 @@ class Project(object):
         self._forget_check()
         return rec
 
+    def renumber_tool_clashes(self):
+        """« Renuméroter » [C135] : deux fraises différentes sous le même numéro T dans les opérations exportées
+        (``export.tool_number_issues``) : la plus ancienne dans l'instantané garde son numéro, chaque autre prend le
+        premier numéro libre (assemblage et contrôleurs d'outil). Retourne ``[(opération, ancien, nouveau)]``."""
+        lib = self.library
+        order = list(lib.tools)  # ordre d'ajout à l'instantané
+        by_number = {}
+        for label, rec in exportmod.exported_records(self)[0]:
+            asm = lib.assemblies.get(rec["assembly_id"])
+            if asm is not None and asm.tool_id in lib.tools:
+                by_number.setdefault(asm.output.tool_number, {}).setdefault(asm.tool_id, []).append(label)
+        changed, moved = [], {}
+        for n, tools in sorted(by_number.items()):
+            for tid in sorted(tools, key=order.index)[1:]:
+                free = max(a.output.tool_number for a in lib.assemblies.values()) + 1
+                for a in lib.assemblies_for_tool(tid):
+                    if a.output.tool_number == n:
+                        a.output.tool_number = free
+                        if a.name.startswith("T%d " % n):
+                            a.name = "T%d %s" % (free, a.name[len("T%d " % n):])
+                        moved[a.id] = free
+                changed += [(label, n, free) for label in tools[tid]]
+        if not moved:
+            return changed
+        self.update_library_snapshot(lib)
+        for rec in self.registry.values():
+            tc = self.doc.getObject(rec.get("tool_controller") or "") if rec.get("assembly_id") in moved else None
+            if tc is not None:
+                tc.ToolNumber = moved[rec["assembly_id"]]
+        self.doc.recompute()
+        self._forget_check()
+        return changed
+
     def _forget_check(self):
         """Le dernier contrôle matière / collisions ne vaut plus (autre fraise ou porte-outil : son empreinte ne
         regarde que le G-code, qui peut rester le même)."""

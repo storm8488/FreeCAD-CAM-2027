@@ -68,6 +68,7 @@ class RotaryDialog(QtWidgets.QDialog):
         self.asm.reject_reason = self._tool_reason
         self.asm.preset_usages = PRESET_USAGES.get(kind, ())
         self.asm.on_chosen = self._tool_chosen
+        self.asm.op_name = op.Name if op is not None else None  # [C135]
         self.preset = QtWidgets.QComboBox()
         self.preset_note = QtWidgets.QLabel()
         self.preset_note.setWordWrap(True)

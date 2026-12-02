@@ -141,7 +141,11 @@ class ExportPage(Page):
         except ExportBlocked as exc:
             self.checks.setHtml(_format_checks(exc.analysis, exc.issues))
             self.tabs.setCurrentWidget(self.checks)
-            _warn(tr("Export blocked by the checks: {errors}", errors="; ".join(tr_msg(m) for lvl, m in exc.issues if lvl == "error")))
+            errors = "; ".join(tr_msg(m) for lvl, m in exc.issues if lvl == "error")
+            if exportmod.tool_number_issues(proj):
+                self.offer_renumber(errors)  # [C135] un numéro T pour deux fraises : proposé, jamais en silence
+            else:
+                _warn(tr("Export blocked by the checks: {errors}", errors=errors))
             return
         except Exception as exc:
             _warn(tr("Export failed: {error}", error=tr_msg(exc)))
@@ -154,6 +158,25 @@ class ExportPage(Page):
         _info(tr("Written: {files}\nSetup sheet: {sheet}\nLoad the file in CNCjs yourself; nothing is sent automatically.",
                  files=", ".join(result["files"]), sheet=result["sheet"]))
         panels.refresh_project_panel()
+
+    def offer_renumber(self, errors):
+        """Export refusé : le même numéro T pour deux fraises différentes. « Renuméroter » donne à la plus récente
+        le premier numéro libre ; l'utilisateur relance l'export (et range la fraise sous ce numéro)."""
+        from .commands import _info
+
+        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Critical, "Fraiz",
+                                    tr("Export blocked by the checks: {errors}", errors=errors), parent=self)
+        box.setInformativeText(tr("Renumber: the newest tool of each shared number takes the next free number. Check the tool numbers on the setup sheet, then export again."))  # noqa: E501
+        renumber = box.addButton(tr("Renumber"), QtWidgets.QMessageBox.AcceptRole)
+        box.addButton(QtWidgets.QMessageBox.Cancel)
+        box.exec()
+        if box.clickedButton() is not renumber:
+            return []
+        changed = self.proj.renumber_tool_clashes()
+        _info(tr("Tools renumbered: {changes}. Export again.", changes="; ".join(
+            "%s T%d -> T%d" % (label, old, new) for label, old, new in changed)))
+        self.do_preview()
+        return changed
 
     def apply(self):
         return True  # « Fermer » : l'export se fait par son bouton, jamais à la fermeture

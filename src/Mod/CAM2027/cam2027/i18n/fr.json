@@ -2381,5 +2381,8 @@
   "to check on the machine": "à vérifier sur la machine",
   "Cautious roughing (to check on the machine)": "Ébauche prudente (à vérifier sur la machine)",
   "Cautious roughing for a very small tapered tip, derived from the finishing preset: feed 40 %, plunge about a quarter of the feed, step down 0.3 mm, step over 0.2 mm. Not measured on the machine: to check on the machine before real cutting.": "Ébauche prudente pour une pointe conique très fine, dérivée du préréglage de finition : avance de coupe à 40 %, plongée environ au quart de l'avance, passe de 0,3 mm, largeur de 0,2 mm. Non mesuré sur la machine : à vérifier sur la machine avant de couper pour de vrai.",
-  "Cautious roughing preset for this very small tip (reduced feeds, small step down), derived from the finishing preset: to check on the machine before real cutting.": "Préréglage d'ébauche prudent pour cette pointe très fine (avances réduites, petite passe), dérivé du préréglage de finition : à vérifier sur la machine avant de couper pour de vrai."
+  "Cautious roughing preset for this very small tip (reduced feeds, small step down), derived from the finishing preset: to check on the machine before real cutting.": "Préréglage d'ébauche prudent pour cette pointe très fine (avances réduites, petite passe), dérivé du préréglage de finition : à vérifier sur la machine avant de couper pour de vrai.",
+  "Renumber": "Renuméroter",
+  "Renumber: the newest tool of each shared number takes the next free number. Check the tool numbers on the setup sheet, then export again.": "Renuméroter : pour chaque numéro partagé, l'outil le plus récent prend le premier numéro libre. Vérifiez les numéros d'outil sur la fiche de réglage, puis relancez l'export.",
+  "Tools renumbered: {changes}. Export again.": "Outils renumérotés : {changes}. Relancez l'export."
 }
