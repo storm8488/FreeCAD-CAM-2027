@@ -23,6 +23,15 @@ class RawPathGuard(object):
     """Observateur des fournisseurs de vue (``FreeCADGui.addDocumentObserver``)."""
 
     def slotChangedObject(self, vo, prop):
+        # [W1] un observateur ne doit jamais lever (C138 « Unknown exception while reading attribute 'Object' ») :
+        # fournisseur de vue d'un objet supprimé ou document en fermeture, lecture d'attribut qui ne lève pas
+        # AttributeError (getattr(..., défaut) ne l'attrape pas)
+        try:
+            self._changed(vo, prop)
+        except Exception:
+            return
+
+    def _changed(self, vo, prop):
         if prop != "Visibility":
             return
         obj = getattr(vo, "Object", None)
