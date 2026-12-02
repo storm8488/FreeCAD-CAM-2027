@@ -46,6 +46,21 @@ def default_space(has_project, has_job, has_operations):
     return "machine" if has_operations else "machine"
 
 
+def problems_label(texts, width=60):
+    """Texte et infobulle du bouton de problèmes de la barre d'état (Astra C085 : « 1 problème(s) à consulter »
+    ne disait pas lequel) : le problème (le premier bloquant s'il y en a) nommé dans le bouton, coupé à ``width``
+    caractères, la liste complète dans l'infobulle. ``texts`` : lignes de la liste Problèmes (symbole compris)."""
+    if not texts:
+        return tr("No problem to review"), tr("Problems to review: open Check and export")
+    first = next((t for t in texts if t.startswith("✕")), texts[0])
+    if len(first) > width:
+        first = first[:width - 1].rstrip() + "…"
+    text = (tr("1 problem to review: {problem}", problem=first) if len(texts) == 1
+            else tr("{n} problems to review, including: {problem}", n=len(texts), problem=first))
+    tip = "\n".join(texts) + "\n\n" + tr("Problems to review: open Check and export")
+    return text, tip
+
+
 class _SelectionObserver(object):
     def __init__(self, shell):
         self.shell = shell
@@ -381,8 +396,10 @@ class Shell(QtCore.QObject):
         self.navigator.refresh()
         self.refresh_project_label()
         self.refresh_selection()
-        n = sum(1 for i in range(self.navigator.problems.count()) if self.navigator.problems.item(i).data(QtCore.Qt.UserRole))
-        self.problems_button.setText(tr("{n} problem(s) to review", n=n) if n else tr("No problem to review"))
+        items = [self.navigator.problems.item(i) for i in range(self.navigator.problems.count())]
+        text, tip = problems_label([it.text() for it in items if it.data(QtCore.Qt.UserRole)])
+        self.problems_button.setText(text)
+        self.problems_button.setToolTip(tip)
         self.problems_button.setVisible(proj is not None)
         self._sync_toggles()
 

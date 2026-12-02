@@ -1288,8 +1288,19 @@ class RadialStock(object):
         g = getattr(self, "gouge", None)
         return np.zeros(self.r.shape, dtype=bool) if g is None else g > tolerance
 
-    def surface_mesh(self, center, mask=None, lift=0.0):
-        """Maillage de la matière restante dans le repère pièce (cellules de ``mask`` seulement si donné)."""
+    def display_mesh(self, center, max_facets):
+        """Maillage d'affichage du brut simulé, au plus ``max_facets`` triangles : la grille (X, θ) prise une
+        cellule sur ``k`` (bords gardés), pas de simplification de FreeCAD (Astra C082 : ``decimate`` gardait ses
+        triangles sur l'axe et rendait la figurine en quelques centaines de grosses facettes)."""
+        nx, nt = self.r.shape
+        k = 1
+        while -(-nx // k) * -(-nt // k) * 2 > max_facets:
+            k += 1
+        return self.surface_mesh(center, stride=k)
+
+    def surface_mesh(self, center, mask=None, lift=0.0, stride=1):
+        """Maillage de la matière restante dans le repère pièce (cellules de ``mask`` seulement si donné ;
+        sans ``mask``, une cellule sur ``stride`` dans chaque sens, dernières lignes gardées)."""
         import Mesh
 
         np = _np()
@@ -1299,8 +1310,11 @@ class RadialStock(object):
             return np.stack([x, cy + r * np.sin(t), cz + r * np.cos(t)], axis=-1)
 
         if mask is None:
-            X, T = np.meshgrid(self.xs, self.ts, indexing="ij")
-            top = self.surface()
+            nx, nt = self.r.shape
+            ii = np.unique(np.append(np.arange(0, nx, stride), nx - 1))
+            jj = np.arange(0, nt, stride) if self.full_turn else np.unique(np.append(np.arange(0, nt, stride), nt - 1))
+            X, T = np.meshgrid(self.xs[ii], self.ts[jj], indexing="ij")
+            top = self.surface()[np.ix_(ii, jj)]
             if self.full_turn:  # tour fermé
                 X, T = np.concatenate([X, X[:, :1]], axis=1), np.concatenate([T, T[:, :1] + 2 * math.pi], axis=1)
                 Rr = np.concatenate([top, top[:, :1]], axis=1)
