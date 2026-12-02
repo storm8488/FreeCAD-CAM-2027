@@ -171,6 +171,7 @@ def missing_translations(code="fr"):
 CORE_STRINGS_FR = {
     "Supported formats": "Formats pris en charge",
     "Importing project files...": "Importation des fichiers du projet...",
+    "Postprocessing...": "Finalisation de l'ouverture...",
 }
 
 try:
