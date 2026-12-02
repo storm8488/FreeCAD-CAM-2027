@@ -153,6 +153,17 @@ class _ElidedToolButton(QtWidgets.QToolButton):
             self.setText(text)
 
 
+def tool_column_text(number, diameter, tool=None):
+    """Colonne Outil : « T1 Ø6 », ou « T5 V60° » pour un outil à pointe en V (Astra C102 : la fraise en V 60° d'une
+    gravure se lisait « Ø12.7 », le diamètre de son corps, prise pour une fraise trop grosse)."""
+    from .labels import v_angle
+
+    angle = v_angle(tool)
+    if angle:
+        return "T%d V%.3g°" % (number, angle)
+    return "T%d Ø%.3g" % (number, diameter or 0)
+
+
 def _section_title(text):
     label = QtWidgets.QLabel(text)
     theme.set_role(label, "section")
@@ -660,7 +671,7 @@ class Navigator(QtWidgets.QWidget):
             tool_text = ""
             if tc is not None:
                 v = bridge.tool_controller_values(tc)
-                tool_text = "T%d Ø%.3g" % (v["tool_number"], v["diameter_mm"] or 0)
+                tool_text = tool_column_text(v["tool_number"], v["diameter_mm"], proj.library.tools.get(rec.get("tool_id")))
             # registre déjà lu : ``operation_state`` le relisait (JSON) pour chaque ligne
             op_state = proj.operation_state(op) if indexing.is_index_op(op) else compute_state(op, base, rec or None, st)
             if op_state in ("computed", "warning") and rec and wrapmod.is_wrap_op(base) and (

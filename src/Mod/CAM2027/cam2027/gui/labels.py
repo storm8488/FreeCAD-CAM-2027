@@ -11,6 +11,15 @@ from ..i18n import tr
 _ZONES = re.compile(r" ?\((X -?\d[\d.]*\.\.[^()]*)\)")
 
 
+def v_angle(tool):
+    """Angle de pointe d'un outil en V (fraise en V, à graver, à chanfreiner), sinon None. Astra C102 : la fraise
+    en V 60° d'une gravure se lisait « Ø12.7 » (diamètre de son corps), prise pour une fraise trop grosse."""
+    angle = getattr(getattr(tool, "geometry", None), "tip_included_angle_deg", None)
+    if tool is not None and getattr(tool, "tool_type", None) in ("vbit", "engrave", "chamfer") and angle:
+        return angle
+    return None
+
+
 def warnings_html(texts):
     """Avertissements (textes traduits) en liste lisible : un par puce, les zones « X …, A …, … mm » qu'un
     avertissement entasse entre parenthèses en sous-liste, une zone par ligne (constat C042 : tout dans un petit
