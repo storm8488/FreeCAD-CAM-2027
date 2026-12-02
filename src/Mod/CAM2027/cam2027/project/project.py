@@ -957,8 +957,12 @@ class Project(object):
         events = []  # (type, opération, n° de commande, position, valeur)
         no_holder = []
         bones = []  # os des dogbones : ((x0, y0), (x1, y1), rayon de la fraise)
+        cutters = []  # formes de fraise simulées : coins intérieurs hors de leur portée comptés à part
         for obj, base, rec, asm, tool, holder, profile, segments in self.cut_operations(skipped, approximations):
             envelope = sim.Envelope.from_assembly(asm, tool, holder)
+            shape = (profile.kind, profile.radius, profile.corner_radius, profile.tip_radius, profile.included_angle_deg)
+            if shape not in [s for s, _p in cutters]:
+                cutters.append((shape, profile))
             if holder is None:
                 no_holder.append(obj.Label)
             seen = set()
@@ -1071,7 +1075,9 @@ class Project(object):
             bone_zone = sim.bone_mask(zmap, bones)
             overcut = sim.compare(zmap, heights, tolerance, gouge_heights=np.where(bone_zone, low, -np.inf))
             low = np.where(bone_zone, -np.inf, low)
-        report = sim.compare(zmap, heights, tolerance, gouge_heights=low)
+        # [C090] coins intérieurs plus serrés que la fraise : matière impossible à enlever, signalée à part
+        reachable = sim.reachable_heights(zmap, heights, [p for _s, p in cutters]) if cutters else None
+        report = sim.compare(zmap, heights, tolerance, gouge_heights=low, reachable=reachable)
         report["dogbone_overcut"] = {"bones": len(bones), "max": overcut["gouge_max"], "cells": overcut["gouge_cells"],
                                      "at": overcut["gouge_at"]}
         checked = bool(simulated)
