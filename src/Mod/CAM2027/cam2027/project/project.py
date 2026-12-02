@@ -1631,13 +1631,18 @@ class Project(object):
             self._save_registry(reg)
         self._renumber()
 
-    def compute(self):
-        """Recalcule le document et retourne un résumé par opération."""
+    def compute(self, skip_failed=False):
+        """Recalcule le document et retourne un résumé par opération. ``skip_failed`` (contrôle matière) : une
+        opération enroulée / 4 axes dont le dernier calcul a échoué n'est pas recalculée (elle n'a aucun parcours
+        valide à contrôler, et son nouvel échec coûtait des minutes)."""
         with opsmod.computation():  # [S5] jamais lancé dans un rendu de main d'un autre calcul
-            return self._compute()
+            return self._compute(skip_failed)
 
-    def _compute(self):
+    def _compute(self, skip_failed=False):
         wrapped = self.wrapped_operations()
+        if skip_failed:
+            reg = self.registry
+            wrapped = [op for op in wrapped if not (reg.get(op.Name) or {}).get("failure_warning")]
         with _rotary().batch_progress(self, wrapped) as batch:  # un temps restant pour tout le lot [C047]
             for op in wrapped:
                 batch.start(op)
