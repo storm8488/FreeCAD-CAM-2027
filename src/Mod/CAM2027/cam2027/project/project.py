@@ -1594,11 +1594,15 @@ class Project(object):
 
     def compute(self):
         """Recalcule le document et retourne un résumé par opération."""
-        for op in self.wrapped_operations():
-            try:
-                self._generate_wrap(op)  # le dessin ou le brut ont pu changer
-            except UserError as exc:  # dessin refusé, profondeur au-delà du rayon... : en échec, avec la raison
-                self._wrap_failed(op, exc)
+        wrapped = self.wrapped_operations()
+        with _rotary().batch_progress(self, wrapped) as batch:  # un temps restant pour tout le lot [C047]
+            for op in wrapped:
+                batch.start(op)
+                try:
+                    self._generate_wrap(op)  # le dessin ou le brut ont pu changer
+                except UserError as exc:  # dessin refusé, profondeur au-delà du rayon... : en échec, avec la raison
+                    self._wrap_failed(op, exc)
+                batch.done(op)
         opsmod.patch_adaptive_slicing()  # projet rouvert : l'adaptative n'est pas encore passée par strategy_module
         opsmod.patch_surface_keepalive()
         opsmod.patch_pocket()

@@ -108,6 +108,7 @@ class ToolField(QtWidgets.QWidget):
         self.user_chose = False  # outil choisi par l'utilisateur : gardé quand la stratégie change
         self.on_chosen = None
         self.preset_id = None  # préréglage affiché par la page (``current_preset_id``)
+        self.preset_usages = ()  # usages de préréglage qui conviennent à la stratégie, le meilleur d'abord
         self.target = ""  # ce que sert le champ (nom de l'opération), montré par la bibliothèque
         self.reopen = None  # champ qui le remplace quand la page est reconstruite (la bibliothèque le suit)
         lay = QtWidgets.QVBoxLayout(self)
@@ -159,6 +160,19 @@ class ToolField(QtWidgets.QWidget):
 
     def current_preset_id(self):
         return self.preset_id
+
+    def preferred_preset_id(self, tool):
+        """Préréglage proposé pour ``tool`` : celui de la page s'il est à lui, sinon le premier dont l'usage convient
+        à la stratégie (``preset_usages``, dans l'ordre : une ébauche prend un préréglage d'ébauche, jamais en
+        silence un de finition placé avant), sinon le premier ; None si l'outil n'en a pas."""
+        ids = [p.id for p in tool.presets]
+        if self.preset_id in ids:
+            return self.preset_id
+        for usage in self.preset_usages:
+            for p in tool.presets:
+                if p.usage == usage:
+                    return p.id
+        return ids[0] if ids else None
 
     def target_text(self):
         return self.target or tr("this operation")

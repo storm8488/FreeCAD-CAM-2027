@@ -1861,11 +1861,16 @@ def check_keepout(moves, zones, stock_radius, tool_radius, bodies=(), cutter=Non
 NEAR_MISS_MM = 5.0
 
 
-def keepout_near_misses(moves, zones, stock_radius, tool_radius, bodies=(), cutter=None, limit=NEAR_MISS_MM):
+def keepout_near_misses(moves, zones, stock_radius, tool_radius, bodies=(), cutter=None, limit=NEAR_MISS_MM,
+                        kept_margin=None):
     """Frôlements : pour chaque zone interdite (cotes réelles, sans la marge), la coupe ou plongée la plus proche
     à moins de ``limit`` mm, en ``Msg`` (avertissement, jamais un refus). Distance dans le plan (X, distance à
     l'axe) entre la zone et la fraise (bord de sa vraie forme au-dessus de la zone si ``cutter`` est donné,
-    sinon un cylindre) ou un corps (cylindre). Décalage Y ignoré : distance minorée."""
+    sinon un cylindre) ou un corps (cylindre). Décalage Y ignoré : distance minorée.
+
+    ``kept_margin`` (mm) : le calcul a contourné la zone à cette marge (ébauche, finition et reprise 4 axes) ;
+    le message le dit et dit quoi changer : plus de brut entre la zone et la pièce, ou l'outil plus sorti
+    (constat C054 : « 2.0 mm du mors » sans savoir que c'était la marge voulue ni comment l'éviter)."""
     np = _np()
     if not zones or len(moves) < 2:
         return []
@@ -1891,7 +1896,14 @@ def keepout_near_misses(moves, zones, stock_radius, tool_radius, bodies=(), cutt
             i = int(np.argmin(d))
             if best is None or d[i] < best[0] - 1e-12:
                 best = (float(d[i]), float(X[idx[i]]), k)
-        if best is not None and best[0] < limit:
+        if best is not None and best[0] < limit and kept_margin is not None:
+            if best[2] == 0:
+                out.append(Msg("4-axis machining: the tool passes {d:.1f} mm from the {zone} near X {x:.1f} ({m:.1f} mm safety margin kept by the computation: the part may stay uncut there). To cut closer, leave more stock on that side of the part; otherwise check the {zone} dimensions in the machine profile",  # noqa: E501
+                               d=best[0], zone=Msg(name), x=best[1], m=kept_margin))
+            else:
+                out.append(Msg("4-axis machining: the tool holder or shank passes {d:.1f} mm from the {zone} near X {x:.1f} ({m:.1f} mm safety margin kept by the computation: the part may stay uncut there). To cut closer, leave more stock on that side of the part or use a longer tool stickout; otherwise check the {zone} dimensions in the machine profile",  # noqa: E501
+                               d=best[0], zone=Msg(name), x=best[1], m=kept_margin))
+        elif best is not None and best[0] < limit:
             if best[2] == 0:
                 out.append(Msg("4-axis machining: the tool passes {d:.1f} mm from the {zone} near X {x:.1f} (cutting move): check the {zone} dimensions in the machine profile and the part position",  # noqa: E501
                                d=best[0], zone=Msg(name), x=best[1]))
@@ -2001,6 +2013,62 @@ def generate(project, op):
     finally:
         if started:
             progress.end()
+
+
+class _Batch(object):
+    """Opérations d'un ``batch_progress`` : ``start(op)`` avant le calcul d'une opération (son nom et son rang
+    dans le texte), ``done(op)`` après (le travail prévu pour elle compté fait, même si sa mémoire de calcul l'a
+    rendue tout de suite)."""
+
+    def __init__(self, plans=None):
+        self.plans = plans or {}  # nom de l'opération -> unités prévues
+        self.cum, self.index = 0, 0
+
+    def start(self, op):
+        if op.Name in self.plans:
+            self.index += 1
+            progress.relabel("%s (%d/%d)" % (op.Label, self.index, len(self.plans)))
+
+    def done(self, op):
+        if op.Name in self.plans:
+            self.cum += self.plans[op.Name]
+            progress.advance(self.cum)
+
+
+def batch_progress(project, ops):
+    """Un seul avancement pour plusieurs opérations rotatives recalculées à la suite (``Project.compute``, que le
+    contrôle matière appelle) : travail et durée estimée de toutes, temps restant du lot entier. Avant, chaque
+    opération ouvrait le sien : « 2 min restantes » puis « 12 min » à l'opération suivante (constat C047).
+    Rend un ``_Batch`` ; sans effet (``start``/``done`` vides) pour moins de deux opérations à avancement, une
+    estimation impossible ou un avancement déjà ouvert."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def _ctx():
+        plans, secs = {}, 0.0
+        if not progress.active():
+            reg = project.registry
+            for op in ops:
+                rec = reg.get(op.Name) or {}
+                if rec.get("kind") not in EST_CALLS:
+                    continue
+                try:
+                    plan = estimate_plan(project, rec["kind"], rec.get("params"), project.library.tool(rec["tool_id"]))
+                except Exception:  # estimation impossible : chaque opération garde son propre avancement
+                    plans = None
+                    break
+                plans[op.Name] = plan[1]
+                secs += plan[0]
+        if not plans or len(plans) < 2:
+            yield _Batch()
+            return
+        progress.begin("", sum(plans.values()), secs)
+        try:
+            yield _Batch(plans)
+        finally:
+            progress.end()
+
+    return _ctx()
 
 
 def _generate(project, op):
@@ -2211,7 +2279,9 @@ def _chuck_check(project, rec, tool, moves, radius, spec, refuse_cuts=False):
                 raise
             # mandrin inconnu : sa zone n'est que le rayon du brut (supposée) ; signalé, pas refusé
             return [exc]
-    return keepout_near_misses(moves, zones, radius, tool_r, bodies, cutter=cutter)
+    # 4 axes (``refuse_cuts`` faux) : le calcul pose la fraise et ses corps sur les zones grossies de la marge
+    return keepout_near_misses(moves, zones, radius, tool_r, bodies, cutter=cutter,
+                               kept_margin=None if refuse_cuts else KEEPOUT_MARGIN)
 
 
 def _rough_of(project, op, p):

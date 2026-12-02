@@ -35,6 +35,31 @@ def _info(text):
     QtWidgets.QMessageBox.information(FreeCADGui.getMainWindow(), "Fraiz", text)
 
 
+def warnings_box(texts, parent=None):
+    """Fenêtre d'information des avertissements d'un calcul, en liste (``labels.warnings_html``), assez large pour
+    qu'un avertissement tienne sur peu de lignes (C042). L'appelant l'affiche (``exec``)."""
+    from .labels import warnings_html
+
+    box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Information, "Fraiz", "",
+                                QtWidgets.QMessageBox.Ok, parent or FreeCADGui.getMainWindow())
+    box.setTextFormat(QtCore.Qt.RichText)
+    box.setText(warnings_html(texts))
+    box.setStyleSheet("QLabel#qt_msgbox_label{min-width: 620px;}")
+    return box
+
+
+_PLAIN_INFO = _info
+
+
+def _info_warnings(texts):
+    """Avertissements d'un calcul : la fenêtre en liste (``warnings_box``) ; ``_info`` remplacé par un pilote
+    (scénarios, matrice des stratégies) : il reçoit le même texte qu'avant, un avertissement par ligne."""
+    if _info is not _PLAIN_INFO:
+        _info("\n".join(texts))
+        return
+    exec_dialog(warnings_box(texts))
+
+
 def _need_project():
     proj = state.active_project()
     if proj is None:
@@ -530,7 +555,7 @@ def open_wrap_dialog(proj, op=None, rotary=False, kind=None):
         if rec.get("warnings"):
             from ..project import wrap
 
-            _info("\n".join(wrap.warning_text(rec, w) for w in rec["warnings"]))
+            _info_warnings([wrap.warning_text(rec, w) for w in rec["warnings"]])  # en liste [C042]
         _after_change()
         return result
 

@@ -1233,7 +1233,9 @@ class ToolLibraryWindow(QtWidgets.QDialog):
                 self.preset_combo.addItem(preset_label(p), p.id)
             idx = self.preset_combo.findData(keep)
             if idx < 0 and self.is_picking():
-                idx = self.preset_combo.findData(self.field.current_preset_id())
+                preferred = getattr(self.field, "preferred_preset_id", None)  # usage adapté à la stratégie [C051]
+                idx = self.preset_combo.findData(preferred(tool) if preferred is not None
+                                                 else self.field.current_preset_id())
             self.preset_combo.setCurrentIndex(max(idx, 0))
         fits = tool is not None and (self.field is None or not _is_alive(self.field) or self.field.fits(tool))
         self.choose_button.setEnabled(bool(fits and tool.presets))
