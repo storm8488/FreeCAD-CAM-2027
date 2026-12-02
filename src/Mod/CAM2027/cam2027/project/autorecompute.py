@@ -135,6 +135,12 @@ class Observer:
                         op.Path = Path.Path()
                     else:
                         failed.pop(op.Name, None)
+            # [S5] relief modifié PENDANT ce recalcul (ignoré par ``running``) : l'empreinte prise avant le calcul
+            # laisse l'opération périmée, refaite au passage suivant
+            if any(rotary.is_stale4(project, project.registry.get(op.Name, {})) for op, _f in candidates
+                   if op.Name not in failed):
+                self.pending[project.doc.Name] = project.doc
+                self.timer.start()
         finally:
             self.running = False
             if FreeCAD.GuiUp:
