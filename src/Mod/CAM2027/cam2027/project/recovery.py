@@ -148,6 +148,120 @@ def _keep_shapes(doc, skipped):
             pass
 
 
+#: [Z2] clé de ``Document.Meta`` : opérations dont le parcours n'a pas été écrit (« Op1,Op2 »), reconstruit à la
+#: réouverture (``restore_light_paths``)
+_LIGHT_PATHS_META = "FraizLightPaths"
+#: [Z2] opération « Custom » d'au moins tant de lignes de G-code : parcours non écrit (Astra C155 : 202 387 lignes,
+#: 9,6 Mo de texte, 1,2 s des 3,8 s de l'enregistrement ; reconstruit en ~0,4 s à la réouverture)
+LIGHT_PATH_MIN_LINES = 20000
+
+
+def _custom_frame(obj):
+    """[Z2] (tête, queue) du parcours d'une opération « Custom » de FreeCAD autour de son G-code : commentaire du
+    nom (et de la remarque), « (Begin Custom) » / « (End Custom) » (``Path.Op.Base.execute``, ``Custom.opExecute``)."""
+    head = ["(%s)" % obj.Label]
+    if getattr(obj, "Comment", ""):
+        head.append("(%s)" % obj.Comment)
+    return head + ["(Begin Custom)"], ["(End Custom)"]
+
+
+def _light_path_ok(obj):
+    """[Z2] Vrai si le parcours de ``obj`` se déduit exactement de son G-code enregistré : opération « Custom » de
+    Fraiz active, à jour (pas ``Touched`` : G-code inchangé depuis le calcul), en texte, sans hauteurs ajoutées
+    (nombre de commandes = G-code + tête + queue)."""
+    try:
+        if obj.TypeId != "Path::FeaturePython" or getattr(obj, "Source", None) != "Text":
+            return False
+        if not getattr(obj, "Active", True) or "Touched" in obj.State or "Invalid" in obj.State:
+            return False
+        n = len(obj.Gcode)
+        if n < LIGHT_PATH_MIN_LINES:
+            return False
+        head, tail = _custom_frame(obj)
+        return obj.Path.Size == n + len(head) + len(tail)
+    except Exception:  # noqa: BLE001 - dans le doute, écrit comme avant
+        return False
+
+
+def _skip_light_paths(doc):
+    """[Z2] Parcours des grosses opérations « Custom » à jour non écrits (``Transient`` pendant l'enregistrement,
+    noms gardés dans ``doc.Meta``). Rend les opérations à rétablir après l'enregistrement."""
+    try:
+        meta = dict(doc.Meta)
+    except Exception:  # noqa: BLE001
+        return []
+    before = set(p for p in meta.get(_LIGHT_PATHS_META, "").split(",") if p)
+    skipped = []
+    for obj in doc.Objects:
+        if "Path" not in obj.PropertiesList or not hasattr(obj, "Gcode"):
+            continue
+        try:
+            if _light_path_ok(obj):
+                obj.setPropertyStatus("Path", "Transient")
+                skipped.append(obj.Name)
+            elif obj.Name in before and "Transient" in obj.getPropertyStatus("Path"):
+                obj.setPropertyStatus("Path", "-Transient")  # rouverte puis changée : écrite
+        except Exception:  # noqa: BLE001 - jamais d'échec de l'enregistrement pour cet allègement
+            continue
+    if skipped or before:
+        meta[_LIGHT_PATHS_META] = ",".join(skipped)
+        try:
+            doc.Meta = meta
+        except Exception:  # noqa: BLE001
+            pass
+    return skipped
+
+
+def _keep_paths(doc, skipped):
+    """[Z2] Parcours de ``_skip_light_paths`` de nouveau écrits par les enregistrements suivants (rien à rétablir
+    dans la session : le parcours n'a pas changé)."""
+    for name in skipped:
+        try:
+            doc.getObject(name).setPropertyStatus("Path", "-Transient")
+        except Exception:  # noqa: BLE001 - objet supprimé entre-temps
+            pass
+
+
+def restore_light_paths(doc):
+    """[Z2] Projet rouvert : parcours non écrits reconstruits de leur G-code (C++, sans recalcul de l'opération),
+    identiques à ceux enregistrés ; opération non marquée à recalculer, projet non marqué modifié."""
+    try:
+        names = [p for p in dict(doc.Meta).get(_LIGHT_PATHS_META, "").split(",") if p]
+    except Exception:  # noqa: BLE001
+        return
+    if not names:
+        return
+    import Path
+
+    gdoc = None
+    if FreeCAD.GuiUp:
+        import FreeCADGui
+
+        gdoc = FreeCADGui.getDocument(doc.Name)
+    modified = gdoc.Modified if gdoc is not None else None
+    for name in names:
+        obj = doc.getObject(name)
+        try:
+            if obj is None or obj.Path.Size or not obj.Gcode:
+                continue
+            head, tail = _custom_frame(obj)
+            path = Path.Path()
+            path.setFromGCode("\n".join(head + list(obj.Gcode) + tail))
+            touched = "Touched" in obj.State
+            if path.Size == len(obj.Gcode) + len(head) + len(tail):
+                obj.Path = path
+            else:  # ligne à plusieurs commandes : calcul de l'opération elle-même (lent, exact)
+                obj.Proxy.execute(obj)
+            if "Transient" in obj.getPropertyStatus("Path"):
+                obj.setPropertyStatus("Path", "-Transient")
+            if not touched:
+                obj.purgeTouched()
+        except Exception as exc:  # noqa: BLE001 - l'opération reste à recalculer (parcours vide)
+            FreeCAD.Console.PrintWarning("Fraiz: toolpath of %s not rebuilt: %s\n" % (name, exc))
+    if gdoc is not None and modified is not None:
+        gdoc.Modified = modified
+
+
 class _FastProjectSave(object):
     """[FZ4] Enregistrement d'un projet Fraiz (Enregistrer, Enregistrer sous, copie) : compression au niveau 1 si
     l'utilisateur n'a pas choisi de niveau, préférence rétablie (absente) ensuite. FreeCAD 1.1.4 compresse au niveau
@@ -162,6 +276,7 @@ class _FastProjectSave(object):
         self.reset = set()  # documents dont la préférence est à remettre absente
         self.reset_binary = set()
         self.empty = {}  # document -> formes vides non écrites pendant l'enregistrement en cours
+        self.paths = {}  # [Z2] document -> opérations dont le parcours n'est pas écrit pendant l'enregistrement
         self.busy = set()  # documents dont le curseur d'attente est posé
 
     def slotStartSaveDocument(self, doc, _filename):
@@ -192,6 +307,8 @@ class _FastProjectSave(object):
         _keep_shapes(doc, self.empty.pop(doc.Name, ()))  # enregistrement précédent interrompu (pas de signal de fin)
         if g.GetBool("SaveBinaryBrep", False):
             self.empty[doc.Name] = _skip_empty_shapes(doc)
+        _keep_paths(doc, self.paths.pop(doc.Name, ()))
+        self.paths[doc.Name] = _skip_light_paths(doc)  # [Z2] gros parcours déduits du G-code : non écrits (C155)
         if FreeCAD.GuiUp and not self.busy:
             try:
                 from PySide import QtCore, QtWidgets
@@ -217,6 +334,7 @@ class _FastProjectSave(object):
             self.reset_binary.discard(doc.Name)
             FreeCAD.ParamGet(_FastSave.PARAMS).RemBool("SaveBinaryBrep")
         _keep_shapes(doc, self.empty.pop(doc.Name, ()))
+        _keep_paths(doc, self.paths.pop(doc.Name, ()))
         self._idle(doc.Name)
         try:
             # [H1] projet enregistré sous son nom (pas une copie : copie de secours, Enregistrer une copie)

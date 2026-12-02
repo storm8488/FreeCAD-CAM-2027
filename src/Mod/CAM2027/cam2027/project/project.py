@@ -114,6 +114,9 @@ class Project(object):
         proj.light_surfaces()  # [F8] rouvert : faces des surfaces de gros maillages (non enregistrées) reconstruites
         proj.light_surface_clones()  # [C1] rouvert : forme des clones de surface (non enregistrée) remise
         indexing.light_rotated(doc, proj.machine)  # copies tournées des index (non enregistrées) remises
+        from . import recovery
+
+        recovery.restore_light_paths(doc)  # [Z2] gros parcours non enregistrés : reconstruits de leur G-code (C155)
         return proj
 
     def light_surfaces(self):
