@@ -424,8 +424,8 @@ class Navigator(QtWidgets.QWidget):
         from ..project import workers
 
         self.low_priority = QtWidgets.QCheckBox(tr("Computation processes at low priority"))
-        self.low_priority.setToolTip(tr("Keeps the computer responsive during long computations; they take longer "
-                                        "when other programs are busy."))
+        self.low_priority.setToolTip(tr(
+            "Keeps the computer responsive during long computations; they take longer when other programs are busy."))
         self.low_priority.setChecked(workers.low_priority())
         self.low_priority.toggled.connect(workers.set_low_priority)
         lay.addWidget(self.low_priority)
