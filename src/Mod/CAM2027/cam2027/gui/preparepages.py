@@ -122,7 +122,11 @@ class StockPage(Page):
                           ("sheet", tr("Sheet under the 2D drawing (top at Z 0)"))]
         for key, label in kinds:
             kind.addItem(label, key)
+            kind.setItemData(kind.count() - 1, label, QtCore.Qt.ToolTipRole)
+        # C003 : libellé coupé dans la liste fermée (panneau étroit) : le texte entier en infobulle
+        kind.currentIndexChanged.connect(lambda _i: kind.setToolTip(kind.currentText()))
         kind.setCurrentIndex(max(0, kind.findData(setup.get("kind", "box"))))
+        kind.setToolTip(kind.currentText())
         form.addRow(tr("Stock shape"), kind)
 
         def spin(value, lo=0.0, hi=5000.0):
