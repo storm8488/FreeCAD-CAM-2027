@@ -2541,7 +2541,7 @@ def _model_triangles(project):
         shape = getattr(obj, "Shape", None)
         if shape is None or shape.isNull():
             continue
-        bb = shape.BoundBox
+        bb = wrapmod.shape_bound_box(obj)  # gardée : 1,4 s par appel pour la carpe koï (C007)
         x0, x1 = min(x0, bb.XMin), max(x1, bb.XMax)
         sources = [obj] + list(getattr(obj, "Objects", None) or [])
         mesh = None

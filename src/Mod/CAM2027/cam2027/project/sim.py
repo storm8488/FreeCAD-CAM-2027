@@ -1096,11 +1096,13 @@ def _mesh_source(shape):
             try:
                 if not src.isPartner(shape):
                     continue
-                points, facets = mesh.Mesh.Topology
-                if not facets or len(facets) != shape.countElement("Face"):
+                # [N6 FZ3] sommets et triangles lus par le PLY binaire (``mesh_arrays``) : ``Topology`` et ses listes
+                # Python figeaient l'interface ~1 s par appel pour la carpe koï, deux fois par calcul 4 axes (C007)
+                from .modelplace import mesh_arrays
+
+                pts, tri = mesh_arrays(mesh.Mesh)
+                if not len(tri) or len(tri) != shape.countElement("Face"):
                     return None
-                pts = np.array([[v.x, v.y, v.z] for v in points], dtype=float)
-                tri = np.asarray(facets, dtype=int).reshape(-1, 3)
                 m = shape.Placement.multiply(src.Placement.inverse()).toMatrix()
                 R = np.array([[m.A11, m.A12, m.A13], [m.A21, m.A22, m.A23], [m.A31, m.A32, m.A33]])
                 pts = pts @ R.T + np.array([m.A14, m.A24, m.A34])
