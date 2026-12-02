@@ -2516,6 +2516,12 @@ def _model_fingerprint(project):
         key = (getattr(project.doc, "Uid", project.doc.Name), obj.Name)
         held = _MODEL_FP_MEMO.get(key)
         hit = held[2] if held is not None and held[0].isSame(shape) and held[1] == repr(shape.Placement) else None
+        saved = _saved_model_digest(obj) if hit is None else None  # [L1] rouvert : maillage non relu
+        if saved is not None:
+            hit = saved
+            if len(_MODEL_FP_MEMO) >= 32:
+                _MODEL_FP_MEMO.clear()
+            _MODEL_FP_MEMO[key] = (shape, repr(shape.Placement), hit)
         if hit is None:
             from .sim import _mesh_source
             mesh = _mesh_source(shape)
@@ -2538,6 +2544,100 @@ def _model_fingerprint(project):
             _MODEL_FP_MEMO[key] = (shape, repr(shape.Placement), hit)
         out.append((obj.Name, hit))
     return out
+
+
+#: [L1] empreinte du relief d'une pièce issue d'un maillage, enregistrée avec le projet : ``[clé légère, empreinte]``
+MODEL_DIGEST_PROPERTY = "CAM2027ModelDigest"
+
+
+def _light_model_key(obj):
+    """Clé d'une pièce issue d'un maillage lue sans ses faces ni ses triangles : placements de la pièce, de ses
+    surfaces et de leurs maillages d'origine, nombres de points et de facettes et boîte de ces maillages ; None si
+    ce n'est pas une telle pièce."""
+    import json
+
+    from . import importers
+
+    if not importers.is_mesh_model(obj):
+        return None
+    sources = [obj] if importers.is_mesh_surface(obj) else [
+        s for s in getattr(obj, "Objects", None) or [] if importers.is_mesh_surface(s)]
+    out = [obj.Name, repr(obj.Placement)]
+    for src in sources:
+        mesh = src.Document.getObject(src.Name[:-len("_surface")]) if src.Name.endswith("_surface") else None
+        kernel = getattr(mesh, "Mesh", None)
+        if kernel is None:
+            return None
+        out.append([src.Name, repr(src.Placement), repr(mesh.Placement), kernel.CountPoints, kernel.CountFacets,
+                    repr(kernel.BoundBox)])
+    return json.dumps(out)
+
+
+def _saved_model_digest(obj):
+    """[L1] Empreinte du relief enregistrée avec le projet (``store_model_digests``) si la pièce n'a pas changé depuis
+    l'ouverture : ses surfaces ont encore les faces reconstruites à l'ouverture (``importers.restored_shape``) et sa clé
+    légère est la même. Sinon None (empreinte calculée). Juste après l'ouverture de la carpe, la calculer relisait et
+    contrôlait 1,15 M triangles dans le fil de l'interface (5,8 s figées, Astra C108)."""
+    import json
+
+    from . import importers
+
+    raw = getattr(obj, MODEL_DIGEST_PROPERTY, "") if MODEL_DIGEST_PROPERTY in obj.PropertiesList else ""
+    if not raw:
+        return None
+    try:
+        key, digest = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    sources = [obj] if importers.is_mesh_surface(obj) else [
+        s for s in getattr(obj, "Objects", None) or [] if importers.is_mesh_surface(s)]
+    if not sources:
+        return None
+    for src in sources:
+        restored = importers.restored_shape(src)
+        if restored is None or not restored.isSame(src.Shape):
+            return None
+    if not obj.Shape.isPartner(sources[0].Shape) or key != _light_model_key(obj):
+        return None
+    return digest
+
+
+def store_model_digests(doc):
+    """[L1] Avant l'enregistrement : empreinte du relief de chaque pièce issue d'un maillage, si elle est connue pour
+    sa forme actuelle (déjà calculée dans la session), enregistrée dans la pièce avec sa clé légère ; reprise à la
+    réouverture (``_saved_model_digest``). L'objet ne passe pas pour modifié ni à recalculer."""
+    import json
+
+    uid = getattr(doc, "Uid", doc.Name)
+    for obj in doc.Objects:
+        held = _MODEL_FP_MEMO.get((uid, obj.Name))
+        known = MODEL_DIGEST_PROPERTY in obj.PropertiesList
+        if held is None and not known:
+            continue
+        key = _light_model_key(obj)
+        if key is None:
+            continue
+        shape = obj.Shape
+        if held is not None and held[0].isSame(shape) and held[1] == repr(shape.Placement):
+            value = json.dumps([key, held[2]])
+        elif _saved_model_digest(obj) is not None:  # rouverte, inchangée : l'empreinte enregistrée reste juste
+            continue
+        else:  # pièce changée sans nouvelle empreinte : l'ancienne ne doit pas être reprise à la réouverture
+            value = ""
+        if getattr(obj, MODEL_DIGEST_PROPERTY, "") == value:
+            continue
+        touched = "Touched" in obj.State
+        if MODEL_DIGEST_PROPERTY not in obj.PropertiesList:
+            obj.addProperty("App::PropertyString", MODEL_DIGEST_PROPERTY, "CAM2027",
+                            "Fingerprint of the 3D relief when the project was saved (not read again when reopened)")
+            obj.setEditorMode(MODEL_DIGEST_PROPERTY, 2)
+            obj.setPropertyStatus(MODEL_DIGEST_PROPERTY, ["Output", "NoRecompute"])
+        setattr(obj, MODEL_DIGEST_PROPERTY, value)
+        proxy = getattr(obj, "Proxy", None)
+        if hasattr(proxy, "props_changed_clear"):  # clone Draft : rien à recalculer
+            proxy.props_changed_clear()
+        if not touched:
+            obj.purgeTouched()
 
 
 def _fingerprint4(project, rec):

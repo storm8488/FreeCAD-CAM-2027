@@ -594,7 +594,21 @@ def restore_light_surface(obj):
     obj.purgeTouched()
     if gdoc is not None:
         gdoc.Modified = modified
+    open_docs = {getattr(d, "Uid", d.Name) for d in FreeCAD.listDocuments().values()}
+    for key in [k for k in _RESTORED if k[0] not in open_docs]:  # documents fermés : leurs faces libérées
+        del _RESTORED[key]
+    _RESTORED[(getattr(obj.Document, "Uid", obj.Document.Name), obj.Name)] = obj.Shape
     return True
+
+
+#: [L1] faces des surfaces allégées telles que reconstruites à l'ouverture (forme gardée : ``isSame`` sûr)
+_RESTORED = {}
+
+
+def restored_shape(obj):
+    """[L1] Forme de la surface allégée ``obj`` reconstruite à l'ouverture de ce document (None si elle ne l'a pas
+    été) : tant que ``obj`` a encore cette forme, son relief est celui de l'enregistrement."""
+    return _RESTORED.get((getattr(obj.Document, "Uid", obj.Document.Name), obj.Name))
 
 
 def surface_clone(src):
