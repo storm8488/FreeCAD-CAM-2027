@@ -538,17 +538,182 @@ _REBUILD_FAILED = set()  # (dossier temporaire du document ouvert, objet) : reco
 _REBUILDING = set()
 
 
-def _rebuild_shape(mesh):
+def _rebuild_shape(mesh, keep=None):
     """Faces de ``mesh`` comme à l'import : par les processus de calcul de ``parallel_surface`` s'il existe [F5]
-    (carpe : ~30 s au lieu de ~100 s en série), sinon en série."""
+    (carpe : ~30 s au lieu de ~100 s en série), sinon en série. [P2] ``keep`` : dossier où les processus laissent
+    les fichiers des blocs (cache) ; rien n'y est écrit en série."""
     try:
         from . import parallel_surface
     except ImportError:
         parallel_surface = None
-    shape = parallel_surface.surface(mesh, MESH_SURFACE_TOLERANCE) if parallel_surface is not None else None
+    shape = None
+    if parallel_surface is not None:
+        if keep is not None and getattr(parallel_surface, "KEEPS_BATCHES", False):
+            shape = parallel_surface.surface(mesh, MESH_SURFACE_TOLERANCE, keep=keep)
+        else:
+            shape = parallel_surface.surface(mesh, MESH_SURFACE_TOLERANCE)
     if shape is None:  # petit maillage, processus indisponibles, ou module absent
         points, facets = mesh.Topology
         shape = _surface_from_topology(points, facets, MESH_SURFACE_TOLERANCE)
+    return shape
+
+
+#: [P2] version du format du cache des surfaces rouvertes (changée : anciens caches ignorés et remplacés)
+SURFACE_CACHE_VERSION = 1
+SURFACE_CACHE_MANIFEST = "manifest.json"
+#: [P2] dossier du cache (None : ``cache`` du dossier des données de l'utilisateur, jamais à côté du projet)
+SURFACE_CACHE_ROOT = None
+#: [P2] taille totale du cache au plus : au-delà, les entrées utilisées le moins récemment sont retirées
+SURFACE_CACHE_MAX_BYTES = 2 * 1024 ** 3
+#: [P2] ``0`` : pas de cache (``scripts\cam2027-tests.cmd`` : chaque test reconstruit, rien dans le dossier de
+#: l'utilisateur) ; un ``SURFACE_CACHE_ROOT`` donné l'emporte
+SURFACE_CACHE_ENV = "CAM2027_SURFACE_CACHE"
+
+
+def _surface_cache_root():
+    """[P2] Dossier du cache des surfaces : ``<données de l'utilisateur>\\cache`` (Fraiz de l'utilisateur :
+    ``%APPDATA%\\Fraiz\\v1-1\\cache``) ; suit le dossier des données, un profil de test isolé a le sien."""
+    if SURFACE_CACHE_ROOT:
+        return SURFACE_CACHE_ROOT
+    return os.path.join(FreeCAD.getUserAppDataDir(), "cache")
+
+
+def _dir_size(folder):
+    return sum(os.path.getsize(os.path.join(r, f)) for r, _d, files in os.walk(folder) for f in files)
+
+
+def _evict_surface_cache(root, keep):
+    """[P2] Entrées retirées, de la moins récemment utilisée (date du manifeste, remise à chaque lecture) à la plus
+    récente, tant que le cache dépasse ``SURFACE_CACHE_MAX_BYTES`` ; ``keep`` (la nouvelle) en dernier."""
+    import shutil
+
+    entries = []
+    for name in os.listdir(root):
+        path = os.path.join(root, name)
+        if not name.startswith("surface-") or not os.path.isdir(path) or path == keep:  # seulement les siennes
+            continue
+        try:
+            used = os.path.getmtime(os.path.join(path, SURFACE_CACHE_MANIFEST))
+        except OSError:
+            used = 0.0  # incomplète : retirée d'abord
+        entries.append((used, path, _dir_size(path)))
+    total = sum(e[2] for e in entries) + _dir_size(keep)
+    for _used, path, size in sorted(entries):
+        if total <= SURFACE_CACHE_MAX_BYTES:
+            break
+        shutil.rmtree(path, ignore_errors=True)
+        total -= size
+    if total > SURFACE_CACHE_MAX_BYTES:  # la nouvelle seule dépasse : pas gardée
+        shutil.rmtree(keep, ignore_errors=True)
+
+
+def _surface_cache_key(mesh):
+    """[P2] Empreinte du contenu du maillage (sommets et triangles), de la tolérance et du format du cache."""
+    import hashlib
+
+    import numpy
+
+    from .modelplace import mesh_arrays
+
+    points, facets = mesh_arrays(mesh)
+    h = hashlib.sha256()
+    h.update(("fraiz-surface-cache %d %r|" % (SURFACE_CACHE_VERSION, float(MESH_SURFACE_TOLERANCE))).encode())
+    h.update(numpy.ascontiguousarray(points, dtype="<f8").tobytes())
+    h.update(numpy.ascontiguousarray(facets, dtype="<i8").tobytes())
+    return h.hexdigest()
+
+
+def _load_surface_cache(entry, key):
+    """[P2] Faces gardées dans ``entry`` (dossier du cache) si complètes et de cette empreinte, sinon None."""
+    import json
+
+    import Part
+
+    with open(os.path.join(entry, SURFACE_CACHE_MANIFEST), encoding="utf-8") as fp:
+        info = json.load(fp)
+    if info.get("version") != SURFACE_CACHE_VERSION or info.get("key") != key or not info.get("files"):
+        return None
+    for name, size in info["files"]:  # fichier tronqué ou absent : rien relu
+        if os.path.basename(name) != name or os.path.getsize(os.path.join(entry, name)) != size:
+            return None
+    from .operations import keep_gui_alive
+
+    kids = []
+    for name, _size in info["files"]:
+        shape = Part.Shape()
+        shape.importBinary(os.path.join(entry, name))
+        kids += shape.childShapes()
+        keep_gui_alive()
+    if len(kids) != info.get("blocks"):
+        return None
+    os.utime(os.path.join(entry, SURFACE_CACHE_MANIFEST), None)  # dernière utilisation (retrait LRU)
+    return Part.Compound(kids)
+
+
+def _write_surface_cache(entry, key, shape):
+    """[P2] Complète le dossier ``entry`` (fichiers des blocs déjà écrits par les processus, sinon la forme en un
+    fichier) et son manifeste, écrit en dernier."""
+    import json
+
+    if shape.ShapeType != "Compound":
+        return False
+    names = sorted(n for n in os.listdir(entry) if n.endswith(".bin"))
+    if not names:  # construit en série (petit maillage) : la forme, en un fichier
+        shape.exportBinary(os.path.join(entry, "b000000.bin"))
+        names = ["b000000.bin"]
+    files = [[name, os.path.getsize(os.path.join(entry, name))] for name in names]
+    with open(os.path.join(entry, SURFACE_CACHE_MANIFEST), "w", encoding="utf-8") as fp:
+        json.dump({"version": SURFACE_CACHE_VERSION, "key": key, "files": files,
+                   "blocks": len(shape.childShapes())}, fp)
+    return True
+
+
+def _cached_surface(obj, mesh):
+    """[P2] Faces de la surface allégée ``obj`` : relues du cache de Fraiz (``_surface_cache_root``, jamais à côté
+    du projet) s'il a ce maillage, cette tolérance et ce format, sinon reconstruites (``_rebuild_shape``, en
+    parallèle) et gardées dans le cache (``SURFACE_CACHE_MAX_BYTES`` au plus, retrait LRU). Le cache ne fait jamais
+    échouer l'ouverture ni n'affiche d'erreur : illisible, absent ou dossier non inscriptible, la reconstruction."""
+    import shutil
+
+    if SURFACE_CACHE_ROOT is None and os.environ.get(SURFACE_CACHE_ENV) == "0":  # tests : reconstruction seule
+        return _rebuild_shape(mesh)
+    try:
+        root = _surface_cache_root()
+        key = _surface_cache_key(mesh)
+    except Exception as exc:
+        FreeCAD.Console.PrintLog("Fraiz: surface cache key of %s: %s\n" % (obj.Label, exc))
+        return _rebuild_shape(mesh)
+    entry = os.path.join(root, "surface-%s" % key[:32])
+    if os.path.isdir(entry):
+        try:
+            shape = _load_surface_cache(entry, key)
+        except Exception as exc:
+            shape = None
+            FreeCAD.Console.PrintLog("Fraiz: surface cache of %s unreadable (%s): rebuilt\n" % (obj.Label, exc))
+        if shape is not None:
+            return shape
+        shutil.rmtree(entry, ignore_errors=True)
+    staging = os.path.join(root, ".%s.tmp%d" % (os.path.basename(entry), os.getpid()))
+    try:
+        shutil.rmtree(staging, ignore_errors=True)
+        os.makedirs(staging)
+    except OSError:  # dossier du cache impossible : sans cache
+        staging = None
+    try:
+        shape = _rebuild_shape(mesh, keep=staging)
+    except Exception:
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
+        raise
+    if staging is not None:
+        try:
+            if _write_surface_cache(staging, key, shape):
+                os.replace(staging, entry)
+                _evict_surface_cache(root, entry)
+        except Exception as exc:
+            FreeCAD.Console.PrintLog("Fraiz: surface cache of %s not written (%s)\n" % (obj.Label, exc))
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
     return shape
 
 
@@ -566,7 +731,7 @@ def restore_light_surface(obj):
             return False
         _REBUILDING.add(key)
         try:
-            shape = _rebuild_shape(mesh)
+            shape = _cached_surface(obj, mesh)  # [P2] cache à côté du projet, sinon reconstruction
         except Exception as exc:  # processus de calcul en échec : pas de reprise en série, ni de nouvel essai seul
             _REBUILD_FAILED.add(key)
             FreeCAD.Console.PrintError("Fraiz: the faces of the 3D surface %s could not be rebuilt (%s): reopen the project to retry\n"
