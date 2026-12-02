@@ -478,7 +478,10 @@ class ImportPage(Page):
         self._refresh()
         if fit["overflow"] > 1e-6 and not quiet:
             over = "∞" if fit["overflow"] == float("inf") else _n(fit["overflow"])
-            _info(tr("No orientation fits completely: {over} mm still stick out. Reduce the model size.", over=over))
+            if fit.get("radius", 0.0) > self.round["radius"] + 1e-6 and fit["radius"] != float("inf"):
+                _info(tr(modelplace.ROUND_TOO_SMALL, over=over, d=_n(modelplace.fitting_diameter(fit["radius"]), 1)))
+            else:
+                _info(tr("No orientation fits completely: {over} mm still stick out. Reduce the model size.", over=over))
         return fit
 
     def fit_size(self):
