@@ -479,7 +479,7 @@ def create_operation(proj, k, label, asm_id, preset_id, base, index_deg=None):
     """Crée l'opération (géométrie automatique, une par fond de poche), calcule, ouvre l'éditeur ; retourne True
     si une page d'édition a été ouverte ou un message donné (la page de création peut se fermer)."""
     from . import commands, opeditor, panels
-    from .commands import busy, _after_change, _info, _warn, default_params, helix_refusal
+    from .commands import busy, _after_change, _info, _warn, _warn_failed, default_params, helix_refusal
 
     opsmod = __import__("cam2027.project.operations", fromlist=["*"])
     lib = proj.library  # l'instantané a pu recevoir l'outil choisi
@@ -538,7 +538,7 @@ def create_operation(proj, k, label, asm_id, preset_id, base, index_deg=None):
         with busy(tr("Computing the toolpaths..."), stoppable=proj) as b:
             proj.compute()
     except Exception as exc:
-        _warn(tr("Operation failed: {error}", error=tr_msg(exc)))
+        _warn_failed(proj, exc)
         _after_change()
         return True
     if b.stopped:  # opérations gardées, parcours incomplet (message de busy) ; pas de recalcul
