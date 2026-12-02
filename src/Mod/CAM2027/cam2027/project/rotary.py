@@ -2150,6 +2150,8 @@ def _generate(project, op):
             moves = pocket_moves(wires, radius, tool_r, p["stepover"] * 2.0 * tool_r, depth,
                                  p["step_down"], safe, p["start"], radial_walls=radial)
     elif kind == "rotary3d":
+        # [S5] empreinte des entrées AVANT le calcul : un relief modifié pendant lui laisse l'opération à recalculer
+        fp4 = _fingerprint4(project, rec)
         shapes = [o.Shape for o in part_objects(project)]
         spec, tool_r = cutter_spec(tool)
         key = _memo_key(project, op, shapes, (cy, cz), radius, spec, dict(p, _flute=flute))
@@ -2247,7 +2249,7 @@ def _generate(project, op):
     rec["warnings"] += generated
     rec["generated_warnings"] = generated
     if kind == "rotary3d":
-        rec["fp4"] = _fingerprint4(project, rec)
+        rec["fp4"] = fp4
     project._save_registry(reg)
     project.doc.recompute()
     return lines, moves
@@ -2273,8 +2275,9 @@ def _generate4(project, op, rec, center, radius):
     Corps de l'outil (queue, porte-outil de l'assemblage), mandrin et contre-pointe posés comme obstacles puis
     contrôlés sur tout le parcours ; la finition part du brut de son ébauche (``from_rough``) si elle est donnée."""
     zones, warnings = keepout_zones(project.machine, wrapmod.stock_x_range(project.job), radius)
+    fp4 = _fingerprint4(project, rec)  # [S5] avant le calcul : un relief modifié pendant lui reste à recalculer
     moves, info, hit, _stock = _compute4(project, op, rec, center, radius, zones)
-    rec["fp4"] = _fingerprint4(project, rec)
+    rec["fp4"] = fp4
     tool = project.library.tool(rec["tool_id"])
     warnings = list(warnings) + _chuck_check(project, rec, tool, moves, radius, cutter_spec(tool)[0])
     return moves, info, hit, warnings
