@@ -158,6 +158,71 @@ class TestNoNestedRotaryComputation(unittest.TestCase):
                 self.proj.compute()
         self.assertIn(self.proj.operation_state(self.op), ("computed", "warning"))
 
+    def test_relief_changed_during_the_computation_stays_stale_and_is_recomputed(self):
+        """RÉSULTAT FAUX : relief modifié pendant le calcul 4 axes (après la lecture de la pièce). L'empreinte prise
+        après le calcul le comptait : opération « à jour » avec le parcours de l'ancien relief, jamais recalculée.
+        Elle doit rester à recalculer, et le recalcul automatique (E7) la refait après."""
+        for kind in ("rotary4_finish", "rotary3d"):
+            with self.subTest(kind=kind):
+                op = self.op if kind == "rotary4_finish" else operation(self.proj, kind)
+                self.edit()
+                self.observer.timer.stop()
+                self.observer.pending.clear()
+                heights, edited = parallel_rotary.heights, []
+
+                def edit_mid_run(*args, **kw):
+                    out = heights(*args, **kw)
+                    if not edited:  # pièce déjà lue par le calcul : le relief change pendant lui
+                        edited.append(True)
+                        self.source.Shape = self.source.Shape.cut(
+                            Part.makeBox(1.5, 10., 4., FreeCAD.Vector(10.5 if kind == "rotary3d" else 0., -5., 5.)))
+                        self.proj.doc.recompute()
+                    return out
+
+                with unittest.mock.patch.object(parallel_rotary, "heights", edit_mid_run):
+                    self.proj._generate_wrap(op)
+                self.assertTrue(edited, "the parallel heights were never computed")
+                self.assertTrue(rotary.is_stale4(self.proj, self.proj.registry[op.Name]),
+                                "toolpath of the old relief marked up to date")
+                self.assertEqual(self.proj.operation_state(op), "stale")
+                runs = self.depth["max_generate"], len(self.observer.pending)
+                self.depth["generate"] = self.depth["max_generate"] = 0
+                self.settle()  # E7 : refait après le calcul
+                self.assertEqual(self.depth["max_generate"], 1, "E7 did not recompute it (%r)" % (runs,))
+                self.assertFalse(rotary.is_stale4(self.proj, self.proj.registry[op.Name]))
+
+    def test_navigator_action_during_a_computation_is_refused_with_a_visible_message(self):
+        """Action du navigateur (activer, déplacer, dupliquer, supprimer, puis ``_compute``) livrée pendant un rendu de
+        main d'un calcul : refusée AVANT de toucher au projet, message clair dans une fenêtre (avant : ``UserError``
+        non attrapée par l'appelant, seulement dans la vue rapport, et l'opération déjà modifiée)."""
+        import types
+        from PySide import QtWidgets
+        from cam2027.gui import navigator
+
+        dummy = types.SimpleNamespace(refresh=lambda: None, _reselect=lambda _n: None,
+                                      _selected=lambda: (self.proj, self.op))
+        seen = {}
+
+        def click():
+            seen["active"] = navigator.Navigator._set_active(dummy, self.op.Name, False)
+            seen["after"] = self.op.Active
+            seen["delete"] = navigator.Navigator.delete_selected(dummy)
+            boxes = [w for w in QtWidgets.QApplication.topLevelWidgets()
+                     if isinstance(w, QtWidgets.QMessageBox) and w.isVisible()]
+            seen["texts"] = [b.text() for b in boxes]
+            for b in boxes:
+                b.close()
+
+        with unittest.mock.patch.object(navigator.state, "active_project", lambda: self.proj), \
+                _PumpedWait(click) as gui, opsmod.computation():
+            opsmod._PUMP["t"] = 0.0
+            opsmod.keep_gui_alive()
+        self.assertIsNone(gui.error, "the refusal escaped the navigator action: %r" % (gui.error,))
+        self.assertTrue(seen["after"], "the operation was disabled although its recompute was refused")
+        self.assertIsNotNone(self.proj.doc.getObject(self.op.Name), "the operation was deleted")
+        self.assertTrue(seen["texts"] and all("already in progress" in t or "déjà en cours" in t
+                                              for t in seen["texts"]), seen["texts"])
+
     def test_refusal_message_is_translated(self):
         from cam2027.i18n import tr
         import json
