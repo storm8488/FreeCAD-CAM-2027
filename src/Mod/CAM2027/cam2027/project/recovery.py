@@ -94,6 +94,60 @@ class _FastSave(object):
         return False
 
 
+#: [P1] clé de ``Document.Meta`` : formes vides non écrites au dernier enregistrement (« Objet.Propriété, ... »)
+_EMPTY_META = "FraizEmptyShapes"
+
+
+def _skip_empty_shapes(doc):
+    """[P1] Formes vides (forme interne d'esquisse, forme supprimée d'une révolution...) non écrites : FreeCAD 1.1.4
+    les écrit en fichier de 0 octet que la lecture du BREP binaire refuse à chaque réouverture (« Reading failed from
+    embedded file », Astra C123). Rien n'est perdu : la forme était vide et le reste à la réouverture.
+
+    FreeCAD enregistre l'état ``Transient`` : la liste des propriétés marquées ici est gardée dans ``doc.Meta`` ;
+    rouvertes puis remplies, elles sont de nouveau écrites. Les formes ``Transient`` de Fraiz (surfaces légères F8,
+    clones, copies tournées) ne sont jamais touchées. Rend les propriétés à rétablir après l'enregistrement."""
+    try:
+        meta = dict(doc.Meta)
+    except Exception:  # noqa: BLE001
+        return []
+    before = set(p for p in meta.get(_EMPTY_META, "").split(",") if p)
+    skipped = []
+    for obj in doc.Objects:
+        try:
+            for name in obj.PropertiesList:
+                if obj.getTypeIdOfProperty(name) != "Part::PropertyPartShape":
+                    continue
+                key = "%s.%s" % (obj.Name, name)
+                transient = "Transient" in obj.getPropertyStatus(name)
+                if transient and key not in before:
+                    continue  # forme Transient voulue par Fraiz ou FreeCAD
+                if getattr(obj, name).isNull():
+                    if not transient:
+                        obj.setPropertyStatus(name, "Transient")
+                    skipped.append(key)
+                elif transient:  # marquée vide au dernier enregistrement, remplie depuis : écrite
+                    obj.setPropertyStatus(name, "-Transient")
+        except Exception:  # noqa: BLE001 - jamais d'échec de l'enregistrement pour ce nettoyage
+            continue
+    if skipped or before:
+        meta[_EMPTY_META] = ",".join(skipped)
+        try:
+            doc.Meta = meta
+        except Exception:  # noqa: BLE001
+            pass
+    return skipped
+
+
+def _keep_shapes(doc, skipped):
+    """[P1] Propriétés de ``_skip_empty_shapes`` rétablies après l'enregistrement."""
+    for key in skipped:
+        obj_name, name = key.split(".", 1)
+        try:
+            doc.getObject(obj_name).setPropertyStatus(name, "-Transient")
+        except Exception:  # noqa: BLE001 - objet supprimé entre-temps
+            pass
+
+
 class _FastProjectSave(object):
     """[FZ4] Enregistrement d'un projet Fraiz (Enregistrer, Enregistrer sous, copie) : compression au niveau 1 si
     l'utilisateur n'a pas choisi de niveau, préférence rétablie (absente) ensuite. FreeCAD 1.1.4 compresse au niveau
@@ -107,6 +161,7 @@ class _FastProjectSave(object):
     def __init__(self):
         self.reset = set()  # documents dont la préférence est à remettre absente
         self.reset_binary = set()
+        self.empty = {}  # document -> formes vides non écrites pendant l'enregistrement en cours
         self.busy = set()  # documents dont le curseur d'attente est posé
 
     def slotStartSaveDocument(self, doc, _filename):
@@ -134,6 +189,9 @@ class _FastProjectSave(object):
         if binary:
             g.SetBool("SaveBinaryBrep", True)
             self.reset_binary.add(doc.Name)
+        _keep_shapes(doc, self.empty.pop(doc.Name, ()))  # enregistrement précédent interrompu (pas de signal de fin)
+        if g.GetBool("SaveBinaryBrep", False):
+            self.empty[doc.Name] = _skip_empty_shapes(doc)
         if FreeCAD.GuiUp and not self.busy:
             try:
                 from PySide import QtCore, QtWidgets
@@ -158,6 +216,7 @@ class _FastProjectSave(object):
         if doc.Name in self.reset_binary:
             self.reset_binary.discard(doc.Name)
             FreeCAD.ParamGet(_FastSave.PARAMS).RemBool("SaveBinaryBrep")
+        _keep_shapes(doc, self.empty.pop(doc.Name, ()))
         self._idle(doc.Name)
         try:
             # [H1] projet enregistré sous son nom (pas une copie : copie de secours, Enregistrer une copie)
