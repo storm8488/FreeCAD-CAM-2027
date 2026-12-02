@@ -444,6 +444,8 @@ class Engine(object):
         """``RotaryModel.heights`` (fraise boule de rayon ``R``, ``bodies`` [(rayon, hauteur)]) pour chaque job."""
         np = _np()
         maxdy = max([abs(float(j[2])) for j in jobs if len(j) > 2] + [0.0])
+        if maxdy > 0.0:  # demi-largeur arrondie au demi-millimètre au-dessus : grille gardée d'un appel à l'autre
+            maxdy = math.ceil(maxdy * 2.0) / 2.0
         z = self.drop(jobs, 0, R, R + maxdy, report)
         if r_all is None:
             r_all = float(np.hypot(self.y, self.z).max())
