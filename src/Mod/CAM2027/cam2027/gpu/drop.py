@@ -358,6 +358,21 @@ def cutter_params(name, *args):
 SECTORS = 360
 #: durée visée d'un lancement du noyau (s) : très en dessous des 2 s du TDR de Windows
 TARGET_S = 0.15
+
+
+def _env_float(name, default):
+    try:
+        v = float(os.environ.get(name, default))
+    except ValueError:
+        return default
+    return v if v == v and v >= 0.0 else default
+
+
+#: bridage (carte partagée, par ex. un jeu en cours) : durée visée d'un lancement, pause après chaque lancement en
+#: multiple de sa durée, et durée au-delà de laquelle le calcul GPU s'arrête (erreur : calcul CPU)
+THROTTLE_TARGET_S = _env_float("CAM2027_GPU_TARGET_S", TARGET_S)
+THROTTLE_PAUSE = _env_float("CAM2027_GPU_PAUSE", 0.0)
+MAX_LAUNCH_S = _env_float("CAM2027_GPU_MAX_LAUNCH_S", float("inf"))
 #: premier lot (facettes lues par les groupes) avant d'avoir mesuré la vitesse de la carte
 FIRST_BUDGET = 2000000
 #: points au plus par groupe de travail (``GP`` du noyau)
@@ -590,7 +605,7 @@ class Engine(object):
         ng = len(gstart)
         a = 0
         while a < ng:
-            budget = FIRST_BUDGET if self.rate is None else max(1e5, self.rate * TARGET_S)
+            budget = FIRST_BUDGET if self.rate is None else max(1e5, self.rate * THROTTLE_TARGET_S)
             b = int(np.searchsorted(cum, (cum[a - 1] if a else 0) + budget, "right"))
             b = min(ng, max(b, a + 1))
             t0 = time.perf_counter()
@@ -604,6 +619,10 @@ class Engine(object):
                 r = work / dt
                 self.rate = r if self.rate is None else 0.5 * (self.rate + r)
             self.launches.append((b - a, work, dt))
+            if dt > MAX_LAUNCH_S:
+                raise RuntimeError("GPU kernel launch took %.2f s (limit %.2f s)" % (dt, MAX_LAUNCH_S))
+            if THROTTLE_PAUSE > 0.0:
+                time.sleep(THROTTLE_PAUSE * dt)
             a = b
             if report is not None:
                 report(int(gstart[b - 1] + gcount[b - 1]), n)
