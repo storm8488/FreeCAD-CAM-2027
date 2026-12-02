@@ -12,4 +12,6 @@ def asm_label(a):
 
 
 def preset_label(p):
-    return "%s (%s, %s)" % (p.name, tr(p.usage), tr(p.material) if p.material else "-")
+    """Nom traduit s'il est au catalogue (préréglages de démarrage, C006), sinon tel que l'utilisateur l'a tapé ; le
+    nom enregistré ne change pas."""
+    return "%s (%s, %s)" % (tr(p.name), tr(p.usage), tr(p.material) if p.material else "-")

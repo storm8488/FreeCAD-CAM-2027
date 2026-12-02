@@ -188,13 +188,18 @@ class AddOperationPage(Page):
         group = QtWidgets.QGroupBox(tr("4 axes"))
         grid = QtWidgets.QGridLayout(group)
         grid.setSpacing(4)
+        # C005 : sans ce texte, « Surfaçage » restait affiché en 2. Stratégie et les pictogrammes (cylindre et flèche)
+        # passaient pour des cadenas : chaque bouton ouvre sa propre fenêtre, les étapes 2 à 5 servent aux autres
+        self.four_axis_hint = opblocks.muted(tr("Each 4-axis button opens its own window (strategy, tool, settings): the steps below are for the 3-axis operations."))
+        grid.addWidget(self.four_axis_hint, 0, 0)
         for i, (key, label, icon) in enumerate(FOUR_AXIS):
             b = ElidedButton(tr(label))
+            b.setToolTip(tr("{op}: opens its window (strategy, tool, settings)", op=tr(label)))
             b.setIcon(theme.icon(icon))
             b.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
             b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
             b.clicked.connect(lambda _c=False, k=key: self._open_four_axis(k))
-            grid.addWidget(b, i, 0)  # une colonne : deux colonnes dépassaient la largeur du panneau
+            grid.addWidget(b, i + 1, 0)  # une colonne : deux colonnes dépassaient la largeur du panneau
             self.four_axis_buttons[key] = b
         b1.body_layout.addWidget(group)
         self.four_axis_group = group

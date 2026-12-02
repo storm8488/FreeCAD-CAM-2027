@@ -247,8 +247,10 @@ class Project(object):
     def import_model(self, path, label=None, matrix=None, keep_above_z=None, source_mesh=None):
         key = os.path.normcase(os.path.abspath(path))
         done = json.loads(getattr(self.info, "ImportedFiles", "") or "[]")
+        setup = jobsetup.read(self) if self.has_job else None
         res = importers.import_file(self.doc, path, label, matrix=matrix, keep_above_z=keep_above_z,
-                                    source_mesh=source_mesh)
+                                    source_mesh=source_mesh,
+                                    rotary=bool(setup and setup.get("project_type") == "rotary"))
         if res.kind == "vector":
             from . import templates
 

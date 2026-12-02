@@ -151,11 +151,12 @@ def _plain_binary_stl(path, facets):
         return len(records) == facets and not records["attribute"].any()
 
 
-def import_file(doc, path, label=None, matrix=None, keep_above_z=None, source_mesh=None):
+def import_file(doc, path, label=None, matrix=None, keep_above_z=None, source_mesh=None, rotary=False):
     """Importe ``path`` dans ``doc``. ``matrix`` (FreeCAD.Matrix) : placement du modèle dans le brut, appliqué
     aux maillages avant leur conversion et aux formes des solides ; ``keep_above_z`` : ce qui est sous ce plan
     est rejeté (voir ``modelplace``). ``source_mesh`` : STL déjà lu par la page de placement, jamais modifié ;
-    les autres formats gardent leur lecteur (plusieurs objets possibles, notamment en 3MF)."""
+    les autres formats gardent leur lecteur (plusieurs objets possibles, notamment en 3MF). ``rotary`` : projet
+    rotatif (message d'une surface 3D, voir ``meshes_to_solids``)."""
     if not os.path.isfile(path):
         raise FileNotFoundError(path)
     ext = os.path.splitext(path)[1].lower()
@@ -260,7 +261,7 @@ def import_file(doc, path, label=None, matrix=None, keep_above_z=None, source_me
         if keep_above_z is not None:
             objects, emptied = _drop_emptied(doc, objects, empty, keep_above_z, before)
     if kind == "mesh":
-        objects, mesh_warnings = meshes_to_solids(doc, objects)
+        objects, mesh_warnings = meshes_to_solids(doc, objects, rotary=rotary)
         if matrix is not None and keep_above_z is not None:
             from . import modelplace
 
@@ -344,10 +345,11 @@ def _place(doc, objects, matrix, keep_above_z, kind):
 MESH_SOLID_MAX_FACETS = 200000
 
 
-def meshes_to_solids(doc, objects):
+def meshes_to_solids(doc, objects, rotary=False):
     """Maillages fermés -> solides affinés (faces coplanaires fusionnées : les fonds de poche redeviennent des
     faces planes) ; le maillage d'origine est masqué. Maillage ouvert ou trop gros pour la conversion ->
-    **surface 3D** (faces du maillage, non cousues : rapide et exacte) : brut et finitions 3D seulement.
+    **surface 3D** (faces du maillage, non cousues : rapide et exacte) : brut et finitions 3D seulement, plus les
+    opérations 4 axes en projet rotatif (``rotary`` : le message le dit).
     Un maillage ne peut pas rester la pièce d'un job (son clone FreeCAD n'a pas de forme : le brut bouclait
     jusqu'au plantage, 2026-10-20). Retourne ``(objets, avertissements)``."""
     out, warnings = [], []
@@ -373,8 +375,12 @@ def meshes_to_solids(doc, objects):
                                 name=o.Label, why=why))
             out.append(o)
             continue
-        warnings.append(Msg("{name}: {why}, imported as a 3D surface: only 3D surface finishing (surface, waterline) can machine it",
-                            name=o.Label, why=why))
+        if rotary:  # C004 : l'ébauche et les finitions 4 axes usinent la surface
+            warnings.append(Msg("{name}: {why}, imported as a 3D surface: the 4-axis operations (roughing, finishing, rest machining) and 3D surface finishing can machine it",
+                                name=o.Label, why=why))
+        else:
+            warnings.append(Msg("{name}: {why}, imported as a 3D surface: only 3D surface finishing (surface, waterline) can machine it",
+                                name=o.Label, why=why))
         out.append(surface)
     return out, warnings
 

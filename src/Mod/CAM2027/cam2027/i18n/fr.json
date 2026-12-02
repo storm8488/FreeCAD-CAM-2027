@@ -707,7 +707,7 @@
   "A axis centre Y (mm)": "Centre de l'axe A, Y (mm)",
   "A axis centre Z (mm)": "Centre de l'axe A, Z (mm)",
   "The centre is the position of the rotation axis in the work coordinate system. Nothing is assumed: indexed operations are refused until the centre and the positive direction are filled in.": "Le centre est la position de l'axe de rotation dans le repère pièce. Rien n'est supposé : les opérations indexées sont refusées tant que le centre et le sens positif ne sont pas renseignés.",
-  "Round bar along X on the A axis (4th axis)": "Barreau rond d'axe X sur l'axe A (4e axe)",
+  "Round bar along X on the A axis (4th axis)": "Barreau rond, axe A (4e axe)",
   "Fill in the A axis centre in the machine profile first.": "Renseignez d'abord le centre de l'axe A dans le profil machine.",
   "(none: 3 axes)": "(aucun : 3 axes)",
   "Indexed 4th axis: the part is turned to this A angle, then machined in 3 axes. Select the faces or edges on the part as it is shown.": "4e axe indexé : la pièce est tournée à cet angle A puis usinée en 3 axes. Sélectionnez les faces ou arêtes sur la pièce telle qu'elle est affichée.",
@@ -2316,5 +2316,18 @@
   "{n} min": "{n} min",
   "{h} h {m} min": "{h} h {m} min",
   "{p} % done": "{p} % fait",
-  "{p} % done, about {t} left": "{p} % fait, environ {t} restantes"
+  "{p} % done, about {t} left": "{p} % fait, environ {t} restantes",
+  "Fraiz: no recovery copy before the computation: {n} faces of imported surfaces would freeze Fraiz while writing it; save the project yourself": "Fraiz : pas de copie de secours avant le calcul : écrire {n} faces de surfaces importées figerait Fraiz ; enregistrez le projet vous-même",
+  "Fraiz: recovery copy not written ({why})": "Fraiz : copie de secours non écrite ({why})",
+  "{name}: {why}, imported as a 3D surface: the 4-axis operations (roughing, finishing, rest machining) and 3D surface finishing can machine it": "{name} : {why}, importé comme surface 3D : les opérations 4 axes (ébauche, finition, reprise) et les finitions 3D peuvent l'usiner",
+  "Each 4-axis button opens its own window (strategy, tool, settings): the steps below are for the 3-axis operations.": "Chaque bouton 4 axes ouvre sa propre fenêtre (stratégie, outil, réglages) : les étapes ci-dessous servent aux opérations 3 axes.",
+  "{op}: opens its window (strategy, tool, settings)": "{op} : ouvre sa fenêtre (stratégie, outil, réglages)",
+  "Wood roughing": "Ébauche bois",
+  "Aluminium finishing": "Finition aluminium",
+  "Plastic general": "Plastique, usage général",
+  "Wood finishing": "Finition bois",
+  "Plywood through-cut": "Découpe traversante contreplaqué",
+  "Wood V-carve": "V-carving bois",
+  "Wood drilling": "Perçage bois",
+  "Aluminium threading": "Filetage aluminium"
 }

@@ -716,7 +716,7 @@ class ToolLibraryPanel(QtWidgets.QWidget):
     def load_presets(self, tool):
         self.preset_list.clear()
         for p in tool.presets:
-            self.preset_list.addItem("%s (%s)" % (p.name, tr(p.usage)))
+            self.preset_list.addItem("%s (%s)" % (tr(p.name), tr(p.usage)))
         if tool.presets:
             self.preset_list.setCurrentRow(0)
         else:
