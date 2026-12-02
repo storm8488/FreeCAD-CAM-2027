@@ -1024,7 +1024,7 @@ class Simulate(_Base):
         return rotarysim.open_simulation(proj)
 
 
-class RotarySimulation(_Base):
+class RotarySimulation(_RotaryOnly):
     atelier = "cmd-simulate"
     text = "4-axis simulation"
     tooltip = "Animated simulation on round stock: the stock turns with A while the tool follows the program and removes the material"
