@@ -133,6 +133,13 @@ def read(proj):
     return None
 
 
+def is_rotary(proj):
+    """Vrai si le type de projet choisi dans PRÉPARER est « Rotatif (axe A) » (C025, C064, C066) : une machine à axe
+    A ne rend pas rotatif un projet simple face ou recto-verso."""
+    setup = read(proj) if proj.has_job else None
+    return bool(setup and setup.get("project_type") == "rotary")
+
+
 def write(proj, setup):
     s = normalized(setup)
     if SETUP_PROP not in proj.info.PropertiesList:

@@ -621,14 +621,14 @@ class Navigator(QtWidgets.QWidget):
             fixture_bits = []
             if n_clamps:
                 fixture_bits.append("%d %s" % (n_clamps, tr("clamps")))
-            from ..project import keepout, twosided
+            from ..project import jobsetup, keepout, twosided
 
             zones = keepout.zones(proj.doc)
             if zones:
                 fixture_bits.append("%d %s" % (len(zones), tr("keep-out zones")))
             if twosided.is_two_sided(proj):
                 fixture_bits.append(tr("two-sided"))
-            if proj.machine.rotary.present:
+            if proj.machine.rotary.present and jobsetup.is_rotary(proj):  # C064 : pas en simple face
                 fixture_bits.append(tr("A axis"))
             self.rows["fixture"].set_state(None, ", ".join(fixture_bits) if fixture_bits else tr("none (optional)"))
         else:
