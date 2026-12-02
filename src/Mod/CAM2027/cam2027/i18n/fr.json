@@ -2329,5 +2329,9 @@
   "Plywood through-cut": "Découpe traversante contreplaqué",
   "Wood V-carve": "V-carving bois",
   "Wood drilling": "Perçage bois",
-  "Aluminium threading": "Filetage aluminium"
+  "Aluminium threading": "Filetage aluminium",
+  "choose the output file of the G-code": "choisissez le fichier de sortie du G-code",
+  "invalid output file: {path} (a Windows path cannot contain : < > | ? * after the drive letter)": "fichier de sortie invalide : {path} (un chemin Windows ne peut pas contenir : < > | ? * après la lettre du lecteur ; deux chemins collés ?)",
+  "the output file is a folder: {path} (add a file name)": "le fichier de sortie est un dossier : {path} (ajoutez un nom de fichier)",
+  "the folder of the output file does not exist: {folder}": "le dossier du fichier de sortie n'existe pas : {folder}"
 }

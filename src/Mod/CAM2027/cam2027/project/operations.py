@@ -340,6 +340,13 @@ def auto_geometry(kind, models):
     return out
 
 
+def whole_part_means_auto(kind, base):
+    """True si ``base`` ne contient que des pièces entières (aucun sous-élément) pour une stratégie qui n'usine
+    que des faces : comme sans sélection, la géométrie automatique s'applique. La poche 2D sur la pièce
+    sélectionnée entière échouait (« choisir les faces à évider », profondeur finale restée à 0 : Astra C026, C028)."""
+    return kind in ("millface", "offsetpocket") and bool(base) and all(not subs for _o, subs in base)
+
+
 def floor_groups(base, tol=1e-3):
     """Fonds de poche de ``base`` regroupés par hauteur, du plus haut au plus bas : ``[(z, base)]`` ; None si
     ``base`` contient autre chose que des faces planes horizontales. FreeCAD usine des fonds sélectionnés
