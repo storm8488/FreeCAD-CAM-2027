@@ -774,12 +774,13 @@ class RadialStock(object):
 
     # -- mouvements ---------------------------------------------------------------------------------------------
 
-    def sweep_states(self, states, profile, tolerance=0.02, resume=False):
+    def sweep_states(self, states, profile, tolerance=0.02, resume=False, on_done=None):
         """Balaye une suite d'états machine ``(rapide, (X, dy, h, φ))`` (le premier fixe la position), interpolés
         linéairement comme la machine (X, Y, Z, A ensemble), par pas de la moitié d'une cellule. Retourne le nombre
         de rapides dans la matière (comptés aussi dans ``rapid_hits`` ; ceux qui n'enlèvent de la matière que sous
         la surface : dans ``buried_hits``, pas dans le retour). ``resume`` : le premier état est la fin d'un
-        balayage précédent, déjà coupé (suite par tranches : le recouper abaisserait des cellules en plus)."""
+        balayage précédent, déjà coupé (suite par tranches : le recouper abaisserait des cellules en plus).
+        ``on_done(n)`` : appelé après chaque tranche avec le nombre d'états balayés (avancement, C136 b)."""
         np = _np()
         states = list(states)
         if not states:
@@ -829,6 +830,8 @@ class RadialStock(object):
                 bur[fresh] = True
                 self.buried_hits += len(fresh)
 
+            if on_done is not None:  # mouvements finis avant cette tranche
+                on_done(int(seg[0]))
             win = self._windows(P[:, 0], P[:, 1], P[:, 2], P[:, 3], profile)
             if win is None:
                 continue
@@ -844,6 +847,8 @@ class RadialStock(object):
                     self._parallel(win, wave, profile)
                 pe, cell, sb, smin, sp, pen, spi, peni = (np.concatenate([g[i] for g in got]) for i in range(8))
                 self._apply(pe, cell, sb, smin, sp, pen, spi, peni, rapid[seg], tolerance, record, buried)
+        if on_done is not None:
+            on_done(len(states))
         return self.rapid_hits - hits0
 
     def _parallel(self, win, wave, profile):
@@ -1551,28 +1556,20 @@ def rest_map(project, op, resolution=None, tolerance=0.02):
 def material_check(project, resolution=None, tolerance=0.02):
     """Contrôle matière d'un projet sur brut rond (accroche de ``Project.material_check``) : même rapport que le
     contrôle 3 axes (``rotary`` = True, positions d'entaille en X, Y, Z du repère pièce)."""
+    from . import progress
+
     np = _np()
     resolution = resolution or sim.DEFAULT_RESOLUTION
     stock, (cy, cz), sign = rotary_stock(project, resolution)
-    shapes = [o.Shape for o in project.job.Model.Group if getattr(o, "Shape", None) is not None]
-    part, floor, inner = stock.part_intervals(shapes, (cy, cz))  # pièce avant le balayage
-    stock.set_part(part, floor, inner)
-    simulated, skipped, approximations, entry_events = [], [], [], []
-
-    def check_entry(obj, asm, tool, holder, states, numbers):
-        entry_events.extend(first_approach_collisions(project, stock, (cy, cz), obj, asm, tool, holder, states, numbers))
-
-    for label, profile, states, _index in operation_states(project, (cy, cz), sign, skipped, approximations,
-                                                          index=True, approach_check=check_entry):
-        if profile is not None:
-            stock.sweep_states(states, profile, tolerance)
-            simulated.append(label)
-    # entaille perpendiculaire à la pièce (triangles exacts) là où la mesure le long du rayon dépasse la tolérance
-    report = stock.compare(part, tolerance, triangles=sim._triangles(shapes, 0.005) + ((cy, cz),))
+    try:
+        report = _check_swept(project, stock, cy, cz, sign, tolerance, progress)
+    finally:
+        progress.end()  # rien de ce contrôle ne reste affiché après lui
     for key in ("gouge_at", "leftover_at", "hidden_leftover_at"):  # (X, θ, rayon) -> point du repère pièce
         if report[key]:
             x, t, r = report[key]
             report[key] = (x, cy + r * math.sin(t), cz + r * math.cos(t))
+    simulated, skipped, approximations, entry_events = report.pop("_lists")
     checked = bool(simulated)
     rapid_hits = stock.rapid_hits + stock.buried_hits
     rapid_status = "collision" if rapid_hits else ("ok" if checked else "not_checked")
@@ -1587,8 +1584,61 @@ def material_check(project, resolution=None, tolerance=0.02):
                   rapid_hit_at=stock.rapid_hit_at or stock.buried_hit_at, simulated=simulated, skipped=skipped,
                   approximations=approximations, resolution=resolution, tolerance=tolerance, cells=stock.cells,
                   rotary=True, center=(cy, cz))
-    report["part_radius_ok"] = bool(np.isfinite(part).any())
+    report["part_radius_ok"] = bool(np.isfinite(report.pop("_part")).any())
     project.last_zmap = None
     project.last_rotary = stock
     project._store_check(report)
+    return report
+
+
+def _moves_count(project):
+    """Commandes des parcours actifs du job (lues dans le cache des statistiques des parcours) : travail prévu du
+    balayage du contrôle matière ; 0 si inconnu."""
+    from . import dressups as dressupmod
+    from . import operations as opsmod
+
+    total = 0
+    for obj in project.operations():
+        if getattr(dressupmod.base_operation(obj), "Active", True) is False:
+            continue
+        try:
+            total += int(opsmod.op_path_stats(obj).get("commands") or 0)
+        except Exception:
+            pass
+    return total
+
+
+def _check_swept(project, stock, cy, cz, sign, tolerance, progress):
+    """Pièce, balayage des opérations et comparaison du contrôle matière 4 axes, avec l'avancement publié
+    (``progress``) : étapes sans unités nommées (carte de la pièce, comparaison), balayage en mouvements faits sur
+    le total des parcours. Avant, rien n'était publié et la barre de la fenêtre restait en attente (C136 b)."""
+    progress.begin("", _moves_count(project))
+    progress.phase("Mapping the part around the A axis", busy=True)
+    shapes = [o.Shape for o in project.job.Model.Group if getattr(o, "Shape", None) is not None]
+    part, floor, inner = stock.part_intervals(shapes, (cy, cz))  # pièce avant le balayage
+    stock.set_part(part, floor, inner)
+    simulated, skipped, approximations, entry_events = [], [], [], []
+
+    def check_entry(obj, asm, tool, holder, states, numbers):
+        entry_events.extend(first_approach_collisions(project, stock, (cy, cz), obj, asm, tool, holder, states, numbers))
+
+    base = 0
+    progress.phase("Material removal")
+    for label, profile, states, _index in operation_states(project, (cy, cz), sign, skipped, approximations,
+                                                          index=True, approach_check=check_entry):
+        progress.ensure_work(len(states))
+
+        def done(n, base=base):
+            progress.advance(base + n)
+
+        if profile is not None:
+            stock.sweep_states(states, profile, tolerance, on_done=done)
+            simulated.append(label)
+        base += len(states)
+        progress.advance(base)
+    progress.phase("Comparing the stock left with the part", busy=True)
+    # entaille perpendiculaire à la pièce (triangles exacts) là où la mesure le long du rayon dépasse la tolérance
+    report = stock.compare(part, tolerance, triangles=sim._triangles(shapes, 0.005) + ((cy, cz),))
+    report["_lists"] = (simulated, skipped, approximations, entry_events)
+    report["_part"] = part
     return report

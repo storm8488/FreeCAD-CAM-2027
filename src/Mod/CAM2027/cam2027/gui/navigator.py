@@ -153,6 +153,31 @@ class _ElidedToolButton(QtWidgets.QToolButton):
             self.setText(text)
 
 
+#: longueur gardée de l'avertissement dans la ligne de « Problèmes à consulter » (texte entier dans l'infobulle)
+PROBLEM_WARNING_CHARS = 140
+
+
+def warning_problem_text(label, rec):
+    """Ligne « Problèmes à consulter » d'une opération calculée avec avertissements : ``(texte, détail)``. Le texte
+    donne le premier avertissement (coupé) et le nombre des autres ; le détail (infobulle) les donne tous. Avant,
+    la ligne ne disait que « calculée avec avertissements » (C136 a, retour de test du 02/12)."""
+    from ..tools.bridge import OBSOLETE_WARNINGS
+
+    rec = rec or {}
+    warnings = [w for w in rec.get("warnings") or [] if w not in OBSOLETE_WARNINGS]
+    if rec.get("ignored_params"):
+        warnings.append(tr("Ignored parameters: {p}", p=", ".join(str(p) for p in rec["ignored_params"])))
+    if not warnings:
+        return tr("{op}: computed with warnings", op=label), ""
+    first = warnings[0]
+    if len(first) > PROBLEM_WARNING_CHARS:
+        first = first[:PROBLEM_WARNING_CHARS - 1].rstrip() + "…"
+    text = tr("{op}: {warning}", op=label, warning=first)
+    if len(warnings) > 1:
+        text = tr("{line} (+{n} more)", line=text, n=len(warnings) - 1)
+    return text, "\n".join("- " + w for w in warnings)
+
+
 def tool_column_text(number, diameter, tool=None):
     """Colonne Outil : « T1 Ø6 », ou « T5 V60° » pour un outil à pointe en V (Astra C102 : la fraise en V 60° d'une
     gravure se lisait « Ø12.7 », le diamètre de son corps, prise pour une fraise trop grosse)."""
@@ -653,6 +678,7 @@ class Navigator(QtWidgets.QWidget):
         reg = proj.registry if proj.has_job else {}
         bad = pending = total_seconds = 0
         states = []
+        warned = {}  # libellé -> registre : texte des avertissements dans « Problèmes à consulter » (C136 a)
         for op in ops:
             # [T4] parcours lu une fois par ligne : copier ``op.Path`` et calculer l'empreinte du cache coûtent
             # 0,24 s sur 270 000 commandes, et le résumé puis l'état le faisaient chacun
@@ -678,6 +704,7 @@ class Navigator(QtWidgets.QWidget):
                     wrapmod.is_stale(proj, rec) or rotarymod.is_stale4(proj, rec)):
                 op_state = "stale"  # dessin, brut, axe A ou ébauche changés (``Project.operation_state``)
             states.append((op.Label, op_state))
+            warned[op.Label] = rec
             valid = op_state not in ("failed",)
             if not valid:
                 bad += 1
@@ -782,7 +809,8 @@ class Navigator(QtWidgets.QWidget):
             elif st in ("todo", "stale"):
                 self._add_problem("warning", tr("{op}: to recompute", op=label), ("op", label))
             elif st == "warning":
-                self._add_problem("info", tr("{op}: computed with warnings", op=label), ("op", label))
+                text, detail = warning_problem_text(label, warned.get(label))
+                self._add_problem("info", text, ("op", label), detail)
         if proj.has_job and ops and last is not None and fresh and (last["events"] or last["gouge_max"] > last["tolerance"]):
             self._add_problem("error", tr("Material check: gouges or collisions found"), ("check", None))
         if proj.has_job and ops and (last is None or not fresh):
@@ -832,12 +860,13 @@ class Navigator(QtWidgets.QWidget):
         finally:
             self._updating = False
 
-    def _add_problem(self, level, text, target):
+    def _add_problem(self, level, text, target, detail=None):
         symbol = {"error": "✕", "warning": "△", "info": "•"}[level]
         item = QtWidgets.QListWidgetItem("%s %s" % (symbol, text))
         item.setForeground(QtGui.QBrush(QtGui.QColor(theme.status_color(level))))
         item.setData(QtCore.Qt.UserRole, target)
-        item.setToolTip({"error": tr("Blocking"), "warning": tr("Warning"), "info": tr("Information")}[level] + " - " + tr("click to open the related setting"))
+        tip = {"error": tr("Blocking"), "warning": tr("Warning"), "info": tr("Information")}[level] + " - " + tr("click to open the related setting")
+        item.setToolTip(detail + "\n\n" + tip if detail else tip)
         self.problems.addItem(item)
 
     def _refresh_next(self, proj, ops, states):
