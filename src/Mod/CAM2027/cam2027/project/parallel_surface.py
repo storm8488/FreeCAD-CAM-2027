@@ -61,11 +61,16 @@ def _batch_path(folder, k):
     return os.path.join(folder, "b%06d.bin" % k)
 
 
-def surface(mesh, tolerance):
+#: [P2] ``surface`` accepte ``keep`` (fichiers des blocs gardés : cache des surfaces rouvertes, ``importers``)
+KEEPS_BATCHES = True
+
+
+def surface(mesh, tolerance, keep=None):
     """``Part.Compound`` des blocs de faces de ``mesh`` (``Mesh.Mesh``), comme
     ``importers._surface_from_topology(*mesh.Topology, tolerance)``, construit dans des processus ; None si le
     maillage est petit ou si le calcul parallèle est indisponible (à faire en série) ; ``WorkerFailure`` si un
-    processus échoue (rien à refaire en série ici)."""
+    processus échoue (rien à refaire en série ici). [P2] ``keep`` : dossier existant où les processus écrivent
+    les fichiers des blocs (``b000000.bin``...), laissés en place : rien de plus à écrire pour l'interface."""
     from . import importers, workers
 
     if os.environ.get(ENV_SWITCH) == "0":
@@ -94,7 +99,7 @@ def surface(mesh, tolerance):
         for w, share in enumerate(s for s in shares if s):
             task = os.path.join(tmp, "task%d.json" % w)
             with open(task, "w", encoding="utf-8") as fp:
-                json.dump({"root": root, "mesh": source, "tolerance": tolerance, "chunk": chunk, "dir": tmp,
+                json.dump({"root": root, "mesh": source, "tolerance": tolerance, "chunk": chunk, "dir": keep or tmp,
                            "batches": [[k, batches[k][0], batches[k][1]] for k in share]}, fp)
             procs.append(workers.start(_command(task), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         parts = [None] * len(batches)
@@ -102,7 +107,7 @@ def surface(mesh, tolerance):
         last = time.time()
         while left:
             for k in sorted(left):
-                path = _batch_path(tmp, k)
+                path = _batch_path(keep or tmp, k)
                 if not os.path.isfile(path):
                     continue
                 shape = Part.Shape()
@@ -114,7 +119,8 @@ def surface(mesh, tolerance):
                 parts[k] = kids
                 left.discard(k)
                 last = time.time()
-                os.remove(path)
+                if keep is None:
+                    os.remove(path)
                 _keep_gui_alive()
             if not left:
                 break
@@ -122,7 +128,7 @@ def surface(mesh, tolerance):
             if dead:  # un processus arrêté, tué ou planté : inutile d'attendre les autres
                 raise WorkerFailure("a worker process stopped with exit code %d" % dead[0])
             if all(p.poll() is not None for p in procs):
-                if not any(os.path.isfile(_batch_path(tmp, k)) for k in left):
+                if not any(os.path.isfile(_batch_path(keep or tmp, k)) for k in left):
                     raise WorkerFailure("the worker processes ended without building %d face blocks" % len(left))
                 continue
             if time.time() - last > STALL_S:
