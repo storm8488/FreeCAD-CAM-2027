@@ -1231,6 +1231,9 @@ class GuiTicker(object):
         cls._thread = threading.Thread(target=cls._run, args=(cls._halt, signum), name="CAM2027-gui-ticker",
                                        daemon=True)
         cls._thread.start()
+        from . import recovery
+
+        recovery.suspend_autosave()  # [FZ9] pas d'enregistrement automatique de FreeCAD pendant le calcul
         return self
 
     def __exit__(self, *_exc):
@@ -1256,6 +1259,9 @@ class GuiTicker(object):
         cls._thread.join(2.0)
         cls._thread = None
         cls._stop = False
+        from . import recovery
+
+        recovery.resume_autosave()
         try:
             signal.signal(cls._signum, cls._old if cls._old is not None else signal.SIG_DFL)
         except (ValueError, OSError, TypeError):

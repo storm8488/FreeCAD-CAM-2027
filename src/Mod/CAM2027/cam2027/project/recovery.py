@@ -135,6 +135,80 @@ def install_fast_save():
     return _fast_save
 
 
+#: [FZ9] pause de la récupération automatique de FreeCAD pendant un calcul : filtre posé et objet filtré
+_PAUSE = {"filter": None, "target": None}
+
+
+def _autosaver():
+    """L'objet Qt ``Gui::AutoSaver`` de FreeCAD (enfant de l'application Qt), ou None (pas d'interface)."""
+    import sys
+
+    if "PySide" not in sys.modules:  # pas d'interface ; pas d'import de Qt (~1 s) au début d'un calcul
+        return None
+    from PySide import QtCore
+
+    app = QtCore.QCoreApplication.instance()
+    if app is None:
+        return None
+    for obj in app.children():
+        if obj.metaObject().className() == "Gui::AutoSaver":
+            return obj
+    return None
+
+
+def _blocker():
+    from PySide import QtCore
+
+    class _TimerBlocker(QtCore.QObject):
+        """Avale les tops d'horloge de l'``AutoSaver`` (ses enregistrements), rien d'autre."""
+
+        blocked = 0
+
+        def eventFilter(self, _obj, event):
+            if event.type() == QtCore.QEvent.Timer:
+                self.blocked += 1
+                return True
+            return False
+
+    return _TimerBlocker()
+
+
+def suspend_autosave():
+    """[FZ9] Pendant un calcul lancé de l'interface (``GuiTicker``), la récupération automatique de FreeCAD (toutes
+    les 15 min, enregistrement du document entier d'un bloc dans le fil de l'interface, appelé depuis le rendu de
+    main du calcul) n'enregistre rien : figurine 4 axes, 3,5 s puis jusqu'à 22 s de gel toutes les 15 min (Astra
+    C045). La copie de secours écrite avant le calcul (F1) couvre ce temps. Les préférences de l'utilisateur ne
+    sont pas touchées (récupération désactivée : rien à suspendre) ; l'horloge de FreeCAD continue, ses tops sont
+    seulement ignorés jusqu'à ``resume_autosave``. Vrai si suspendue."""
+    if _PAUSE["filter"] is not None:
+        return True
+    try:
+        target = _autosaver()
+        if target is None:
+            return False
+        blocker = _blocker()
+        target.installEventFilter(blocker)
+    except Exception:  # noqa: BLE001 - pas de PySide, pas d'interface : rien à suspendre
+        return False
+    _PAUSE.update(filter=blocker, target=target)
+    return True
+
+
+def resume_autosave():
+    """Fin de ``suspend_autosave`` : retourne le nombre d'enregistrements automatiques évités."""
+    blocker, target = _PAUSE["filter"], _PAUSE["target"]
+    _PAUSE.update(filter=None, target=None)
+    if blocker is None:
+        return 0
+    try:
+        target.removeEventFilter(blocker)
+    except Exception:  # noqa: BLE001 - application Qt en cours de fermeture
+        pass
+    if blocker.blocked:
+        FreeCAD.Console.PrintLog("Fraiz: %d auto-recovery save(s) skipped during the computation\n" % blocker.blocked)
+    return blocker.blocked
+
+
 def surface_faces(doc):
     """Faces **enregistrées** des surfaces importées d'un maillage (``importers.is_mesh_surface``) du document : ce
     qui rend sa copie lente (comptées par leur maillage source, sans parcourir les formes). Une surface allégée
