@@ -204,8 +204,7 @@ class AddOperationPage(Page):
         """Vrai si le type de projet choisi dans PRÉPARER est « Rotatif (axe A) » (C025, décision du 2 décembre 09:10)."""
         from ..project import jobsetup
 
-        setup = jobsetup.read(self.proj) if self.proj.has_job else None
-        return bool(setup and setup.get("project_type") == "rotary")
+        return jobsetup.is_rotary(self.proj)
 
     def _build_four_axis(self, b1):
         """Groupe « 4 axes » quand le job a un axe A (en premier dans un projet rotatif, sinon après les familles) : chaque bouton ouvre le dialogue de l'opération."""

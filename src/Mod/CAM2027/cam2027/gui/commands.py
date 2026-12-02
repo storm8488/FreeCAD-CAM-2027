@@ -464,7 +464,36 @@ class AddOperation(_Base):
         addop.open_page(proj)
 
 
-class WrapEngrave(_Base):
+def _flat_project_with_job():
+    """Document actif : projet Fraiz avec un brut, simple face ou recto-verso (C066). Lu sur l'objet d'information
+    du document sans ouvrir le projet (``IsActive`` est appelé souvent)."""
+    import types
+
+    from ..project import docobjects
+
+    doc = FreeCAD.ActiveDocument
+    info = docobjects.find_info(doc) if doc is not None else None
+    if info is None or getattr(info, "Job", None) is None:
+        return False
+    try:
+        return not jobsetup.is_rotary(types.SimpleNamespace(info=info, has_job=True, job=info.Job))
+    except Exception:
+        return False
+
+
+class _RotaryOnly(_Base):
+    """Commande 4 axes : grisée dans un projet simple face ou recto-verso (C066), la raison dans l'infobulle."""
+
+    def GetResources(self):
+        res = super(_RotaryOnly, self).GetResources()
+        res["ToolTip"] = res["ToolTip"] + "\n" + tr("Reserved for rotary projects (A axis): Prepare > Stock and origin > Set..., project type Rotary (A axis).")
+        return res
+
+    def IsActive(self):
+        return not _flat_project_with_job()
+
+
+class WrapEngrave(_RotaryOnly):
     atelier = "cmd-wrap-engrave"
     text = "Wrapped engraving (A axis)"
     tooltip = "Engrave an unrolled drawing around the round stock: X, Z and A move together (continuous 4th axis, G93)"
@@ -480,7 +509,7 @@ class WrapEngrave(_Base):
         open_wrap_dialog(proj)
 
 
-class RotaryMachining(_Base):
+class RotaryMachining(_RotaryOnly):
     atelier = "cmd-rotary"
     text = "Rotary machining (A axis)"
     tooltip = "Wrapped contour or pocket of an unrolled drawing, rotary 3D finishing, or 4-axis roughing and finishing of the part (X, Y, Z and A move together): continuous 4th axis, G93"

@@ -2017,6 +2017,7 @@
   "Single sided": "Simple face",
   "Two-sided": "Double face",
   "Rotary (A axis)": "Rotatif (axe A)",
+  "Reserved for rotary projects (A axis): Prepare > Stock and origin > Set..., project type Rotary (A axis).": "Réservé aux projets rotatifs (axe A) : Préparer > Brut et repère > Régler…, type de projet Rotatif (axe A).",
   "Job size": "Taille du travail",
   "Box of given size": "Boîte de dimensions données",
   "Stock shape": "Forme du brut",
