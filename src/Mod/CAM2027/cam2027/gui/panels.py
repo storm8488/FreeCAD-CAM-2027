@@ -439,7 +439,7 @@ class ToolLibraryPanel(QtWidgets.QWidget):
             for t, extra in members:
                 number = self._number(t, extra)
                 g = t.geometry
-                cells = (t.name, "T%d" % number if number else "", "%.4g" % g.diameter,
+                cells = (tr(t.name), "T%d" % number if number else "", "%.4g" % g.diameter,
                          "%.4g" % g.flute_length if g.flute_length else "", str(t.flute_count), t.material or "",
                          "★" if t.favorite else "")
                 item = QtWidgets.QTreeWidgetItem(list(cells))
@@ -1223,7 +1223,7 @@ class ToolLibraryWindow(QtWidgets.QDialog):
             self.chosen_label.setText(tr("(select a tool in the list)"))
         else:
             number = self.panel._number(tool, tool.id not in self.panel.lib.tools)
-            self.chosen_label.setText("<b>%s</b><br>%s" % (tool.name, tool_summary(tool, number)))
+            self.chosen_label.setText("<b>%s</b><br>%s" % (tr(tool.name), tool_summary(tool, number)))
             for p in tool.presets:
                 self.preset_combo.addItem(preset_label(p), p.id)
             idx = self.preset_combo.findData(keep)

@@ -125,7 +125,7 @@ class ToolPreview(QtWidgets.QWidget):
                              "%s %.3g" % (tr("Stickout"), self.stickout))
             painter.drawLine(QtCore.QPointF(x_dim3 - 4, so_top), QtCore.QPointF(cx + max_d * scale / 2, so_top))
         painter.setPen(text_pen)
-        label = "%s - %s - z=%d" % (self.tool.name, tr(self.tool.type_label()), self.tool.flute_count)
+        label = "%s - %s - z=%d" % (tr(self.tool.name), tr(self.tool.type_label()), self.tool.flute_count)
         painter.drawText(QtCore.QRectF(6, 4, self.width() - 12, 16), QtCore.Qt.AlignLeft, label)
         if g.tip_included_angle_deg is not None and self.tool.tool_type in ("vbit", "engrave", "chamfer", "drill", "dovetail"):
             painter.drawText(QtCore.QRectF(6, 20, self.width() - 12, 16), QtCore.Qt.AlignLeft,
