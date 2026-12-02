@@ -377,6 +377,31 @@ def _index_view(proj, k, index_deg):
     return _IndexView(proj, k, index_deg)
 
 
+#: profondeur par défaut (mm sous le dessin) d'un contour / d'une gravure sur un dessin 2D posé sur un brut épais
+DRAWING_DEPTH = 1.0
+_DRAWING_DEPTH_KINDS = ("contour2027", "profile", "pocket2d", "engrave")
+
+
+def drawing_depth_params(proj, kind, base, params=None):
+    """C036 : une opération sur un dessin 2D seul (SVG, DXF) ne descend pas jusqu'au fond du brut (-12 mm hérités du
+    brut) : profondeur finale peu profonde, à régler. Rien pour un panneau sous le dessin (découpe à travers),
+    une pièce 3D, ou une profondeur déjà donnée."""
+    if kind not in _DRAWING_DEPTH_KINDS or "FinalDepth" in (params or {}) or not base:
+        return {}
+    from ..project import jobsetup
+
+    if (jobsetup.read(proj) or {}).get("kind") == "sheet":
+        return {}
+    zmin = None
+    for obj, _subs in base:
+        shape = getattr(obj, "Shape", None)
+        if shape is None or shape.isNull() or shape.Solids or shape.Shells:
+            return {}
+        z = shape.BoundBox.ZMin
+        zmin = z if zmin is None else min(zmin, z)
+    return {"FinalDepth": zmin - DRAWING_DEPTH}
+
+
 def create_operation(proj, k, label, asm_id, preset_id, base, index_deg=None):
     """Crée l'opération (géométrie automatique, une par fond de poche), calcule, ouvre l'éditeur ; retourne True
     si une page d'édition a été ouverte ou un message donné (la page de création peut se fermer)."""
@@ -391,6 +416,7 @@ def create_operation(proj, k, label, asm_id, preset_id, base, index_deg=None):
     if k == "millface" and base and all(not subs for _o, subs in base):
         base = []  # pièce sélectionnée en entier : comme sans sélection (faces du dessus, sinon dessus du brut)
     explicit = bool(base)
+    params.update(drawing_depth_params(proj, k, base, params))
     turned = _index_view(proj, k, index_deg)
     if not base:
         models = list(proj.job.Model.Group)  # toute la pièce : chaque objet du modèle, pas seulement le premier
