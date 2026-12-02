@@ -242,20 +242,21 @@ class RotaryDialog(QtWidgets.QDialog):
         ok = True
         try:
             radius = wrapmod.radius_of_stock(self.proj.job)
+            d = "%g" % round(2.0 * radius, 2)  # brut rond donné au diamètre, comme partout (nuit 6 F4)
             if kind == "rotary3d":
-                text = tr("Round stock R {r} mm. Lines along the A axis follow the part (OpenCamLib), the tool pointing at the axis; X, Z and A move together in inverse-time feed (G93).",  # noqa: E501
-                          r="%.2f" % radius)
+                text = tr("Round stock Ø{d} mm. Lines along the A axis follow the part (OpenCamLib), the tool pointing at the axis; X, Z and A move together in inverse-time feed (G93).",  # noqa: E501
+                          d=d)
             elif kind == "rotary4_rough":
-                text = tr("Round stock R {r} mm. Radial levels around the part, bounded by the material left (OpenCamLib); X, Z and A move together in inverse-time feed (G93). The tool shank and holder, the chuck and the tailstock are checked.",  # noqa: E501
-                          r="%.2f" % radius)
+                text = tr("Round stock Ø{d} mm. Radial levels around the part, bounded by the material left (OpenCamLib); X, Z and A move together in inverse-time feed (G93). The tool shank and holder, the chuck and the tailstock are checked.",  # noqa: E501
+                          d=d)
             elif kind == "rotary4_finish":
-                text = tr("Round stock R {r} mm. Radial pass, then the tilted rest pass where X, Y, Z and A move together (G93). Starting from the roughing, the tool only cuts the material it left.",  # noqa: E501
-                          r="%.2f" % radius)
+                text = tr("Round stock Ø{d} mm. Radial pass, then the tilted rest pass where X, Y, Z and A move together (G93). Starting from the roughing, the tool only cuts the material it left.",  # noqa: E501
+                          d=d)
             elif kind == "rotary4_rest":
-                text = tr(rotary.REST4_INFO, r="%.2f" % radius)
+                text = tr(rotary.REST4_INFO, d=d)
             else:
-                text = tr("Round stock R {r} mm. Draw unrolled: X along the A axis, Y = arc length from 0 to {c} mm (A 0 to 360 deg). The tool radius is compensated at the radius of each depth.",  # noqa: E501
-                          r="%.2f" % radius, c="%.2f" % (2 * math.pi * radius))
+                text = tr("Round stock Ø{d} mm. Draw unrolled: X along the A axis, Y = arc length from 0 to {c} mm (A 0 to 360 deg). The tool radius is compensated at the radius of each depth.",  # noqa: E501
+                          d=d, c="%.2f" % (2 * math.pi * radius))
                 ok = self.drawing.count() > 0
         except ValueError as exc:
             text, ok = tr_msg(exc), False

@@ -376,6 +376,15 @@ def round_stock_bounds(cyl):
     return out
 
 
+def stock_size_text(stock_obj, bounds, fmt):
+    """Cotes du brut à afficher : « Ø diamètre × longueur » pour un brut rond (sa boîte englobante « 300 × 50 × 50 »
+    se lisait comme un pavé, nuit 6 F4), « longueur × largeur × hauteur » de ``bounds`` sinon ; ``fmt`` : nombre."""
+    cyl = round_stock(stock_obj)
+    if cyl is not None:
+        return "Ø%s × %s" % (fmt(2.0 * cyl["radius"]), fmt(cyl["length"]))
+    return "%s × %s × %s" % (fmt(bounds["length"]), fmt(bounds["width"]), fmt(bounds["height"]))
+
+
 def _radial(points, cyl):
     """Distances des points (liste de FreeCAD.Vector) à l'axe du cylindre (numpy)."""
     import numpy

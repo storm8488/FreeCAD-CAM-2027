@@ -1396,7 +1396,7 @@ REST4_NOTHING = ("4-axis rest machining: the previous operations leave no excess
 REST4_NO_PREVIOUS = ("4-axis rest machining {op}: no previous operation in the program, nothing to take the excess "
                      "stock from: place it after the roughing or finishing")
 #: dialogue : texte d'information et aide du champ de la surépaisseur minimale
-REST4_INFO = ("Round stock R {r} mm. The material check of the previous operations of the program locates the "
+REST4_INFO = ("Round stock Ø{d} mm. The material check of the previous operations of the program locates the "
               "excess stock left on the part; this finer tool only cuts there (radial pass, tilted rest pass "
               "optional), X, Z and A together (G93).")
 REST4_EXCESS_TIP = ("Only the zones where the previous operations leave more stock than this on the part are "

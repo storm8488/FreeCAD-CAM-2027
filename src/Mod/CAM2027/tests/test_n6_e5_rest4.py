@@ -255,7 +255,7 @@ class TestRestDialog(unittest.TestCase):
         p = dlg.params()
         self.assertEqual(p["excess_min"], 0.3)
         self.assertNotIn("from_rough", p)
-        self.assertIn("Round stock R", dlg.info.text())
+        self.assertIn("Round stock Ø50 mm", dlg.info.text())
 
 
 class TestRestTranslations(unittest.TestCase):

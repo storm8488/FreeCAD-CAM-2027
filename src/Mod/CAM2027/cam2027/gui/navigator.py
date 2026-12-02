@@ -796,8 +796,10 @@ class Navigator(QtWidgets.QWidget):
         # résumé compact (tous les espaces)
         bits = []
         if proj.has_job:
-            sb = proj.stock_bounds()
-            bits.append('<a href="stock">%s</a> %.0f × %.0f × %.0f' % (tr("Stock"), sb["length"], sb["width"], sb["height"]))
+            from ..project import modelplace
+
+            size = modelplace.stock_size_text(proj.job.Stock, proj.stock_bounds(), lambda v: "%g" % round(v, 1))
+            bits.append('<a href="stock">%s</a> %s' % (tr("Stock"), size))
             bits.append('<a href="stock">%s</a> %s' % (tr("Offset"), " ".join(proj.job.Fixtures) or "?"))
         else:
             bits.append('<a href="stock">%s</a>' % tr("Stock: to set"))
