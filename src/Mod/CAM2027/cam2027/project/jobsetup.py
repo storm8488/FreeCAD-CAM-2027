@@ -120,8 +120,9 @@ def stock_spec(setup, axis_center=None):
 # -- lecture / écriture ---------------------------------------------------------------------------------------
 
 
-def read(proj):
-    """Réglage enregistré, ou relu sur le brut du job (projet d'avant), ou None (pas encore de job)."""
+def read(proj, models=True):
+    """Réglage enregistré, ou relu sur le brut du job (projet d'avant), ou None (pas encore de job). ``models``
+    faux : sans la marge de la barre en X (``from_job``), sans lire les modèles."""
     raw = getattr(proj.info, SETUP_PROP, "") if SETUP_PROP in proj.info.PropertiesList else ""
     if raw:
         try:
@@ -129,14 +130,17 @@ def read(proj):
         except (ValueError, UserError):
             pass
     if proj.has_job:
-        return from_job(proj.job)
+        return from_job(proj.job, models)
     return None
 
 
 def is_rotary(proj):
     """Vrai si le type de projet choisi dans PRÉPARER est « Rotatif (axe A) » (C025, C064, C066) : une machine à axe
-    A ne rend pas rotatif un projet simple face ou recto-verso."""
-    setup = read(proj) if proj.has_job else None
+    A ne rend pas rotatif un projet simple face ou recto-verso.
+
+    Appelé à chaque rendu de main d'un calcul (``IsActive`` des commandes 4 axes) : le type ne dépend que du brut,
+    les modèles ne sont pas lus (boîte englobante de la figurine, 578 258 triangles : 0,5 s par appel, C137)."""
+    setup = read(proj, models=False) if proj.has_job else None
     return bool(setup and setup.get("project_type") == "rotary")
 
 
@@ -179,9 +183,9 @@ def project_resolution(proj):
         return None
 
 
-def from_job(job):
+def from_job(job, models=True):
     """Réglage équivalent au brut d'un job existant (rien n'est modifié) : rouvert puis validé sans changement, il
-    redonne le même brut."""
+    redonne le même brut. ``models`` faux : marge de la barre en X non lue (boîtes englobantes des modèles)."""
     import Path.Main.Stock as PathStock
 
     s = defaults()
@@ -208,7 +212,7 @@ def from_job(job):
             s["use_offset"] = abs(base.x) > EPS
             s["offset"] = [-base.x, 0.0]
             boxes = [m.Shape.BoundBox for m in job.Model.Group if getattr(m, "Shape", None) is not None
-                     and not m.Shape.isNull()]
+                     and not m.Shape.isNull()] if models else []
             if boxes:  # barre ajustée à la pièce : marge de chaque côté en X
                 s["xy"] = max(0.0, min(b.XMin for b in boxes) - base.x)
             return s
