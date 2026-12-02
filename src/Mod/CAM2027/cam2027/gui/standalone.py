@@ -415,7 +415,24 @@ def apply_advanced_mode(on=None):
         model = FreeCADGui.getMainWindow().findChild(QtWidgets.QDockWidget, "Model")
         if model is not None:
             model.setVisible(bool(on))
+        show_properties_command(on)
     return len(views)
+
+
+def show_properties_command(on):
+    """[N6 FZ3, C010] « Propriétés » du menu contextuel de l'arbre (``Std_Properties``, ajouté par FreeCAD après
+    les ateliers : pas retirable par le manipulateur) seulement en mode avancé : hors mode avancé, l'éditeur de
+    propriétés est masqué et la commande n'affichait rien (l'outil se modifie dans la bibliothèque d'outils).
+    Retourne le nombre d'actions touchées."""
+    import FreeCADGui
+
+    try:
+        actions = FreeCADGui.Command.get("Std_Properties").getAction()
+    except Exception:
+        return 0
+    for action in actions:
+        action.setVisible(bool(on))
+    return len(actions)
 
 
 def tidy_toolbars():
