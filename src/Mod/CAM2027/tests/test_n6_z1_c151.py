@@ -5,6 +5,7 @@ ancien parcours (le correctif C135 ne passait que par « Choisir »). Maintenant
 mettre à jour les opérations qui utilisent cette fraise ; « Oui » les passe à la nouvelle fraise et recalcule."""
 
 import unittest
+import unittest.mock
 
 import FreeCAD
 
@@ -39,6 +40,9 @@ class TestLibraryEditReachesOperations(unittest.TestCase):
 
         panels.ask_update_operations = ask
         self.addCleanup(setattr, panels, "ask_update_operations", saved_ask)
+        main = unittest.mock.patch.object(panels.FreeCADGui, "getMainWindow", create=True, return_value=None)
+        main.start()  # hors écran : pas de fenêtre principale (fenêtre de calcul sans parent)
+        self.addCleanup(main.stop)
 
     def _rough(self, label="Rough"):
         from cam2027.project import rotary
@@ -64,6 +68,7 @@ class TestLibraryEditReachesOperations(unittest.TestCase):
         return win
 
     def _diameter(self, op):
+        self.proj._library = None  # la bibliothèque a travaillé sur son propre Project (state.active_project)
         lib = self.proj.library
         rec = self.proj.registry[op.Name]
         self.assertAlmostEqual(lib.tool(lib.assembly(rec["assembly_id"]).tool_id).geometry.diameter,
@@ -71,6 +76,7 @@ class TestLibraryEditReachesOperations(unittest.TestCase):
         return lib.tool(rec["tool_id"]).geometry.diameter
 
     def _number(self, op):
+        self.proj._library = None
         lib = self.proj.library
         return lib.assembly(self.proj.registry[op.Name]["assembly_id"]).output.tool_number
 

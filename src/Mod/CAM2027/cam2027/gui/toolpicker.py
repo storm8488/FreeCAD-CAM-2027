@@ -81,7 +81,8 @@ def _edited_copy(proj, user, tool, op_name=None):
     data = tool.to_dict()
     data.pop("id", None)
     copy = snap.add_tool(ToolDefinition.from_dict(data))
-    in_use = any(rec.get("tool_id") == tool.id and name != op_name for name, rec in proj.registry.items())
+    names = set(op_name) if isinstance(op_name, (list, tuple, set)) else {op_name}  # [C151] plusieurs opérations
+    in_use = any(rec.get("tool_id") == tool.id and name not in names for name, rec in proj.registry.items())
     for asm in user.assemblies_for_tool(tool.id):
         data = asm.to_dict()
         data.pop("id", None)
@@ -123,6 +124,45 @@ def assembly_for(proj, tool_id, op_name=None):
         lib = proj.library
         asms = sorted(lib.assemblies_for_tool(tool_id), key=lambda a: a.output.tool_number)
     return asms[0].id if asms else None
+
+
+def operations_using(proj, old):
+    """[C151] Opérations du projet calculées avec l'outil ``old`` (version de la bibliothèque d'avant une
+    modification) : même identifiant dans l'instantané, ou même nom, type et cotes. ``[(nom, libellé)]``."""
+    lib = proj.library
+    key = tool_key(old)
+    out = []
+    for name, rec in proj.registry.items():
+        snap = lib.tools.get(rec.get("tool_id"))
+        if snap is not None and (snap.id == old.id or tool_key(snap) == key):
+            op = proj.doc.getObject(name)
+            out.append((name, op.Label if op is not None else name))
+    return out
+
+
+def retool_operations(proj, tool_id, names):
+    """[C151] Les opérations ``names`` passent à la version actuelle de l'outil ``tool_id`` de la bibliothèque
+    (même préréglage, mêmes surcharges d'avance), sans recalcul. Toutes ensemble : elles gardent le numéro si
+    aucune autre opération n'utilise l'ancienne version. Retourne le nombre d'opérations changées."""
+    asm_id = assembly_for(proj, tool_id, tuple(names))
+    if asm_id is None:
+        return 0
+    lib = proj.library
+    tool = lib.tool(lib.assembly(asm_id).tool_id)
+    done = 0
+    for name in names:
+        op = proj.doc.getObject(name)
+        rec = proj.registry.get(name)
+        if op is None or rec is None or rec.get("assembly_id") == asm_id:
+            continue
+        old = proj.library.tools.get(rec.get("tool_id"))
+        old_name = next((p.name for p in old.presets if p.id == rec.get("preset_id")), None) if old else None
+        overrides = rec.get("overrides")
+        proj.change_operation_tool(op, asm_id, snapshot_preset_id(tool, rec.get("preset_id"), old_name))
+        if overrides:
+            proj.set_operation_feeds(op, overrides)
+        done += 1
+    return done
 
 
 class ToolField(QtWidgets.QWidget):
