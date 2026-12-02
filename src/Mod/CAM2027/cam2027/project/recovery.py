@@ -10,7 +10,8 @@ nom de fichier et son état « modifié » ne changent pas) :
 - jamais enregistré : ``<dossier utilisateur de FreeCAD>/Fraiz-recovery/<nom du document>.FCStd``.
 
 Jamais de gros enregistrement d'un bloc dans le fil de l'interface : rien n'est écrit si le projet contient plus de
-``MAX_SURFACE_FACES`` faces de surfaces importées d'un maillage (leur BREP : 648 Mo pour la carpe, 24 s de gel).
+``MAX_SURFACE_FACES`` faces **enregistrées** de surfaces importées d'un maillage (leur BREP : 648 Mo pour la carpe,
+24 s de gel ; depuis F8, une grosse surface n'enregistre que ses triangles et ne compte plus).
 Chaque copie remplace la copie précédente du même projet (et seulement elle). Rien n'est écrit si le projet est
 enregistré et inchangé depuis (le fichier est déjà la copie), ni si la dernière copie a moins de ``MIN_INTERVAL_S``.
 """
@@ -20,6 +21,8 @@ import re
 import time
 
 import FreeCAD
+
+from ..i18n import tr
 
 SUFFIX = ".recovery.FCStd"
 FOLDER = "Fraiz-recovery"
@@ -31,8 +34,14 @@ MIN_INTERVAL_S = 600.0
 _DONE = {}  # nom du document -> (chemin, instant de la copie)
 #: au-delà de ce nombre de faces de surfaces importées d'un maillage, pas de copie : leur BREP (648 Mo pour la
 #: carpe koï, 1,15 M faces) ferait de la copie, d'un seul appel C++ dans le fil de l'interface, un gel de 24 s et
-#: plus (356 Mo de projet chez l'utilisateur, point F8). Le maillage seul s'écrit en une seconde.
+#: plus (356 Mo de projet chez l'utilisateur, point F8). Le maillage seul s'écrit en une seconde : les surfaces
+#: allégées par F8 (faces non enregistrées) ne comptent pas (``surface_faces``).
 MAX_SURFACE_FACES = 200000
+
+
+def _warn(text):
+    """Avertissement de la console (notification dans l'interface), déjà traduit (C012 : il s'affichait en anglais)."""
+    FreeCAD.Console.PrintWarning(text + "\n")
 
 
 def path_for(doc):
@@ -86,13 +95,15 @@ class _FastSave(object):
 
 
 def surface_faces(doc):
-    """Faces des surfaces importées d'un maillage (``importers.is_mesh_surface``) du document : ce qui rend sa copie
-    lente (comptées par leur maillage source, sans parcourir les formes)."""
-    from .importers import is_mesh_surface
+    """Faces **enregistrées** des surfaces importées d'un maillage (``importers.is_mesh_surface``) du document : ce
+    qui rend sa copie lente (comptées par leur maillage source, sans parcourir les formes). Une surface allégée
+    (F8, ``importers.is_light_surface`` : faces non enregistrées, seulement ses triangles) ne compte pas : copie de
+    la carpe koï (1,15 M faces) mesurée à 1,0-1,1 s, 33 Mo (FZ2, console, 3 essais)."""
+    from .importers import is_light_surface, is_mesh_surface
 
     total = 0
     for obj in doc.Objects:
-        if not is_mesh_surface(obj):
+        if not is_mesh_surface(obj) or is_light_surface(obj):
             continue
         src = doc.getObject(obj.Name[:-len("_surface")]) if obj.Name.endswith("_surface") else None
         if src is not None and hasattr(src, "Mesh"):
@@ -113,8 +124,7 @@ def save_before_computation(doc):
     if faces > MAX_SURFACE_FACES:  # jamais de gros enregistrement d'un bloc dans le fil de l'interface
         LAST.clear()
         LAST.update(skipped=faces)
-        FreeCAD.Console.PrintWarning("Fraiz: no recovery copy before the computation: %d faces of imported surfaces "
-                                     "would freeze Fraiz while writing it; save the project yourself\n" % faces)
+        _warn(tr("Fraiz: no recovery copy before the computation: {n} faces of imported surfaces would freeze Fraiz while writing it; save the project yourself", n=faces))
         return None
     path = path_for(doc)
     t0 = time.time()
@@ -131,7 +141,7 @@ def save_before_computation(doc):
             doc.saveCopy(part)
         os.replace(part, path)  # la copie précédente n'est remplacée qu'une fois la nouvelle entière
     except Exception as exc:
-        FreeCAD.Console.PrintWarning("Fraiz: recovery copy not written (%s)\n" % exc)
+        _warn(tr("Fraiz: recovery copy not written ({why})", why=exc))
         LAST.pop("path", None)
         return None
     LAST.update(path=path, seconds=time.time() - t0)
