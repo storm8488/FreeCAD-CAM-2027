@@ -41,7 +41,6 @@ class RotaryDialog(QtWidgets.QDialog):
         self.proj = proj
         self.op = op
         rec = proj.registry.get(op.Name) if op is not None else None
-        self.setWindowTitle(tr("Rotary machining (continuous A axis)"))
         form = QtWidgets.QFormLayout(self)
         self.kind = QtWidgets.QComboBox()
         for key, label in list(rotary.KINDS.items()) + list(rotary.KINDS4.items()):
@@ -49,6 +48,7 @@ class RotaryDialog(QtWidgets.QDialog):
         kind = rec["kind"] if rec else (kind or "wrap_pocket")
         self.kind.setCurrentIndex(max(0, self.kind.findData(kind)))
         form.addRow(tr("Strategy"), self.kind)
+        self.setWindowTitle(tr(dict(rotary.KINDS, **rotary.KINDS4)[self.current_kind()]))  # le titre suit la stratégie
         self.name = QtWidgets.QLineEdit(op.Label if op is not None else "")
         form.addRow(tr("Name"), self.name)
         self.drawing = QtWidgets.QComboBox()
@@ -60,7 +60,7 @@ class RotaryDialog(QtWidgets.QDialog):
         form.addRow(tr("Unrolled drawing"), self.drawing)
         from .toolpicker import ToolField
 
-        self.asm = ToolField(proj, TOOL_KIND[kind], accept=self._tool_fits)
+        self.asm = ToolField(proj, TOOL_KIND[kind], accept=self._tool_fits, others=False)
         self.asm.reject_reason = self._tool_reason
         self.preset = QtWidgets.QComboBox()
         self.asm.changed.connect(self._fill_presets)
@@ -239,6 +239,7 @@ class RotaryDialog(QtWidgets.QDialog):
             self.asm.set_kind(TOOL_KIND[kind])
             self._fill_presets()
         labels = dict(rotary.KINDS, **rotary.KINDS4)
+        self.setWindowTitle(tr(labels[kind]))
         if not self.name.text().strip() or self.name.text() in [tr(l) for l in labels.values()]:
             self.name.setText(tr(labels[kind]))
         ok = True

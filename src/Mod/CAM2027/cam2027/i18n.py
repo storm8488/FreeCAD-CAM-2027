@@ -165,3 +165,45 @@ def missing_translations(code="fr"):
     with open(path, "r", encoding="utf-8") as fp:
         have = set(k for k in json.load(fp) if not k.startswith("_"))
     return sorted(used - have)
+
+
+#: textes du cœur de FreeCAD (C++) absents de son catalogue français : fenêtre Ouvrir, barre d'état à l'ouverture
+CORE_STRINGS_FR = {
+    "Supported formats": "Formats pris en charge",
+    "Importing project files...": "Importation des fichiers du projet...",
+}
+
+try:
+    from PySide import QtCore as _QtCore
+
+    class CoreStringsTranslator(_QtCore.QTranslator):
+        """Traduit en français quelques textes du cœur de FreeCAD, sans toucher aux fichiers amont : Qt interroge
+        ce traducteur pour tout ``tr()`` du cœur, quel que soit son contexte ; ``None`` laisse la main aux autres."""
+
+        def isEmpty(self):
+            return False
+
+        def translate(self, context, source, disambiguation=None, n=-1):
+            return CORE_STRINGS_FR.get(source)
+except ImportError:  # pas de Qt (outils de contrôle)
+    CoreStringsTranslator = None
+
+_core_translator = None
+
+
+def install_core_translator():
+    """Installe le traducteur des textes du cœur quand l'interface est en français ; faux sinon."""
+    global _core_translator
+    if CoreStringsTranslator is None or language() != "fr":
+        return False
+    if _core_translator is None:
+        _core_translator = CoreStringsTranslator()
+        _QtCore.QCoreApplication.installTranslator(_core_translator)
+    return True
+
+
+def remove_core_translator():
+    global _core_translator
+    if _core_translator is not None:
+        _QtCore.QCoreApplication.removeTranslator(_core_translator)
+        _core_translator = None

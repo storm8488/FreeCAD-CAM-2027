@@ -228,6 +228,7 @@ class Inspector(QtWidgets.QWidget):
         self.holder.addWidget(page, 1)
         page.show()
         self.title.setText(page.windowTitle())
+        page.windowTitleChanged.connect(lambda text, p=page: self.title.setText(text) if self.page is p else None)
         page.finished.connect(lambda code, p=page: self._page_finished(p))
         self.show()
         if self.on_page is not None:

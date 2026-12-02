@@ -59,6 +59,9 @@ class CAM2027Workbench(FreeCADGui.Workbench):
             standalone.install_task_dock_tidier()
             standalone.enable_crash_log()
             standalone.install_qt_message_filter()
+            from cam2027 import i18n
+
+            i18n.install_core_translator()  # fenêtre Ouvrir et barre d'état du cœur en français (C058, C059)
             FreeCAD.Console.PrintLog("CAM2027: standalone, %d workbenches removed\n" % len(removed))
 
         done = None

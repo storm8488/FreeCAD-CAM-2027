@@ -115,6 +115,15 @@ class busy(object):
         if not state or self.dialog is None:
             return
         text = progress.text(state)
+        # barre déterminée quand le pourcentage est connu (``setValue`` du dialogue traiterait les événements : la
+        # barre interne est réglée directement) ; étape sans unités (``busy``) : animation d'attente
+        bar = self.dialog.findChild(QtWidgets.QProgressBar)
+        if bar is not None:
+            if state.get("busy"):
+                bar.setRange(0, 0)
+            else:
+                bar.setRange(0, 100)
+                bar.setValue(int(100.0 * state.get("shown", state.get("fraction", 0.0))))
         # texte seulement : ``setValue`` d'une fenêtre modale traite les événements (calcul relancé dedans)
         self.dialog.setLabelText("%s\n%s" % (self.message, text))
         try:
