@@ -2621,8 +2621,27 @@ def export_issues(project):
 
 def is_stale4(project, rec):
     """Opération 4 axes calculée avec un autre axe A, un autre brut, un autre porte-outil ou une autre ébauche que
-    ceux du projet (« à recalculer » dans la liste des opérations ; l'export la refuse)."""
-    return rec.get("kind") in (*KINDS4, "rotary3d") and rec.get("fp4") != _fingerprint4(project, rec)
+    ceux du projet (« à recalculer » dans la liste des opérations ; l'export la refuse).
+
+    [L2] Surface allégée encore vide (faces en reconstruction à la réouverture, interface rafraîchie pendant ce
+    temps) : rien à comparer, l'opération n'est pas périmée. Avant, la carpe rouverte était « À recalculer » et le
+    recalcul automatique pouvait relancer l'ébauche sur une pièce vide (C110)."""
+    if rec.get("kind") not in (*KINDS4, "rotary3d"):
+        return False
+    if _model_pending(project):
+        return False
+    return rec.get("fp4") != _fingerprint4(project, rec)
+
+
+def _model_pending(project):
+    """Pièce maillée (surface d'un gros maillage ou son clone) dont la forme n'est pas encore reconstruite."""
+    from . import importers
+
+    try:
+        return any(importers.is_mesh_model(o) and o.Shape.isNull() for o in project.job.Model.Group
+                   if getattr(o, "Shape", None) is not None)
+    except Exception:  # job absent... : ``_fingerprint4`` le dira
+        return False
 
 
 def json_key(params):
