@@ -1459,6 +1459,9 @@ class Project(object):
     def set_operation_base(self, op, base):
         """Géométrie de l'opération : liste de ``(objet, [sous-éléments])`` ; vide = tout le modèle."""
         base = twosided.guard_base(self, base)
+        kind = self.registry.get(op.Name, {}).get("kind")
+        if kind:  # dessin choisi entier : ses arêtes ou sa face, comme à la création (Astra C035 : Base vide)
+            base = sheetmod.expand_drawing_base(self.doc, kind, base)
         op.Base = [(opsmod.model_clone(self.job, obj), list(subs)) for obj, subs in (base or [])]
 
     def set_operation_active(self, op, active):
