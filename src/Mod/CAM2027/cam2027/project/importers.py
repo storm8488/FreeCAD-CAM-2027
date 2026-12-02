@@ -427,7 +427,16 @@ def mesh_to_surface(doc, mesh_obj, tolerance=0.05):
     from . import parallel_surface
 
     mesh = mesh_obj.Mesh
-    shape = parallel_surface.surface(mesh, tolerance)  # [F5] gros maillage : blocs construits par des processus
+    try:
+        shape = parallel_surface.surface(mesh, tolerance)  # [F5] gros maillage : blocs construits par des processus
+    except parallel_surface.WorkerFailure as exc:
+        # jamais de reprise en série dans le fil de l'interface (retours nuit 6, point 9) : rien d'importé, message
+        # clair ; la page d'import reste ouverte, « Importer » relance
+        name = mesh_obj.Label
+        FreeCAD.Console.PrintError("CAM2027 mesh surface of %s: %s\n" % (name, exc))
+        doc.removeObject(mesh_obj.Name)
+        raise UserError("{name}: the 3D surface could not be built (a calculation process failed: {why}). Nothing was imported. Close other heavy programs or calculations to free memory, then click Import again to retry.",
+                        name=name, why=str(exc))
     if shape is None:
         points, facets = mesh.Topology
         shape = _surface_from_topology(points, facets, tolerance)

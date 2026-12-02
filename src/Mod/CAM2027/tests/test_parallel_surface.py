@@ -77,16 +77,39 @@ class TestParallelSurface(unittest.TestCase):
         with patch.object(workers, "start", side_effect=AssertionError("process started")):
             self.assertIsNone(self.ps.surface(small, 0.05))
 
-    def test_failed_worker_falls_back_to_the_series_build(self):
+    def _dying_worker(self):
         exe = self.ps._python()
         self.assertIsNotNone(exe)
-        with patch.object(self.ps, "_command", return_value=[exe, "-c", "import sys; sys.exit(3)"]):
-            self.assertIsNone(self.ps.surface(self.mesh, 0.05))
+        return patch.object(self.ps, "_command", return_value=[exe, "-c", "import sys; sys.exit(3)"])
+
+    def test_dead_worker_is_reported_not_retried_in_series(self):
+        # Point 9 of the user feedback: never fall back to a heavy serial build in the GUI thread.
+        with self._dying_worker():
+            with self.assertRaises(self.ps.WorkerFailure) as ctx:
+                self.ps.surface(self.mesh, 0.05)
+        self.assertIn("3", str(ctx.exception))
+
+    def test_dead_worker_gives_a_clear_message_and_imports_nothing(self):
+        from cam2027.i18n import UserError, language, set_language, tr_msg
+
         obj = self.doc.addObject("Mesh::Feature", "fig")
+        obj.Label = "carp"
         obj.Mesh = self.mesh
-        with patch.object(self.ps, "_command", return_value=[exe, "-c", "import sys; sys.exit(3)"]):
-            surf = importers.mesh_to_surface(self.doc, obj)
-        self.assertEqual(surf.Shape.countElement("Face"), self.mesh.CountFacets)
+        with self._dying_worker(), \
+                patch.object(importers, "_surface_from_topology", side_effect=AssertionError("serial build")):
+            with self.assertRaises(UserError) as ctx:
+                importers.mesh_to_surface(self.doc, obj)
+        self.assertEqual([o.Name for o in self.doc.Objects], [])  # nothing half-imported
+        self.assertIn("carp", str(ctx.exception))
+        self.assertIn("Import", str(ctx.exception))  # what to do: retry the import
+        before = language()
+        set_language("fr")
+        try:
+            text = tr_msg(ctx.exception)
+        finally:
+            set_language(before)
+        self.assertIn("Importer", text)
+        self.assertNotIn("worker processes", text)
 
     def test_stop_kills_the_workers(self):
         started = []

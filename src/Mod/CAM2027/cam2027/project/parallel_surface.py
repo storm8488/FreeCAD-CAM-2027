@@ -9,7 +9,10 @@ les rendent au format binaire d'OpenCascade (``exportBinary`` : coordonnées exa
 à relire qu'à construire), et FreeCAD les relit au fur et à mesure. Mêmes faces, mêmes sommets, même découpage en
 blocs que la construction en série : ``sim._mesh_source`` les reconnaît de la même façon.
 
-Petit maillage, processus indisponibles ou en échec : None, la construction se fait en série comme avant.
+Petit maillage ou processus indisponibles : None, la construction se fait en série comme avant (petit : peu de
+blocs ; FreeCAD sans ``python.exe`` : jamais dans Fraiz). Processus en échec (arrêté, tué, figé, résultat
+incomplet) : ``WorkerFailure``, **jamais** de reprise en série dans le fil de l'interface (retour utilisateur nuit 6,
+point 9 : une reprise en série avait figé Fraiz et fait perdre un projet) ; l'appelant affiche un message clair.
 Le même fichier sert de programme aux processus (``python.exe parallel_surface.py tâche``).
 """
 
@@ -28,9 +31,13 @@ MAX_WORKERS = 8
 MIN_FACETS = 100000
 #: blocs par fichier rendu (FreeCAD relit les fichiers pendant que les processus continuent)
 BATCH_CHUNKS = 4
-#: sans nouveau fichier depuis ``STALL_S`` secondes : processus tenus pour figés, construction en série
+#: sans nouveau fichier depuis ``STALL_S`` secondes : processus tenus pour figés (``WorkerFailure``)
 STALL_S = 120.0
 POLL_S = 0.02
+
+
+class WorkerFailure(Exception):
+    """Construction parallèle en échec (texte : la cause, en anglais, pour le message et le journal)."""
 
 
 def _python():
@@ -57,7 +64,8 @@ def _batch_path(folder, k):
 def surface(mesh, tolerance):
     """``Part.Compound`` des blocs de faces de ``mesh`` (``Mesh.Mesh``), comme
     ``importers._surface_from_topology(*mesh.Topology, tolerance)``, construit dans des processus ; None si le
-    maillage est petit ou si le calcul parallèle est indisponible ou en échec (à faire en série)."""
+    maillage est petit ou si le calcul parallèle est indisponible (à faire en série) ; ``WorkerFailure`` si un
+    processus échoue (rien à refaire en série ici)."""
     from . import importers, workers
 
     if os.environ.get(ENV_SWITCH) == "0":
@@ -101,7 +109,8 @@ def surface(mesh, tolerance):
                 shape.importBinary(path)
                 kids = shape.childShapes()
                 if len(kids) != batches[k][1] - batches[k][0]:
-                    return None
+                    raise WorkerFailure("worker result %d has %d face blocks instead of %d"
+                                        % (k, len(kids), batches[k][1] - batches[k][0]))
                 parts[k] = kids
                 left.discard(k)
                 last = time.time()
@@ -109,21 +118,22 @@ def surface(mesh, tolerance):
                 _keep_gui_alive()
             if not left:
                 break
+            dead = [p.returncode for p in procs if p.poll() not in (None, 0)]
+            if dead:  # un processus arrêté, tué ou planté : inutile d'attendre les autres
+                raise WorkerFailure("a worker process stopped with exit code %d" % dead[0])
             if all(p.poll() is not None for p in procs):
                 if not any(os.path.isfile(_batch_path(tmp, k)) for k in left):
-                    return None  # un processus a échoué
+                    raise WorkerFailure("the worker processes ended without building %d face blocks" % len(left))
                 continue
             if time.time() - last > STALL_S:
-                import FreeCAD
-
-                FreeCAD.Console.PrintWarning("CAM2027 mesh surface: no worker progress for %.0f s, built again in "
-                                             "series\n" % STALL_S)
-                return None
+                raise WorkerFailure("no worker progress for %.0f s" % STALL_S)
             _keep_gui_alive()
             time.sleep(POLL_S)
         return Part.Compound([c for kids in parts for c in kids])
-    except Exception:
-        return None
+    except WorkerFailure:
+        raise
+    except Exception as exc:  # fichier temporaire, lecture d'un résultat... : même message, sans série
+        raise WorkerFailure("%s: %s" % (type(exc).__name__, exc))
     finally:
         for p in procs:
             if p.poll() is None:
