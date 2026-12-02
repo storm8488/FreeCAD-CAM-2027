@@ -115,8 +115,8 @@ class TestGpuFallback(unittest.TestCase):
         from cam2027.gpu import runner
         from cam2027.project.scallop import ocl_module
 
-        with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0"):
-            self.assertIsNone(runner.rotary_heights(self.model, _jobs(), ocl_module().CylCutter(6.0, 50.0)))
+        with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0"):  # V pointu : pas encore sur le GPU (test_gpu_cutters)
+            self.assertIsNone(runner.rotary_heights(self.model, _jobs(), ocl_module().ConeCutter(6.0, 0.5, 50.0)))
             self.assertEqual(runner.status(), (False, "not started"))  # ni processus lancé, ni GPU coupé
 
     def _falls_back(self, **env):
