@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 """Hauteurs de la finition 3D rotative sur la carte graphique (OpenCL, double précision) : même calcul que
-``rotary.RotaryModel.heights`` (fraise boule, corps plats au-dessus de la pointe), sans OpenCamLib.
+``rotary.RotaryModel.heights`` (fraise boule, plate, torique ou conique à bout rond, corps plats au-dessus de la
+pointe), sans OpenCamLib.
 
 La pièce est envoyée une seule fois ; la rotation de chaque angle se fait dans le noyau. Pour ne tester que les
 facettes utiles, elles sont rangées dans une grille (case de X × secteur d'angle) : une facette est mise dans
@@ -42,7 +43,10 @@ inline real ocl_line_dist(real x, real ax, real ay, real ex, real ey) {
     return fabs(vx * (ax - x) + vy * (ay - 0.0));
 }
 
-inline real ball_edge(real x, real R, real ax, real ay, real az, real bx, real by, real bz) {
+/* contacts d'arête : hauteur de la pointe (-inf : aucun) ; *rho : distance XY du point (x, 0) au point de contact
+   (rayon de contact, pour la fraise composée) */
+
+inline real ball_edge(real x, real R, real ax, real ay, real az, real bx, real by, real bz, real *rho) {
     real ex = bx - ax, ey = by - ay;
     if (fabs(ex) < OCL_TOL && fabs(ey) < OCL_TOL) return -INFINITY;   /* arête verticale : OpenCamLib la saute */
     real L = sqrt(ex * ex + ey * ey);
@@ -52,12 +56,15 @@ inline real ball_edge(real x, real R, real ax, real ay, real az, real bx, real b
     real u0 = ((x - ax) * ex + (0.0 - ay) * ey) / L;
     real m = (bz - az) / L;
     real k = sqrt(1.0 + m * m);
-    real uc = u0 + s * m / k;
+    real du = s * m / k;
+    real uc = u0 + du;
     if (uc < 0.0 || uc > L) return -INFINITY;
+    *rho = sqrt(d * d + du * du);
     return az + m * u0 + s * k - R;
 }
 
-inline real cyl_edge(real x, real R, real ax, real ay, real az, real bx, real by, real bz) {
+/* CylCutter::singleEdgeDropCanonical : le plus haut des deux points à ±s (celui à -s si égalité), puis dans l'arête */
+inline real cyl_edge(real x, real R, real ax, real ay, real az, real bx, real by, real bz, real *rho) {
     real ex = bx - ax, ey = by - ay;
     if (fabs(ex) < OCL_TOL && fabs(ey) < OCL_TOL) return -INFINITY;   /* arête verticale : OpenCamLib la saute */
     real L = sqrt(ex * ex + ey * ey);
@@ -66,48 +73,166 @@ inline real cyl_edge(real x, real R, real ax, real ay, real az, real bx, real by
     real s = sqrt(R * R - d * d);
     real u0 = ((x - ax) * ex + (0.0 - ay) * ey) / L;
     real m = (bz - az) / L;
-    real best = -INFINITY;
-    real u1 = u0 - s, u2 = u0 + s;
-    if (u1 >= 0.0 && u1 <= L) best = fmax(best, az + m * u1);
-    if (u2 >= 0.0 && u2 <= L) best = fmax(best, az + m * u2);
-    return best;
+    real du = (az + m * (u0 + s) > az + m * (u0 - s)) ? s : -s;
+    real uc = u0 + du;
+    if (uc < 0.0 || uc > L) return -INFINITY;
+    *rho = sqrt(d * d + du * du);
+    return az + m * uc;
 }
 
-/* contacts du triangle (repère tourné) avec la fraise au point (x, 0) ; normale unitaire (nx, ny, nz >= 0) */
-inline real contact(real x, real R, int kind, real ax, real ay, real az, real bx, real by, real bz,
-                    real cx, real cy, real cz, real nx, real ny, real nz, int face) {
-    real R2 = R * R, best = -INFINITY, d2;
-    /* sommets : distance q <= R comme MillingCutter::vertexDrop */
-    if (kind == 0) {
-        d2 = sqrt((x - ax) * (x - ax) + ay * ay); if (d2 <= R) best = fmax(best, az + sqrt(R2 - d2 * d2) - R);
-        d2 = sqrt((x - bx) * (x - bx) + by * by); if (d2 <= R) best = fmax(best, bz + sqrt(R2 - d2 * d2) - R);
-        d2 = sqrt((x - cx) * (x - cx) + cy * cy); if (d2 <= R) best = fmax(best, cz + sqrt(R2 - d2 * d2) - R);
+/* BullCutter (rayon R, anneau r1, coin r2) : arête horizontale (|dz| < 1e-7) à part ; sinon ellipse décalée
+   d'OpenCamLib (section du cylindre de rayon r2 autour de l'arête au niveau de l'anneau, décalée de r1) : point de
+   la demi-ellipse basse dont le point décalé tombe sur la ligne du point (même solution que son solveur de Brent,
+   trouvée ici par dichotomie : la fonction est monotone), centre de l'ellipse du côté le plus haut. */
+inline real bull_edge(real x, real R, real r1, real r2, real ax, real ay, real az, real bx, real by, real bz) {
+    real ex = bx - ax, ey = by - ay;
+    if (fabs(ex) < OCL_TOL && fabs(ey) < OCL_TOL) return -INFINITY;   /* arête verticale : OpenCamLib la saute */
+    real L = sqrt(ex * ex + ey * ey);
+    real d = ocl_line_dist(x, ax, ay, ex, ey);
+    if (d > R) return -INFINITY;
+    real u0 = ((x - ax) * ex + (0.0 - ay) * ey) / L;
+    real dz = bz - az;
+    if (fabs(dz) < OCL_TOL) {
+        if (u0 < 0.0 || u0 > L) return -INFINITY;
+        real h = d <= r1 ? 0.0 : r2 - sqrt(fmax(r2 * r2 - (d - r1) * (d - r1), 0.0));
+        return az - h;
+    }
+    real ea = fabs(r2 / sin(atan(dz / L))), eb = r2;
+    real lo = 0.0, hi = 1.5707963267948966, s, t, N;
+    for (int it = 0; it < 56; ++it) {
+        real ph = 0.5 * (lo + hi);
+        s = cos(ph); t = -sin(ph);
+        N = sqrt(eb * eb * s * s + ea * ea * t * t);
+        if (d + eb * t + r1 * ea * t / N > 0.0) lo = ph; else hi = ph;
+    }
+    real ph = 0.5 * (lo + hi);
+    s = cos(ph); t = -sin(ph);
+    N = sqrt(eb * eb * s * s + ea * ea * t * t);
+    real X = ea * s + r1 * eb * s / N;
+    real m = dz / L;
+    real zp = az + m * (u0 - X), zn = az + m * (u0 + X);
+    real uc, zc, sx;
+    if (zp >= zn) { uc = u0 - X; zc = zp; sx = s; } else { uc = u0 + X; zc = zn; sx = -s; }
+    /* point de contact : point de l'ellipse projeté (3D) sur l'arête */
+    real px = uc + ea * sx;
+    real lam = (px * L + (zc - az) * dz) / (L * L + dz * dz);
+    real ucc = lam * L;
+    if (ucc < 0.0 || ucc > L) return -INFINITY;
+    return zc - r2;
+}
+
+/* ConeCutter (rayon R, hauteur ch = R / tan, longueur ln = ch + 10 comme dans BallConeCutter) :
+   ConeCutter::singleEdgeDropCanonical tel quel (hyperbole avec ln, ou bord du cône) */
+inline real cone_edge(real x, real R, real ch, real ln, real tana, real ax, real ay, real az, real bx, real by, real bz,
+                      real *rho) {
+    real ex = bx - ax, ey = by - ay;
+    if (fabs(ex) < OCL_TOL && fabs(ey) < OCL_TOL) return -INFINITY;
+    real L = sqrt(ex * ex + ey * ey);
+    real d = ocl_line_dist(x, ax, ay, ex, ey);
+    if (d > R) return -INFINITY;
+    real u0 = ((x - ax) * ex + (0.0 - ay) * ey) / L;
+    real m = (bz - az) / L;
+    real xu = sqrt(R * R - d * d);
+    real mu = (ch / R) * xu / sqrt(xu * xu + d * d);
+    real sg = m < 0.0 ? -1.0 : 1.0;
+    real ccu, z;
+    if (fabs(m) <= fabs(mu)) {
+        ccu = sg * sqrt(R * R * m * m * d * d / (ln * ln - R * R * m * m));
+        z = az + m * (u0 + ccu) - ch + (R - sqrt(ccu * ccu + d * d)) / tana;
     } else {
-        d2 = sqrt((x - ax) * (x - ax) + ay * ay); if (d2 <= R) best = fmax(best, az);
-        d2 = sqrt((x - bx) * (x - bx) + by * by); if (d2 <= R) best = fmax(best, bz);
-        d2 = sqrt((x - cx) * (x - cx) + cy * cy); if (d2 <= R) best = fmax(best, cz);
+        ccu = sg * xu;
+        z = az + m * (u0 + ccu) - ch;
+    }
+    real uc = u0 + ccu;
+    if (uc < 0.0 || uc > L) return -INFINITY;
+    *rho = sqrt(d * d + ccu * ccu);
+    return z;
+}
+
+/* contact avec le plan de la facette (MillingCutter::facetDrop) : vecteur rayon xyl * normale XY + nl * normale,
+   pointe à ch sous le centre ; -inf si le point de contact sort du triangle ; *rho : rayon du contact (0 : plan
+   horizontal, point de contact sous la pointe) */
+inline real facet_tip(real x, real xyl, real nl, real ch, real ax, real ay, real az, real bx, real by,
+                      real cx, real cy, real nx, real ny, real nz, real *rho) {
+    real qx, qy, rz = 0.0;
+    if (fabs(nx) < OCL_TOL && fabs(ny) < OCL_TOL) { qx = x; qy = 0.0; *rho = 0.0; }   /* plan horizontal */
+    else {
+        real nxy = sqrt(nx * nx + ny * ny);
+        real rx = xyl * nx / nxy + nl * nx, ry = xyl * ny / nxy + nl * ny;
+        qx = x - rx; qy = -ry; rz = nl * nz - ch;
+        *rho = sqrt(rx * rx + ry * ry);
+    }
+    if (inside_xy(qx, qy, ax, ay, bx, by, cx, cy) == 0.0) return -INFINITY;
+    return az - (nx * (qx - ax) + ny * (qy - ay)) / nz + rz;
+}
+
+/* fraises : kind 0 boule (R), 1 plate (R), 2 torique (R, P0 = r1 anneau, P1 = r2 coin), 3 boule-cône
+   BallConeCutter (R = rayon du haut du cône, P0 = r1 boule, P1 = rc rayon de raccord, P2 = décalage du cône,
+   P3 = décalage du corps, P4 = hauteur du cône, P5 = longueur du cône, P6 = tan(angle)) */
+inline real cutter_height(real q, real R, int kind, const real *P) {
+    if (kind == 0) return R - sqrt(R * R - q * q);
+    if (kind == 1) return 0.0;
+    if (kind == 2) return q <= P[0] ? 0.0 : P[1] - sqrt(fmax(P[1] * P[1] - (q - P[0]) * (q - P[0]), 0.0));
+    return q <= P[1] + 1e-6 ? P[0] - sqrt(P[0] * P[0] - q * q) : q / P[6] + P[2];   /* CompositeCutter::height */
+}
+
+/* contacts du triangle (repère tourné) avec la fraise au point (x, 0) ; normale unitaire (nx, ny, nz >= 0).
+   Fraise composée (kind 3) : chaque sous-fraise (boule, cône, corps cylindrique) comme CompositeCutter, contact
+   gardé si son rayon est dans la plage de la sous-fraise (± 1e-6) ; arêtes : la plus haute des trois par
+   sous-fraise, gardée si son rayon l'est. Le maximum de tous les contacts est pris (CPU : ordre des triangles ;
+   identique sur un maillage, jamais plus bas). */
+inline real contact(real x, real R, int kind, const real *P, real ax, real ay, real az, real bx, real by, real bz,
+                    real cx, real cy, real cz, real nx, real ny, real nz, int face) {
+    real best = -INFINITY, q, rho = 0.0;
+    /* sommets : distance q <= R comme MillingCutter::vertexDrop */
+    q = sqrt((x - ax) * (x - ax) + ay * ay); if (q <= R) best = fmax(best, az - cutter_height(q, R, kind, P));
+    q = sqrt((x - bx) * (x - bx) + by * by); if (q <= R) best = fmax(best, bz - cutter_height(q, R, kind, P));
+    q = sqrt((x - cx) * (x - cx) + cy * cy); if (q <= R) best = fmax(best, cz - cutter_height(q, R, kind, P));
+    if (kind == 3) {
+        real r1 = P[0], rc = P[1], off1 = P[2], h2 = P[3], ch = P[4], ln = P[5], tana = P[6];
+        if (face) {
+            real z = facet_tip(x, 0.0, r1, r1, ax, ay, az, bx, by, cx, cy, nx, ny, nz, &rho);   /* boule */
+            if (rho <= rc + 1e-6) best = fmax(best, z);
+            /* corps : contact au bord (rayon R) ; le cône seul ne donne jamais plus haut que lui */
+            z = facet_tip(x, R, 0.0, 0.0, ax, ay, az, bx, by, cx, cy, nx, ny, nz, &rho);
+            if (rho >= R - 1e-6 && rho <= R + 1e-6) best = fmax(best, z - h2);
+        }
+        real top, z, rt = 0.0;
+        top = -INFINITY;
+        z = ball_edge(x, r1, ax, ay, az, bx, by, bz, &rho); if (z > top) { top = z; rt = rho; }
+        z = ball_edge(x, r1, bx, by, bz, cx, cy, cz, &rho); if (z > top) { top = z; rt = rho; }
+        z = ball_edge(x, r1, cx, cy, cz, ax, ay, az, &rho); if (z > top) { top = z; rt = rho; }
+        if (rt >= -1e-6 && rt <= rc + 1e-6) best = fmax(best, top);
+        top = -INFINITY;
+        z = cone_edge(x, R, ch, ln, tana, ax, ay, az, bx, by, bz, &rho); if (z > top) { top = z; rt = rho; }
+        z = cone_edge(x, R, ch, ln, tana, bx, by, bz, cx, cy, cz, &rho); if (z > top) { top = z; rt = rho; }
+        z = cone_edge(x, R, ch, ln, tana, cx, cy, cz, ax, ay, az, &rho); if (z > top) { top = z; rt = rho; }
+        if (rt >= rc - 1e-6 && rt <= R + 1e-6) best = fmax(best, top - off1);
+        top = -INFINITY;
+        z = cyl_edge(x, R, ax, ay, az, bx, by, bz, &rho); if (z > top) { top = z; rt = rho; }
+        z = cyl_edge(x, R, bx, by, bz, cx, cy, cz, &rho); if (z > top) { top = z; rt = rho; }
+        z = cyl_edge(x, R, cx, cy, cz, ax, ay, az, &rho); if (z > top) { top = z; rt = rho; }
+        if (rt >= R - 1e-6 && rt <= R + 1e-6) best = fmax(best, top - h2);
+        return best;
     }
     if (face) {
-        real qx, qy;
-        if (fabs(nx) < OCL_TOL && fabs(ny) < OCL_TOL) { qx = x; qy = 0.0; }   /* plan horizontal (OpenCamLib) */
-        else if (kind == 0) { qx = x - R * nx; qy = -R * ny; }
-        else {
-            real nxy = sqrt(nx * nx + ny * ny);
-            if (nxy > 0.0) { qx = x - R * nx / nxy; qy = -R * ny / nxy; } else { qx = x; qy = 0.0; }
-        }
-        if (inside_xy(qx, qy, ax, ay, bx, by, cx, cy) > 0.0) {
-            real zq = az - (nx * (qx - ax) + ny * (qy - ay)) / nz;
-            best = fmax(best, kind == 0 ? zq + R * nz - R : zq);
-        }
+        real z = kind == 0 ? facet_tip(x, 0.0, R, R, ax, ay, az, bx, by, cx, cy, nx, ny, nz, &rho)
+               : kind == 1 ? facet_tip(x, R, 0.0, 0.0, ax, ay, az, bx, by, cx, cy, nx, ny, nz, &rho)
+               : facet_tip(x, P[0], P[1], P[1], ax, ay, az, bx, by, cx, cy, nx, ny, nz, &rho);
+        best = fmax(best, z);
     }
     if (kind == 0) {
-        best = fmax(best, ball_edge(x, R, ax, ay, az, bx, by, bz));
-        best = fmax(best, ball_edge(x, R, bx, by, bz, cx, cy, cz));
-        best = fmax(best, ball_edge(x, R, cx, cy, cz, ax, ay, az));
+        best = fmax(best, ball_edge(x, R, ax, ay, az, bx, by, bz, &rho));
+        best = fmax(best, ball_edge(x, R, bx, by, bz, cx, cy, cz, &rho));
+        best = fmax(best, ball_edge(x, R, cx, cy, cz, ax, ay, az, &rho));
+    } else if (kind == 1) {
+        best = fmax(best, cyl_edge(x, R, ax, ay, az, bx, by, bz, &rho));
+        best = fmax(best, cyl_edge(x, R, bx, by, bz, cx, cy, cz, &rho));
+        best = fmax(best, cyl_edge(x, R, cx, cy, cz, ax, ay, az, &rho));
     } else {
-        best = fmax(best, cyl_edge(x, R, ax, ay, az, bx, by, bz));
-        best = fmax(best, cyl_edge(x, R, bx, by, bz, cx, cy, cz));
-        best = fmax(best, cyl_edge(x, R, cx, cy, cz, ax, ay, az));
+        best = fmax(best, bull_edge(x, R, P[0], P[1], ax, ay, az, bx, by, bz));
+        best = fmax(best, bull_edge(x, R, P[0], P[1], bx, by, bz, cx, cy, cz));
+        best = fmax(best, bull_edge(x, R, P[0], P[1], cx, cy, cz, ax, ay, az));
     }
     return best;
 }
@@ -137,7 +262,7 @@ inline real contact(real x, real R, int kind, real ax, real ay, real az, real bx
             }                                                                                                \
             for (int q = 0; q < GP; ++q)                                                                     \
                 if (q < np)                                                                                  \
-                    best[q] = fmax(best[q], contact(xs[q], R, kind, ax, ay, az, bx, by, bz, cx, cy, cz,      \
+                    best[q] = fmax(best[q], contact(xs[q], R, kind, P, ax, ay, az, bx, by, bz, cx, cy, cz,   \
                                                     nx, ny, nz, face));                                      \
         }                                                                                                    \
     }
@@ -153,8 +278,11 @@ void drop(__global const real *tri, __global const real *txmin,
           __global const int *l_ids, const real L0,
           __global const real *px, __global const int *pjob, __global const int *gstart, __global const int *gcount,
           __global const real *jc, __global const real *js, __global const real *jdy, __global const int *jsec,
-          const real R, const int kind, const real zcut, const int goff, __global real *out) {
+          const real R, const int kind, __global const real *cp, const real zcut, const int goff,
+          __global real *out) {
     __local real red[WG * GP];
+    real P[8];
+    for (int i = 0; i < 8; ++i) P[i] = cp[i];
     int g = get_group_id(0) + goff;
     int lid = get_local_id(0);
     int p0 = gstart[g], np = gcount[g];
@@ -199,6 +327,32 @@ void drop(__global const real *tri, __global const real *txmin,
     }
 }
 """
+
+#: fraises du noyau (``kind``) : boule, plate, torique, boule-cône (OpenCamLib ``BallCutter``, ``CylCutter``,
+#: ``BullCutter``, ``BallConeCutter``)
+KINDS = {"ball": 0, "cyl": 1, "bull": 2, "ballcone": 3}
+
+
+def cutter_params(name, *args):
+    """``(kind, R, params)`` du noyau pour une fraise OpenCamLib, calculés comme ses constructeurs :
+    ``("ball", d)``, ``("cyl", d)``, ``("bull", d, r)`` (r : rayon de coin), ``("ballcone", d1, d2, angle)``
+    (boule de diamètre d1 tangente au cône de demi-angle ``angle`` (rad) qui monte jusqu'au diamètre d2)."""
+    if name in ("ball", "cyl"):
+        return KINDS[name], args[0] / 2.0, []
+    if name == "bull":
+        d, r = args
+        return KINDS[name], d / 2.0, [d / 2.0 - r, r]
+    if name == "ballcone":
+        d1, d2, angle = args
+        r1, R2 = d1 / 2.0, d2 / 2.0
+        rc = r1 * math.cos(angle)  # BallConeCutter::BallConeCutter
+        h1 = r1 - math.sqrt(r1 * r1 - rc * rc)
+        off = -(rc / math.tan(angle) - h1)
+        h2 = R2 / math.tan(angle) + off
+        ch = R2 / math.tan(angle)  # ConeCutter(d2, angle) : longueur par défaut 10 au-dessus du cône
+        return KINDS[name], R2, [r1, rc, off, h2, ch, ch + 10.0, math.tan(angle)]
+    raise ValueError("cutter not supported on the GPU: %r" % (name,))
+
 
 #: secteurs d'angle de la grille (1° chacun)
 SECTORS = 360
@@ -384,8 +538,9 @@ class Engine(object):
             self.grids[key] = g
         return g
 
-    def drop(self, jobs, kind, R, W, report=None, zcut=0.0):
-        """Pointe de la fraise (``kind`` 0 boule, 1 plate ; rayon ``R``) pour chaque ``(theta, xs, dy)`` :
+    def drop(self, jobs, kind, R, W, report=None, zcut=0.0, params=()):
+        """Pointe de la fraise (``kind`` : ``KINDS`` ; rayon ``R``, ``params`` : ``cutter_params``) pour chaque
+        ``(theta, xs, dy)`` :
         liste de tableaux (NaN : rien sous la fraise), bornée à l'axe comme ``rotary._drop``. ``zcut`` > 0 (corps) :
         facettes sous cette hauteur ignorées (résultat utile inchangé au-dessus)."""
         np = _np()
@@ -428,6 +583,9 @@ class Engine(object):
         del gend
         bufs = [self._upload(k, v) for k, v in (("px", px), ("pjob", pjob), ("gstart", gstart), ("gcount", gcount),
                                                 ("jc", c), ("js", s), ("jdy", dys), ("jsec", sec.astype(np.int32)))]
+        cp = np.zeros(8)
+        cp[:len(params)] = params
+        cbuf = self._upload("cp", cp)
         obuf = self._buffer("out", n * 8)
         ng = len(gstart)
         a = 0
@@ -438,7 +596,7 @@ class Engine(object):
             t0 = time.perf_counter()
             self.kernel(self.queue, ((b - a) * 64,), (64,), self.tri_buf, self.txmin_buf, g["s_start_buf"],
                         g["s_ids_buf"], g["l_start_buf"], g["l_ids_buf"], np.float64(g["L0"]), *bufs,
-                        np.float64(R), np.int32(kind), np.float64(zcut), np.int32(a), obuf)
+                        np.float64(R), np.int32(kind), cbuf, np.float64(zcut), np.int32(a), obuf)
             self.queue.finish()
             dt = time.perf_counter() - t0
             work = float(cum[b - 1] - (cum[a - 1] if a else 0))
@@ -453,13 +611,14 @@ class Engine(object):
         self.queue.finish()
         return np.split(out, np.cumsum(sizes)[:-1])
 
-    def heights(self, jobs, R, bodies=(), r_all=None, report=None):
-        """``RotaryModel.heights`` (fraise boule de rayon ``R``, ``bodies`` [(rayon, hauteur)]) pour chaque job."""
+    def heights(self, jobs, R, bodies=(), r_all=None, report=None, kind=0, params=()):
+        """``RotaryModel.heights`` (fraise ``kind`` de rayon ``R`` et de paramètres ``params`` (``cutter_params``),
+        ``bodies`` [(rayon, hauteur)]) pour chaque job."""
         np = _np()
         maxdy = max([abs(float(j[2])) for j in jobs if len(j) > 2] + [0.0])
         if maxdy > 0.0:  # demi-largeur arrondie au demi-millimètre au-dessus : grille gardée d'un appel à l'autre
             maxdy = math.ceil(maxdy * 2.0) / 2.0
-        z = self.drop(jobs, 0, R, R + maxdy, report)
+        z = self.drop(jobs, kind, R, R + maxdy, report, params=params)
         if r_all is None:
             r_all = float(np.hypot(self.y, self.z).max())
         for radius, above in bodies or ():
@@ -544,7 +703,9 @@ def _serve(site):
 
             say("P 0 %d" % len(xs))
             bodies = [tuple(map(float, b)) for b in t["bodies"].reshape(-1, 2).tolist()]
-            zs = eng.heights(jobs, float(t["R"]), bodies, m[4], report)
+            kind = int(t["kind"]) if "kind" in t.files else 0
+            params = t["params"].tolist() if "params" in t.files else ()
+            zs = eng.heights(jobs, float(t["R"]), bodies, m[4], report, kind, params)
             out = task[:-4] + ".out.npy"
             np.save(out + ".part.npy", np.concatenate(zs) if zs else np.zeros(0))
             os.replace(out + ".part.npy", out)
