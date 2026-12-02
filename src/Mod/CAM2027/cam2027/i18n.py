@@ -175,6 +175,7 @@ CORE_STRINGS_FR = {
 
 try:
     from PySide import QtCore as _QtCore
+    from PySide import QtWidgets as _QtWidgets
 
     class CoreStringsTranslator(_QtCore.QTranslator):
         """Traduit en français quelques textes du cœur de FreeCAD, sans toucher aux fichiers amont : Qt interroge
@@ -199,6 +200,46 @@ def install_core_translator():
     if _core_translator is None:
         _core_translator = CoreStringsTranslator()
         _QtCore.QCoreApplication.installTranslator(_core_translator)
+    return True
+
+
+_status_hooked = None
+_status_filter = None
+
+
+def translate_status_message(text):
+    """Texte français d'un message d'état du cœur (``None`` si ce n'est pas l'un des leurs)."""
+    return CORE_STRINGS_FR.get(text) if language() == "fr" else None
+
+
+def install_status_translator(status_bar):
+    """Le cœur écrit « Importing project files... » dans la barre d'état sans passer par ``tr()`` (aucun traducteur ne
+    l'atteint) et, dans FreeCAD 1.1, dans une étiquette de la barre plutôt que dans son message : on réécrit le texte
+    anglais d'un des textes du cœur au moment où l'étiquette est peinte, et dans le message de la barre (C059). Sans
+    effet hors français ou déjà installé."""
+    global _status_hooked, _status_filter
+    if CoreStringsTranslator is None or language() != "fr" or status_bar is None or _status_hooked is status_bar:
+        return False
+
+    class _PaintFilter(_QtCore.QObject):
+        def eventFilter(self, obj, event):
+            if event.type() == _QtCore.QEvent.Paint:
+                french = translate_status_message(obj.text())
+                if french:
+                    obj.setText(french)
+            return False
+
+    _status_filter = _PaintFilter(status_bar)
+    for label in status_bar.findChildren(_QtWidgets.QLabel):
+        label.installEventFilter(_status_filter)
+
+    def _on_message(text):
+        french = translate_status_message(text)
+        if french:
+            status_bar.showMessage(french)
+
+    status_bar.messageChanged.connect(_on_message)
+    _status_hooked = status_bar
     return True
 
 

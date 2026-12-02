@@ -165,6 +165,7 @@ QPushButton:hover, QToolButton:hover {{ background-color: {selected}; }}
 QPushButton:pressed, QToolButton:pressed {{ background-color: {selected}; color: {selectedText}; border-color: {focus}; }}
 QPushButton:focus, QToolButton:focus {{ border: 2px solid {focus}; }}
 QPushButton:disabled, QToolButton:disabled {{ background-color: {surface}; color: {disabledText}; border-color: {divider}; }}
+QToolButton[family]:checked {{ background-color: {primary}; color: {onPrimary}; border: 1px solid {primary}; font-weight: 600; }}
 QPushButton[role="primary"] {{ background-color: {primary}; color: {onPrimary}; border: 1px solid {primary}; font-weight: 600; }}
 QPushButton[role="primary"]:hover {{ background-color: {primaryHover}; }}
 QPushButton[role="primary"]:focus {{ border: 2px solid {focus}; }}

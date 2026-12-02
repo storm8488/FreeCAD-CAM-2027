@@ -404,7 +404,7 @@ class Shell(QtCore.QObject):
         if doc is None:
             self.project_label.setText("<span style='color:%s'>%s</span>" % (theme.color("muted"), tr("No project")))
             return
-        modified = self.mw.isWindowModified()
+        modified = self.mw.isWindowModified() or not doc.FileName  # jamais enregistré : « non enregistré » (C065)
         state_text = tr("not saved") if modified else tr("saved")
         self.project_label.setText("<b>%s</b> <span style='color:%s'>· %s</span>" % (
             doc.Label, theme.color("warning" if modified else "muted"), state_text))

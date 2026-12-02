@@ -951,6 +951,8 @@ class Navigator(QtWidgets.QWidget):
         proj = state.active_project()
         items = self.tree.selectedItems()
         if proj is None or not items:
+            if proj is not None and not quiet:
+                self._hint_no_selection()
             return None, None
         op = proj.doc.getObject(items[0].data(COL_NAME, QtCore.Qt.UserRole))
         from ..project import indexing
@@ -961,6 +963,15 @@ class Navigator(QtWidgets.QWidget):
             _info(tr("A axis positionings are managed automatically: edit, move or delete the operations instead."))
             return None, None
         return proj, op
+
+    def _hint_no_selection(self):
+        """Modifier / Dupliquer / Supprimer sans ligne choisie : un message le dit, au lieu de ne rien faire (C076)."""
+        text = tr("Select an operation in the list first.")
+        try:
+            FreeCADGui.getMainWindow().statusBar().showMessage(text, 6000)
+        except Exception:
+            pass
+        QtWidgets.QToolTip.showText(QtGui.QCursor.pos(), text, self.tree)
 
     def _select_in_3d(self):
         proj, op = self._selected(quiet=True)
@@ -1015,6 +1026,8 @@ class Navigator(QtWidgets.QWidget):
         self._reselect(op.Name)
 
     def edit_selected(self):
+        if not self.tree.selectedItems() and self.tree.topLevelItemCount() == 1:
+            self.tree.setCurrentItem(self.tree.topLevelItem(0))  # l'unique opération : Modifier l'ouvre (C076)
         proj, op = self._selected()
         if op is None:
             return

@@ -11,7 +11,7 @@ en 3D mais **pas encore prises en compte** par le contrôle de collision.
 import FreeCAD
 import Path.Main.Stock as PathStock
 
-from ..i18n import UserError
+from ..i18n import UserError, tr
 
 ORIGIN_CHOICES = ("stock_top_front_left", "stock_top_center", "stock_bottom_front_left", "model_origin")
 
@@ -94,7 +94,7 @@ def set_stock(job, spec):
         if old is not None and old.Name != stock.Name:
             old.Label = "StockRemoved"  # libère l'étiquette avant la suppression (différée sur 1.1)
             doc.removeObject(old.Name)
-        stock.Label = "Stock"
+        stock.Label = tr("Stock")  # « Brut » : le nom interne (Name) ne change pas
         if stock.ViewObject:
             stock.ViewObject.Transparency = 80
         doc.recompute()
