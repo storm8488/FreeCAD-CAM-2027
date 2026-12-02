@@ -15,7 +15,7 @@ import math
 
 import FreeCAD
 
-from ..i18n import UserError
+from ..i18n import UserError, tr
 
 SETUP_PROP = "JobSetup"
 PROJECT_TYPES = ("single", "double", "rotary")
@@ -323,6 +323,37 @@ def adopt_import(proj, res):
     models = merge_parts(proj, models)
     place_in_stock(proj, models)
     return add_models(proj, models)
+
+
+def place_drawing(proj, res):
+    """Astra C097 : dessin 2D importé dans un projet qui a déjà sa pièce (plateau puis SVG) : il restait où le
+    fichier le mettait, à l'écart du brut. Hors du dessus du brut, il est posé au centre de ce dessus. Retourne les
+    lignes du message (``[]`` : déjà dans le brut, rien bougé) ; ``None`` sans pièce dans le job (indication du
+    panneau sous le dessin, inchangée). Brut rond : à l'appelant de ne pas appeler (dessin déroulé)."""
+    if res.kind != "vector" or not proj.has_job or not list(proj.job.Model.Group):
+        return None
+    from . import sheet as sheetmod
+
+    names = {o.Name for o in res.objects}
+    vectors = [o for o in sheetmod.vector_objects(proj.doc) if o.Name in names]
+    if not vectors:
+        return None
+    sb = proj.stock_bounds()
+    bb = FreeCAD.BoundBox()
+    for o in vectors:
+        bb.add(o.Shape.BoundBox)
+    inside = (bb.XMin >= sb["xmin"] - EPS and bb.XMax <= sb["xmax"] + EPS and bb.YMin >= sb["ymin"] - EPS
+              and bb.YMax <= sb["ymax"] + EPS and sb["zmin"] - EPS <= bb.ZMax <= sb["zmax"] + EPS)
+    if inside:
+        return []
+    faces = [f for f in (proj.doc.getObject(o.Name + sheetmod.FACE_SUFFIX) for o in vectors) if f is not None]
+    place_in_stock(proj, vectors + faces)
+    lines = [tr("2D drawing placed on the top of the stock, centered (it was outside the stock): move it if needed.")]
+    sx, sy = sb["xmax"] - sb["xmin"], sb["ymax"] - sb["ymin"]
+    if bb.XLength > sx + EPS or bb.YLength > sy + EPS:
+        lines.append(tr("The drawing ({w} x {h} mm) is larger than the stock ({sw} x {sh} mm): scale it or enlarge the stock.",
+                        w="%.4g" % bb.XLength, h="%.4g" % bb.YLength, sw="%.4g" % sx, sh="%.4g" % sy))
+    return lines
 
 
 def merge_parts(proj, models):
