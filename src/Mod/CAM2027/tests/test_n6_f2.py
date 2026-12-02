@@ -10,10 +10,15 @@ EXPECTED = ["rotary4_rough", "rotary4_finish", "rotary4_rest", "rotary", "wrap_e
 
 @unittest.skipIf(_app() is None, "no offscreen Qt application in FreeCADCmd")
 class TestFourAxisGroup(_ProjectCase):
-    def _page(self, rotary):
+    def _page(self, rotary, project_type=None):
         from cam2027.gui.addop import AddOperationPage
+        from cam2027.project import jobsetup
 
         self.proj.machine.rotary.present = rotary
+        if project_type:  # type de projet choisi dans PRÉPARER (1 face, 2 faces, rotatif)
+            setup = jobsetup.read(self.proj)
+            setup["project_type"] = project_type
+            jobsetup.write(self.proj, setup)
         page = AddOperationPage(self.proj, [])
         self.addCleanup(page.deleteLater)
         return page
@@ -24,11 +29,20 @@ class TestFourAxisGroup(_ProjectCase):
         self.assertEqual(list(page.family_buttons)[0], "facing")
 
     def test_group_first_with_a_axis(self):
-        page = self._page(True)
+        # règle du 2 décembre 09:10 (C025) : en premier seulement dans un projet rotatif (axe A choisi dans PRÉPARER)
+        page = self._page(True, "rotary")
         self.assertEqual(list(page.four_axis_buttons), EXPECTED)
         body = page.blocks["result"].body_layout
         self.assertIs(body.itemAt(0).widget(), page.four_axis_group)  # avant la grille des familles
         self.assertEqual(page.four_axis_group.title(), "4 axes")
+
+    def test_group_not_first_in_single_sided_project_with_a_axis(self):
+        for ptype in ("single", "double"):
+            page = self._page(True, ptype)
+            self.assertEqual(list(page.four_axis_buttons), EXPECTED, ptype)  # toujours disponible
+            body = page.blocks["result"].body_layout
+            self.assertIsNot(body.itemAt(0).widget(), page.four_axis_group, ptype)
+            self.assertIs(body.itemAt(body.count() - 1).widget(), page.four_axis_group, ptype)  # après les familles
 
     def test_buttons_open_the_right_dialog(self):
         from cam2027.gui import commands
