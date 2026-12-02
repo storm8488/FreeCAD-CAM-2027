@@ -376,6 +376,30 @@ def _shape_fp(obj):
     return fp
 
 
+_BB_MEMO = {}
+
+
+def shape_bound_box(obj):
+    """[N6 FZ3] Boîte englobante de la forme de ``obj`` (copie), gardée pour la même forme OpenCascade
+    (``isSame`` : même forme, même placement) : OpenCascade la recalcule à chaque ``Shape.BoundBox``, 1,4 s
+    d'interface figée pour la carpe koï (1,15 M faces), plusieurs fois par calcul (estimation, profondeurs). La
+    mémoire garde la forme (comme ``rotary._model_fingerprint``) : un ``hashCode`` seul peut être repris par une
+    nouvelle forme créée à la même adresse après une modification ; une seule forme gardée par objet."""
+    import FreeCAD
+
+    shape = obj.Shape
+    key = (getattr(obj.Document, "Uid", obj.Document.Name), obj.Name)
+    held = _BB_MEMO.get(key)
+    if held is not None and held[0].isSame(shape):
+        bb = held[1]
+    else:
+        bb = shape.BoundBox
+        if len(_BB_MEMO) >= 64:
+            _BB_MEMO.clear()
+        _BB_MEMO[key] = (shape, bb)
+    return FreeCAD.BoundBox(bb)
+
+
 def drawing_fingerprint(project, rec):
     """Empreinte du dessin déroulé (forme et position de chaque objet), du brut rond (rayon, placement, boîte) et de
     l'axe A du profil (centre, sens) d'une opération enroulée : elle change quand l'un d'eux change après le calcul
@@ -416,9 +440,10 @@ def allow_job_without_model():
     """Opération enroulée (« Custom » ``CAM2027Wrap``) dans un job sans pièce (brut rond posé par ses dimensions,
     puis un dessin) : FreeCAD refuse d'en construire le parcours (« le job n'a pas d'objet de base ») et le
     programme sortait sans aucun mouvement. Son parcours ne dépend que de son G-code : le job et son brut
-    suffisent. Posé une fois par session."""
+    suffisent. Posé une fois par session (avec ``fast_model_bound_box``)."""
     import Path.Op.Custom as Custom
 
+    fast_model_bound_box()
     cls = Custom.ObjectCustom
     if getattr(cls, "_cam2027_without_model", False):
         return
@@ -449,3 +474,29 @@ def allow_job_without_model():
     cls._setBaseAndStock = _setBaseAndStock
     cls.updateDepths = updateDepths
     cls._cam2027_without_model = True
+
+
+def fast_model_bound_box():
+    """[N6 FZ3] Boîte de la pièce du job (``ObjectJob.modelBoundBox``, lue par FreeCAD à chaque exécution d'une
+    opération pour ses profondeurs) par ``shape_bound_box`` : même résultat, sans recalculer la boîte de la surface
+    importée (1,4 s d'interface figée par opération pour la carpe koï, C007). Objets sans forme, groupe vide ou forme
+    nulle : calcul de FreeCAD. Posé une fois par session."""
+    import FreeCAD
+    import Path.Main.Job as PathJob
+
+    cls = PathJob.ObjectJob
+    if getattr(cls, "_cam2027_fast_bound_box", False):
+        return
+    model_bound_box = cls.modelBoundBox
+
+    def modelBoundBox(self, obj):
+        group = obj.Model.Group
+        if not group or any(getattr(o, "Shape", None) is None or o.Shape.isNull() for o in group):
+            return model_bound_box(self, obj)
+        bb = FreeCAD.BoundBox()
+        for o in group:
+            bb.add(shape_bound_box(o))
+        return bb
+
+    cls.modelBoundBox = modelBoundBox
+    cls._cam2027_fast_bound_box = True
