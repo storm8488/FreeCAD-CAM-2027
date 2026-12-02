@@ -589,8 +589,12 @@ def restore_light_surface(obj):
         gdoc = FreeCADGui.getDocument(obj.Document.Name)
     modified = gdoc.Modified if gdoc is not None else None
     placement = obj.Placement  # affecter la forme remet le placement à celui de la forme
+    # [N1] forme placée avant d'être affectée : le placement remis après la mettait à jour une seconde fois
+    # (~1,5 s d'interface figée par mise à jour pour la carpe, son fournisseur de vue relit la forme même masqué)
+    shape.Placement = placement
     obj.Shape = shape
-    obj.Placement = placement
+    if not obj.Placement.isSame(placement, 0.0):
+        obj.Placement = placement
     obj.purgeTouched()
     if gdoc is not None:
         gdoc.Modified = modified
@@ -679,8 +683,10 @@ def light_surface_clone(clone):
         m.scale(scale)
         shape.transformShape(m, False, True)
         shape.Placement = inner
+    shape.Placement = placement  # [N1] une seule mise à jour de la forme (voir ``restore_light_surface``)
     clone.Shape = shape
-    clone.Placement = placement
+    if not clone.Placement.isSame(placement, 0.0):
+        clone.Placement = placement
     proxy = getattr(clone, "Proxy", None)
     if hasattr(proxy, "props_changed_clear"):
         proxy.props_changed_clear()
