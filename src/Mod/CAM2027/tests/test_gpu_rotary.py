@@ -205,6 +205,39 @@ class TestGpuMatchesCpu(unittest.TestCase):
     def test_ball_with_bodies(self):
         self._compare([(4.0, 6.0), (8.0, 30.0), (20.0, 500.0)])
 
+    def test_long_and_axis_facets(self):
+        """Facettes longues en X (zones interdites : cylindres triangulés d'un bout à l'autre), facettes qui
+        traversent l'axe ou passent tout près (gardées pour tous les angles, devant et derrière l'axe)."""
+        import numpy as np
+
+        from cam2027.project import rotary
+
+        base = self.model
+        na = 8  # 16 facettes longues : moins de 0,1 % du maillage, donc dans la liste des longues
+        t = np.linspace(0.0, 2 * np.pi, na, endpoint=False)
+        ring = np.stack([np.cos(t), np.sin(t)], axis=1)
+        extra = [np.c_[np.full(na, 8.0), 14.0 * ring], np.c_[np.full(na, 52.0), 14.0 * ring]]  # long cylindre R14
+        cross = np.array([[20.0, -6.0, -1.0], [24.0, 6.0, 0.5], [22.0, 0.3, 13.0],  # traverse l'axe
+                          [30.0, -2.0, 2.5], [34.0, 2.0, 2.4], [32.0, 0.0, -15.0],
+                          [40.0, -30.0, 3.0], [41.0, 30.0, 3.0], [40.5, 0.0, -2.0]])  # très large, près de l'axe
+        v = np.vstack([base.v] + extra + [cross])
+        n0 = len(base.v)
+        i = np.arange(na)
+        cyl = np.r_[np.c_[n0 + i, n0 + (i + 1) % na, n0 + na + i], np.c_[n0 + (i + 1) % na, n0 + na + (i + 1) % na,
+                                                                         n0 + na + i]]
+        k = n0 + 2 * na
+        m = rotary.RotaryModel.__new__(rotary.RotaryModel)
+        m.v = v
+        m.f = np.vstack([base.f, cyl, [[k, k + 1, k + 2], [k + 3, k + 4, k + 5], [k + 6, k + 7, k + 8]]])
+        m.y, m.z = v[:, 1], v[:, 2]
+        m.r = np.hypot(m.y, m.z)
+        old = type(self).model
+        type(self).model = m
+        try:
+            self._compare([(4.0, 6.0)])
+        finally:
+            type(self).model = old
+
     def test_heights_entry_point(self):
         """``rotary._heights`` passe par le GPU (processus gardé d'un appel à l'autre) et rend les mêmes hauteurs."""
         import numpy as np
