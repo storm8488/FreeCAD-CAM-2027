@@ -236,10 +236,11 @@ class Project(object):
                 out.append(o)
         return out
 
-    def import_model(self, path, label=None, matrix=None, keep_above_z=None):
+    def import_model(self, path, label=None, matrix=None, keep_above_z=None, source_mesh=None):
         key = os.path.normcase(os.path.abspath(path))
         done = json.loads(getattr(self.info, "ImportedFiles", "") or "[]")
-        res = importers.import_file(self.doc, path, label, matrix=matrix, keep_above_z=keep_above_z)
+        res = importers.import_file(self.doc, path, label, matrix=matrix, keep_above_z=keep_above_z,
+                                    source_mesh=source_mesh)
         if res.kind == "vector":
             from . import templates
 
@@ -277,7 +278,7 @@ class Project(object):
                         "origin": [b["xmin"], b["ymin"], b["zmin"]]})
         return True
 
-    def place_model(self, path, spec, discard_below=False, label=None):
+    def place_model(self, path, spec, discard_below=False, label=None, source_mesh=None):
         """Importe ``path`` placé dans le brut du job (``modelplace.placement_matrix``) et l'ajoute à la pièce
         du job, sans changer le brut. ``spec`` doit contenir la boîte du fichier (``source_box``, FreeCAD.BoundBox).
         Retourne ``(ImportResult, clones ajoutés au job, info)``."""
@@ -287,7 +288,8 @@ class Project(object):
             raise UserError("the project has no stock yet: define the stock first")
         self.freeze_stock()
         matrix, info = modelplace.placement_matrix(spec["source_box"], spec, self.stock_bounds())
-        res = self.import_model(path, label, matrix=matrix, keep_above_z=info["zero_z"] if discard_below else None)
+        res = self.import_model(path, label, matrix=matrix, keep_above_z=info["zero_z"] if discard_below else None,
+                                source_mesh=source_mesh)
         # [A+B] comme une pièce posée par « Dimensions du brut » : corps empilés fusionnés, brut transparent
         models = jobsetup.merge_parts(self, [o for o in res.objects if self._is_model(o)])
         clones = self.add_models_to_job(models)

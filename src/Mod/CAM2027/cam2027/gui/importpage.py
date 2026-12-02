@@ -749,7 +749,8 @@ class ImportPage(Page):
         with undo.transaction(self.proj.doc, tr("Import a 3D model")):
             try:
                 with busy(tr("Importing {file}...", file=name)) as b:
-                    res, clones, _info_place = self.proj.place_model(self.path, spec, discard_below=discard)
+                    res, clones, _info_place = self.proj.place_model(self.path, spec, discard_below=discard,
+                                                                   source_mesh=self.mesh)
             except Exception as exc:
                 _warn(tr("Import failed: {error}", error=tr_msg(exc)))
                 return False

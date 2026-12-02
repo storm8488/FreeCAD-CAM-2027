@@ -132,10 +132,30 @@ def _draft_without_transactions(import_dxf):
         import_dxf.DxfDraftPostProcessor = cls
 
 
-def import_file(doc, path, label=None, matrix=None, keep_above_z=None):
+def _plain_binary_stl(path, facets):
+    """The preview mesh omits import metadata: only reuse a plain binary STL.
+
+    ASCII STL may have named solids; binary STL may carry header/per-facet colours.
+    Scan the attribute bytes without rebuilding the mesh or its topology.
+    """
+    import struct
+    import numpy
+
+    with open(path, "rb") as stream:
+        header = stream.read(84)
+        if (len(header) != 84 or b"COLOR=" in header[:80].upper()
+                or struct.unpack("<I", header[80:])[0] != facets
+                or os.fstat(stream.fileno()).st_size != 84 + 50 * facets):
+            return False
+        records = numpy.fromfile(stream, dtype=[("geometry", "V48"), ("attribute", "<u2")], count=facets)
+        return len(records) == facets and not records["attribute"].any()
+
+
+def import_file(doc, path, label=None, matrix=None, keep_above_z=None, source_mesh=None):
     """Importe ``path`` dans ``doc``. ``matrix`` (FreeCAD.Matrix) : placement du modèle dans le brut, appliqué
     aux maillages avant leur conversion et aux formes des solides ; ``keep_above_z`` : ce qui est sous ce plan
-    est rejeté (voir ``modelplace``)."""
+    est rejeté (voir ``modelplace``). ``source_mesh`` : STL déjà lu par la page de placement, jamais modifié ;
+    les autres formats gardent leur lecteur (plusieurs objets possibles, notamment en 3MF)."""
     if not os.path.isfile(path):
         raise FileNotFoundError(path)
     ext = os.path.splitext(path)[1].lower()
@@ -158,7 +178,14 @@ def import_file(doc, path, label=None, matrix=None, keep_above_z=None):
         elif ext in (".stl", ".obj", ".3mf", ".ast", ".ply", ".off"):
             import Mesh
 
-            Mesh.insert(path, doc.Name)
+            if ext == ".stl" and source_mesh is not None and _plain_binary_stl(path, source_mesh.CountFacets):
+                # PropertyMesh takes its own copy; placement/clipping must not change the page's source.
+                name = os.path.splitext(os.path.basename(path))[0]
+                obj = doc.addObject("Mesh::Feature", name)
+                obj.Label = name
+                obj.Mesh = source_mesh
+            else:
+                Mesh.insert(path, doc.Name)
             kind = "mesh"
         elif ext == ".svg":
             import importSVG
@@ -305,7 +332,7 @@ def _place(doc, objects, matrix, keep_above_z, kind):
     for o in objects:
         mesh = getattr(o, "Mesh", None)
         if kind == "mesh" and mesh is not None:
-            to_solid = mesh.isSolid() and mesh.CountFacets <= MESH_SOLID_MAX_FACETS
+            to_solid = mesh.CountFacets <= MESH_SOLID_MAX_FACETS and mesh.isSolid()
             modelplace.bake_mesh(o, matrix, None if to_solid else keep_above_z)
         elif o.isDerivedFrom("Part::Feature") and not o.Shape.isNull():
             modelplace.bake_part(o, matrix, keep_above_z)
@@ -333,10 +360,11 @@ def meshes_to_solids(doc, objects):
             warnings.append(Msg("{name}: no triangle in the file (empty or damaged)", name=o.Label))
             doc.removeObject(o.Name)
             continue
-        if mesh.isSolid() and mesh.CountFacets <= MESH_SOLID_MAX_FACETS:
+        closed = mesh.isSolid()
+        if closed and mesh.CountFacets <= MESH_SOLID_MAX_FACETS:
             out.append(mesh_to_solid(doc, o))
             continue
-        why = (Msg("open mesh") if not mesh.isSolid()
+        why = (Msg("open mesh") if not closed
                else Msg("{n} triangles, too large to convert to a solid", n=mesh.CountFacets))
         try:
             surface = mesh_to_surface(doc, o)
