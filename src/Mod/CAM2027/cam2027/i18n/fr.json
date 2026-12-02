@@ -1391,7 +1391,7 @@
   "Stepover (% of the diameter)": "Pas latéral (% du diamètre)",
   "Stepover along the surface (mm)": "Pas le long de la surface (mm)",
   "rotary finishing needs a flat, ball or bull nose end mill": "la finition rotative exige une fraise plate, boule ou torique",
-  "rotary finishing: the part (radius {r:.2f} mm) is larger than the round stock ({s:.2f} mm)": "finition rotative : la pièce (rayon {r:.2f} mm) dépasse le brut rond ({s:.2f} mm)",
+  "{op}: the part (radius {r:.2f} mm) is larger than the round stock ({s:.2f} mm)": "{op} : la pièce (rayon {r:.2f} mm) dépasse le brut rond ({s:.2f} mm)",
   "rotary finishing: the stepover and the sample interval must be positive": "finition rotative : le pas et l'intervalle d'échantillonnage doivent être positifs",
   "unknown rotary operation {kind}": "opération rotative inconnue : {kind}",
   "wrapped contour and pocket need an end mill (flat, ball or bull nose)": "le contour et la poche enroulés exigent une fraise (plate, boule ou torique)",

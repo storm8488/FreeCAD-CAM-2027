@@ -479,12 +479,17 @@ class RotaryModel(object):
         (jamais dedans) ; ``r_max``, ``x_min`` et ``x_max`` restent ceux de la pièce.
 
         ``mesh_tol`` (mm) : un maillage importé est allégé à cet écart près de sa surface (``meshlod``) ; 0 : tel
-        quel. ``mesh_info`` : triangles avant / après (None sans allègement)."""
+        quel. ``mesh_info`` : triangles avant / après (None sans allègement).
+
+        ``r_part`` : plus grand rayon des sommets de la vraie pièce (maillage d'origine, avant allègement), celui que
+        l'import compare au brut rond ; le maillage allégé peut sortir de quelques centièmes (``r_max`` : figurine
+        ajustée à Ø50, 25,01 mm) : le contrôle « la pièce tient dans le brut » se fait sur ``r_part`` [N6 FZ7]."""
         np = _np()
         from . import meshlod
         from .sim import _mesh_source
 
         verts, tris = [], []
+        r_part = 0.0
         self.mesh_info = None
         for shape in shapes:
             base = sum(len(a) for a in verts)
@@ -492,6 +497,9 @@ class RotaryModel(object):
             # triangulation des 578 258 faces de la figurine était un seul appel d'OpenCascade de 50 s
             source = _mesh_source(shape)
             if source is not None:
+                real = np.asarray(source[0], dtype=float).reshape(-1, 3)
+                if len(real):
+                    r_part = max(r_part, float(np.hypot(real[:, 1] - center[0], real[:, 2] - center[1]).max()))
                 v, f, info = meshlod.for_toolpath(source[0], source[1], mesh_tol)
                 if info is not None:
                     prev = self.mesh_info or {"before": 0, "after": 0}
@@ -503,10 +511,13 @@ class RotaryModel(object):
             v, f = shape.tessellate(deflection)
             verts.append(np.array([(p.x, p.y, p.z) for p in v], dtype=float))
             tris.append(np.array(f, dtype=np.int64) + base)
+            if len(v):
+                r_part = max(r_part, float(np.hypot(verts[-1][:, 1] - center[0], verts[-1][:, 2] - center[1]).max()))
         cy, cz = center
         part = np.vstack(verts)
         r = np.hypot(part[:, 1] - cy, part[:, 2] - cz)
         self.r_max = float(r.max())
+        self.r_part = r_part
         self.x_min, self.x_max = float(part[:, 0].min()), float(part[:, 0].max())
         if obstacles:
             import FreeCAD
@@ -2050,16 +2061,14 @@ def _generate(project, op):
         hit = _MEMO.get(key) if key is not None else None
         if hit is None:
             model = RotaryModel(shapes, (cy, cz), mesh_tol=p["mesh_tol"])
-            extent = (model.r_max, model.x_min, model.x_max)
+            extent = (model.r_max, model.x_min, model.x_max, model.r_part)
         else:
             extent = hit[0]
-        r_max, x_min, x_max = extent
+        r_max, x_min, x_max, r_part = extent
         from .rotary_scallop import resolve_stepover
 
         step = resolve_stepover(spec, p, r_max)
-        if r_max > radius + 1e-6:
-            raise UserError("rotary finishing: the part (radius {r:.2f} mm) is larger than the round stock ({s:.2f} mm)",
-                            r=r_max, s=radius)
+        _check_part_in_stock(r_part, radius, op.Label)
         if p.get("spiral"):
             rot = project.machine.rotary
             turns = math.ceil((x_max - x_min) / step) + 2
@@ -2266,7 +2275,7 @@ def _compute4(project, op, rec, center, radius, zones):
         if not simulated:
             raise UserError(REST4_NO_PREVIOUS, op=op.Label)
     model = RotaryModel(shapes, center, obstacles=_obstacles(zones), mesh_tol=p["mesh_tol"])
-    _check_part_in_stock(model.r_max, radius)
+    _check_part_in_stock(model.r_part, radius, op.Label)
     cutter = cutter_from_spec(spec)
     if kind == "rotary4_rough":
         moves, info, stock = rough_moves(model, radius, cutter, tool_r, p["stepover"], p["sample"], safe,
@@ -2612,10 +2621,14 @@ def estimate_plan(project, kind, params, tool):
     return reduce_s + units * per_angle / workers, units
 
 
-def _check_part_in_stock(r_max, radius):
-    if r_max > radius + 1e-6:
-        raise UserError("rotary finishing: the part (radius {r:.2f} mm) is larger than the round stock ({s:.2f} mm)",
-                        r=r_max, s=radius)
+PART_OUT_OF_STOCK = "{op}: the part (radius {r:.2f} mm) is larger than the round stock ({s:.2f} mm)"
+
+
+def _check_part_in_stock(r_part, radius, op_label):
+    """Même règle que l'import (``modelplace.radial_overflow``, 1e-6 mm) sur les sommets de la vraie pièce
+    (``RotaryModel.r_part``) ; le message nomme l'opération calculée (ébauche, finition, reprise) [N6 FZ7]."""
+    if r_part > radius + 1e-6:
+        raise UserError(PART_OUT_OF_STOCK, op=op_label, r=r_part, s=radius)
 
 
 def _post_precision(machine):
