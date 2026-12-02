@@ -1096,16 +1096,27 @@ def _mesh_source(shape):
             try:
                 if not src.isPartner(shape):
                     continue
-                points, facets = mesh.Mesh.Topology
-                if not facets or len(facets) != shape.countElement("Face"):
-                    return None
-                pts = np.array([[v.x, v.y, v.z] for v in points], dtype=float)
-                tri = np.asarray(facets, dtype=int).reshape(-1, 3)
+                kernel = mesh.Mesh
+                signature = (kernel.CountPoints, kernel.CountFacets, repr(kernel.BoundBox))
+                known = _mesh_source_known(src, signature)
+                if known is not None:
+                    raw, tri = known
+                else:
+                    points, facets = kernel.Topology
+                    if not facets or len(facets) != shape.countElement("Face"):
+                        return None
+                    # 3 x plus rapide que la liste de listes (0,5 s sur la carpe de 1,15 M facettes), mêmes valeurs
+                    raw = np.fromiter((c for v in points for c in (v.x, v.y, v.z)), dtype=float,
+                                      count=3 * len(points)).reshape(-1, 3)
+                    tri = np.asarray(facets, dtype=int).reshape(-1, 3)
                 m = shape.Placement.multiply(src.Placement.inverse()).toMatrix()
                 R = np.array([[m.A11, m.A12, m.A13], [m.A21, m.A22, m.A23], [m.A31, m.A32, m.A33]])
-                pts = pts @ R.T + np.array([m.A14, m.A24, m.A34])
+                pts = raw @ R.T + np.array([m.A14, m.A24, m.A34])
             except Exception:
                 return None
+            if known is not None:
+                # déjà contrôlés sur cette surface (mêmes faces, même placement) et ce maillage : contrôle identique
+                return pts, tri
             # première face de chaque morceau de la surface (``importers.MESH_SURFACE_CHUNK`` facettes) et dernière
             # face : mêmes sommets que les facettes correspondantes du maillage, sinon maillage déplacé ou modifié
             # depuis (ou autre découpage) : triangulation de la surface
@@ -1123,7 +1134,33 @@ def _mesh_source(shape):
                 if (index >= len(tri) or len(corners) != 3
                         or max(np.abs(pts[tri[index]] - p).max(axis=1).min() for p in corners) > 1e-6):
                     return None
+            raw.setflags(write=False)
+            tri.setflags(write=False)
+            _MESH_SOURCES.append((src, signature, raw, tri))
+            del _MESH_SOURCES[:-_MESH_SOURCES_MAX]
             return pts, tri
+    return None
+
+
+#: triangles lus et contrôlés par ``_mesh_source`` : ``[(forme de la surface, signature du maillage, points dans le
+#: repère du maillage, triangles)]``. Relire les 577 600 sommets de la carpe prenait 1 à 3 s, à chaque calcul et à
+#: chaque empreinte d'opération 4 axes (``rotary._model_fingerprint``) : pauses de l'interface. La forme gardée ici
+#: reste vivante (son TShape ne peut pas être réutilisé par une autre) : même forme (``isSame``) = mêmes faces au
+#: même placement ; une surface remplacée (relief modifié) ou un maillage changé (nombre de points ou de facettes,
+#: boîte) ne correspond plus et se relit.
+_MESH_SOURCES = []
+_MESH_SOURCES_MAX = 2
+
+
+def _mesh_source_known(src, signature):
+    for i, (held, sig, raw, tri) in enumerate(_MESH_SOURCES):
+        try:
+            same = sig == signature and held.isSame(src)
+        except Exception:
+            same = False
+        if same:
+            _MESH_SOURCES.append(_MESH_SOURCES.pop(i))
+            return raw, tri
     return None
 
 
