@@ -6,6 +6,7 @@ import math
 
 from ..i18n import tr, tr_msg
 from .labels import preset_label
+from ..project import progress
 from ..project import rotary
 from ..project import wrap as wrapmod
 from . import theme
@@ -26,6 +27,9 @@ WRAP_TOOL_NOTE = ("Wrapped contour and pocket: a V-bit, engraving or tapered cut
                   "the final depth (sloped walls, V grooves left on a pocket floor).")
 #: contour et poche enroulés : pourquoi la bibliothèque refuse un outil (foret, fraise à fileter...)
 WRAP_TOOL_REASON = "wrapped contour and pocket need a milling cutter (flat, ball, bull nose, V, engraving or tapered)"
+#: tolérance du maillage allégé pour le calcul (``meshlod``)
+MESH_TOL_TIP = ("An imported mesh is lightened for the computation, never further than this distance from its surface "
+                "(checked on every triangle). 0 = whole mesh (slower). The material check uses the whole mesh.")
 
 
 class RotaryDialog(QtWidgets.QDialog):
@@ -99,6 +103,9 @@ class RotaryDialog(QtWidgets.QDialog):
         self.sample = self._spin(0.01, 5.0, p.get("sample", 0.25))
         self.leave = self._spin(0.0, 10.0, p.get("leave", 0.0))
         self.safe = self._spin(0.5, 200.0, p.get("safe_margin", 5.0))
+        # maillage importé allégé pour le calcul, à cet écart près de sa surface (0 : maillage entier)
+        self.mesh_tol = self._spin(0.0, 1.0, p.get("mesh_tol", rotary.meshlod.DEFAULT_TOL))
+        self.mesh_tol.setToolTip(tr(MESH_TOL_TIP))
         self.spiral = QtWidgets.QComboBox()
         self.spiral.addItem(tr("Lines along the axis"), False)
         self.spiral.addItem(tr("Spiral (A turns continuously)"), True)
@@ -151,7 +158,8 @@ class RotaryDialog(QtWidgets.QDialog):
                 ("tilt", "Rest pass", self.tilt),
                 ("tilt_deg", "Tilt angle (deg)", self.tilt_deg),
                 ("rest", "Rest threshold (mm)", self.rest),
-                ("safe", "Safe height above the surface (mm)", self.safe)):
+                ("safe", "Safe height above the surface (mm)", self.safe),
+                ("mesh_tol", "Mesh tolerance (mm)", self.mesh_tol)):
             lab = QtWidgets.QLabel(tr(label))
             form.addRow(lab, widget)
             self.rows[key] = (lab, widget)
@@ -159,6 +167,11 @@ class RotaryDialog(QtWidgets.QDialog):
         self.info.setWordWrap(True)
         theme.set_role(self.info, "muted")
         form.addRow(self.info)
+        # durée estimée du calcul, avant de le lancer (gros maillages : plusieurs minutes)
+        self.estimate = QtWidgets.QLabel()
+        self.estimate.setWordWrap(True)
+        theme.set_role(self.estimate, "muted")
+        form.addRow(self.estimate)
         self.buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
@@ -169,6 +182,10 @@ class RotaryDialog(QtWidgets.QDialog):
         self.manual_stepover.toggled.connect(self._update_scallop)
         self.spiral.currentIndexChanged.connect(self._update_scallop)
         self.asm.changed.connect(self._update_scallop)
+        for spin in (self.stepover, self.sample, self.mesh_tol, self.scallop):
+            spin.valueChanged.connect(self._update_estimate)
+        self.manual_stepover.toggled.connect(self._update_estimate)
+        self.asm.changed.connect(self._update_estimate)
         self._update()
 
     @staticmethod
@@ -201,11 +218,12 @@ class RotaryDialog(QtWidgets.QDialog):
         shown = {"wrap_contour": ("depth", "step_down", "side", "radial", "safe"),
                  "wrap_pocket": ("depth", "step_down", "stepover", "radial", "safe"),
                  "rotary3d": ("spiral", "step_down", "scallop", "manual_stepover", "scallop_note", "stepover",
-                              "sample", "leave", "safe"),
-                 "rotary4_rough": ("step_down", "stepover", "sample", "leave", "safe"),
+                              "sample", "leave", "safe", "mesh_tol"),
+                 "rotary4_rough": ("step_down", "stepover", "sample", "leave", "safe", "mesh_tol"),
                  "rotary4_finish": ("from_rough", "scallop", "manual_stepover", "scallop_note", "stepover",
-                                    "sample", "tilt", "tilt_deg", "rest", "safe"),
-                 "rotary4_rest": ("excess", "stepover", "sample", "tilt", "tilt_deg", "rest", "safe")}[kind]
+                                    "sample", "tilt", "tilt_deg", "rest", "safe", "mesh_tol"),
+                 "rotary4_rest": ("excess", "stepover", "sample", "tilt", "tilt_deg", "rest", "safe",
+                                  "mesh_tol")}[kind]
         for key, (lab, widget) in self.rows.items():
             lab.setVisible(key in shown)
             widget.setVisible(key in shown)
@@ -244,6 +262,20 @@ class RotaryDialog(QtWidgets.QDialog):
         self.info.setText(text)
         self.buttons.button(QtWidgets.QDialogButtonBox.Ok).setEnabled(ok)
         self._update_scallop()
+        self._update_estimate()
+
+    def _update_estimate(self, *_args):
+        """Durée estimée du calcul (finition 3D rotative et 4 axes), mise à jour avec les réglages."""
+        text = ""
+        try:
+            tool = self.asm.tool() if self.asm.currentData() is not None else None
+            sec = rotary.estimate_seconds(self.proj, self.current_kind(), self.params(), tool) if tool else None
+            if sec is not None:
+                text = tr("Estimated computation time: about {t}", t=progress.duration(sec))
+        except (ValueError, AttributeError, KeyError):
+            text = ""
+        self.estimate.setText(text)
+        self.estimate.setVisible(bool(text))
 
     def _update_scallop(self, *_args):
         from ..project.rotary_scallop import resolve_stepover
@@ -334,19 +366,22 @@ class RotaryDialog(QtWidgets.QDialog):
         if kind == "rotary4_finish":
             # "" : aucune ébauche (``update_operation`` ignore les None : un None ne l'enlèverait pas)
             return dict(spacing, **{"safe_margin": self.safe.value(), "stepover": step,
+                    "mesh_tol": self.mesh_tol.value(),
                     "sample": self.sample.value(), "tilt": self.tilt.isChecked(), "tilt_deg": self.tilt_deg.value(),
                     "rest_threshold": self.rest.value(), "from_rough": self.from_rough.currentData() or ""})
         if kind == "rotary4_rest":
             return {"safe_margin": self.safe.value(), "stepover": self.stepover.value(),
                     "sample": self.sample.value(), "tilt": self.tilt.isChecked(), "tilt_deg": self.tilt_deg.value(),
-                    "rest_threshold": self.rest.value(), "excess_min": self.excess.value()}
+                    "rest_threshold": self.rest.value(), "excess_min": self.excess.value(),
+                    "mesh_tol": self.mesh_tol.value()}
         p = {"safe_margin": self.safe.value(), "step_down": self.step_down.value()}
         if kind == "rotary4_rough":
-            p.update(stepover=self.stepover.value(), sample=self.sample.value(), leave=self.leave.value())
+            p.update(stepover=self.stepover.value(), sample=self.sample.value(), leave=self.leave.value(),
+                     mesh_tol=self.mesh_tol.value())
         elif kind == "rotary3d":
             p.update(spacing)
             p.update(stepover=step, sample=self.sample.value(), leave=self.leave.value(),
-                     spiral=bool(self.spiral.currentData()))
+                     spiral=bool(self.spiral.currentData()), mesh_tol=self.mesh_tol.value())
         else:
             p["depth"] = -self.depth.value()
             p["radial_walls"] = self.radial.isChecked() and self._flat_tool()

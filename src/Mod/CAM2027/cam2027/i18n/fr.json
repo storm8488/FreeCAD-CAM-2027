@@ -2298,5 +2298,13 @@
   "No GRBL setting recognised yet ($110-113, $120-121, $123, $130-132, $30, $31).": "Aucun réglage GRBL reconnu pour le moment ($110-113, $120-121, $123, $130-132, $30, $31).",
   "A axis speed and acceleration limits must be finite and positive": "Les limites de vitesse et d'accélération de l'axe A doivent être finies et strictement positives",
   "rotary G93 feed is below GRBL numeric resolution: check A axis limits and segment length": "L'avance rotative G93 est inférieure à la résolution numérique de GRBL : vérifiez les limites de l'axe A et la longueur du segment",
-  "cannot limit rotary feed: use absolute millimetre linear moves with a known start and an F word": "Limitation de l'avance rotative impossible : utilisez des mouvements linéaires absolus en millimètres, avec une position initiale connue et un mot F"
+  "cannot limit rotary feed: use absolute millimetre linear moves with a known start and an F word": "Limitation de l'avance rotative impossible : utilisez des mouvements linéaires absolus en millimètres, avec une position initiale connue et un mot F",
+  "Mesh tolerance (mm)": "Tolérance du maillage (mm)",
+  "An imported mesh is lightened for the computation, never further than this distance from its surface (checked on every triangle). 0 = whole mesh (slower). The material check uses the whole mesh.": "Un maillage importé est allégé pour le calcul, jamais à plus de cette distance de sa surface (vérifié sur chaque triangle). 0 = maillage entier (plus lent). Le contrôle matière utilise le maillage entier.",
+  "Estimated computation time: about {t}": "Durée de calcul estimée : environ {t}",
+  "{n} s": "{n} s",
+  "{n} min": "{n} min",
+  "{h} h {m} min": "{h} h {m} min",
+  "{p} % done": "{p} % fait",
+  "{p} % done, about {t} left": "{p} % fait, environ {t} restantes"
 }
