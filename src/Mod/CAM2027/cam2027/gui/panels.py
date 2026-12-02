@@ -99,6 +99,8 @@ class ToolLibraryPanel(QtWidgets.QWidget):
     current_changed = QtCore.Signal()
     #: double clic sur un outil (la fenêtre de choix le prend pour « Choisir »)
     tool_activated = QtCore.Signal()
+    #: « Appliquer » sur la fiche d'un outil : (version d'avant, nouvelle version) [C151]
+    tool_applied = QtCore.Signal(object, object)
 
     TREE_COLUMNS = ("Name", "T", "D (mm)", "Lc (mm)", "z", "Material", "★")
 
@@ -635,11 +637,14 @@ class ToolLibraryPanel(QtWidgets.QWidget):
         except ValueError as exc:
             _warn(tr_msg(exc))
             return
+        old = self.lib.tools.get(new.id)
         self.lib.tools[new.id] = new
         self.lib.ensure_usable(new.id, tr("New preset"))
         self.current = new
         self.refresh_list()
         self.load_tool(new)
+        if old is not None:
+            self.tool_applied.emit(old, new)
 
     def new_tool(self):
         tool = ToolDefinition(tr("New tool"), "endmill", dict(diameter=6, overall_length=50, flute_length=18))
@@ -1153,6 +1158,7 @@ class ToolLibraryWindow(QtWidgets.QDialog):
         lay.addLayout(buttons)
         self.panel.current_changed.connect(self._tool_changed)
         self.panel.tool_activated.connect(lambda: self.choose() if self.is_picking() else None)
+        self.panel.tool_applied.connect(self._tool_applied)
         theme.apply(self)
         self._restore_place()
         self.bind(None)
@@ -1257,6 +1263,33 @@ class ToolLibraryWindow(QtWidgets.QDialog):
             self.panel.fav_only.setChecked(False)
         return self.panel.select_tool(tool_id)
 
+    def _tool_applied(self, old, new):
+        """[C151] Outil modifié depuis la bibliothèque seule (commande Bibliothèque d'outils) : les opérations du
+        projet ouvert qui l'utilisent gardaient l'ancienne copie sans rien dire. On demande s'il faut les mettre à
+        jour ; « Oui » : nouvelle fraise et recalcul. Depuis « Choisir… », c'est « Choisir » qui la passe."""
+        from .toolpicker import operations_using, retool_operations, tool_key
+
+        if self.is_picking() or tool_key(old) == tool_key(new):
+            return
+        proj = state.active_project()
+        if proj is None or not proj.has_job:
+            return
+        using = operations_using(proj, old)
+        if not using or not ask_update_operations(self, new, [label for _n, label in using]):
+            return
+        from .commands import busy, _after_change
+
+        try:
+            with undo.transaction(proj.doc, tr("Update the operations using the edited tool")), \
+                    busy(tr("Computing the toolpaths...")):
+                n = retool_operations(proj, new.id, [name for name, _l in using])
+                proj.compute()
+        except ValueError as exc:
+            _warn(tr_msg(exc))
+            return
+        _after_change()
+        self.message.setText(tr("{n} operation(s) now use {tool}, toolpaths recomputed.", n=n, tool=tr(new.name)))
+
     def choose(self):
         """« Choisir » : l'outil et le préréglage affichés passent à l'opération, puis la fenêtre se ferme."""
         tool = self.panel.current
@@ -1270,6 +1303,20 @@ class ToolLibraryWindow(QtWidgets.QDialog):
         if ok:
             self.close()
         return ok
+
+
+def ask_update_operations(parent, tool, labels):
+    """[C151] « Ces opérations utilisent cette fraise : les mettre à jour ? » ; True pour Oui."""
+    box = QtWidgets.QMessageBox(parent)
+    box.setIcon(QtWidgets.QMessageBox.Question)
+    box.setWindowTitle(tr("Fraiz tool library"))
+    box.setText(tr("{tool} was changed. These operations use it: {ops}. Update them with the new tool and recompute?", tool=tr(tool.name), ops=", ".join(labels)))
+    box.setInformativeText(tr("No: they keep the old tool until you choose it again in their Tool block."))
+    yes = box.addButton(tr("Update and recompute"), QtWidgets.QMessageBox.AcceptRole)
+    box.addButton(tr("Keep the old tool"), QtWidgets.QMessageBox.RejectRole)
+    box.setDefaultButton(yes)
+    exec_dialog(box)
+    return box.clickedButton() is yes
 
 
 _library_window = None

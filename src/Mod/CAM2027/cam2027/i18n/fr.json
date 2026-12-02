@@ -2405,5 +2405,11 @@
   "Graphics card: not checked yet": "Carte graphique : pas encore détectée",
   "Use of the graphics card: on": "Utilisation de la carte graphique : activée",
   "Use of the graphics card: off": "Utilisation de la carte graphique : désactivée",
-  "Use of the graphics card: automatic (on only if the card is usable)": "Utilisation de la carte graphique : automatique (activée seulement si la carte est utilisable)"
+  "Use of the graphics card: automatic (on only if the card is usable)": "Utilisation de la carte graphique : automatique (activée seulement si la carte est utilisable)",
+  "Update the operations using the edited tool": "Mettre à jour les opérations qui utilisent l'outil modifié",
+  "{n} operation(s) now use {tool}, toolpaths recomputed.": "{n} opération(s) utilisent maintenant {tool}, parcours recalculés.",
+  "{tool} was changed. These operations use it: {ops}. Update them with the new tool and recompute?": "L'outil {tool} a été modifié. Ces opérations l'utilisent : {ops}. Les mettre à jour avec le nouvel outil et recalculer ?",
+  "No: they keep the old tool until you choose it again in their Tool block.": "Sinon, elles gardent l'ancien outil jusqu'à ce que vous le choisissiez à nouveau dans leur bloc Outil.",
+  "Update and recompute": "Mettre à jour et recalculer",
+  "Keep the old tool": "Garder l'ancien outil"
 }
