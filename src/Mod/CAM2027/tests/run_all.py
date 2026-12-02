@@ -18,6 +18,11 @@ if MOD not in sys.path:
 
 from tests import no_throttle  # noqa: E402
 
+# la suite reste déterministe : sans choix explicite, le calcul GPU est coupé (la préférence « Utiliser la carte
+# graphique » est automatique par défaut, donc activée sur une machine dont la carte est utilisable : durées et
+# parcours des tests de vitesse / de parcours CPU en dépendraient). Les tests GPU posent eux-mêmes CAM2027_GPU.
+os.environ.setdefault("CAM2027_GPU", "0")
+
 no_throttle.disable()  # Windows 11 bride un FreeCADCmd sans fenêtre : durées des tests faussées sinon
 
 import FreeCAD  # noqa: E402

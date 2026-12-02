@@ -2370,5 +2370,16 @@
   "(nothing selected: every 2D drawing: {names})": "(rien de sélectionné : tous les dessins 2D : {names})",
   "Select first the drawing shapes or edges to machine (3D view or model tree): this strategy only machines the selection.": "Sélectionnez d'abord les formes du dessin ou les arêtes à usiner (vue 3D ou arbre du modèle) : cette stratégie n'usine que la sélection.",
   "V-bit {a}°": "fraise en V {a}°",
-  "Select an operation in the list first.": "Choisissez d'abord une opération dans la liste."
+  "Select an operation in the list first.": "Choisissez d'abord une opération dans la liste.",
+  "Use the graphics card": "Utiliser la carte graphique",
+  "Compute the 3D rotary finishing on the graphics card when it is usable (the processor is used otherwise)": "Calculer la finition 3D rotative sur la carte graphique quand elle est utilisable (sinon le processeur est utilisé)",
+  "Graphics card: {name}": "Carte graphique : {name}",
+  "Graphics card: checking...": "Carte graphique : détection en cours...",
+  "Graphics card: not usable, pyopencl is not installed (run scripts/install-gpu.ps1)": "Carte graphique : inutilisable, pyopencl n'est pas installé (lancez scripts/install-gpu.ps1)",
+  "Graphics card: not usable, no OpenCL card with double precision": "Carte graphique : inutilisable, aucune carte OpenCL en double précision",
+  "Graphics card: not usable ({reason})": "Carte graphique : inutilisable ({reason})",
+  "Graphics card: not checked yet": "Carte graphique : pas encore détectée",
+  "Use of the graphics card: on": "Utilisation de la carte graphique : activée",
+  "Use of the graphics card: off": "Utilisation de la carte graphique : désactivée",
+  "Use of the graphics card: automatic (on only if the card is usable)": "Utilisation de la carte graphique : automatique (activée seulement si la carte est utilisable)"
 }

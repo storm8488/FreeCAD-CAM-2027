@@ -23,7 +23,7 @@ from PySide import QtCore, QtWidgets
 G = None  # module gui_scenarios (outils du pilote)
 
 #: commandes qui ne modifient pas le projet (aucune étape d'annulation attendue)
-NO_UNDO = {"CAM2027_ToolLibrary", "CAM2027_Theme", "CAM2027_AdvancedMode", "CAM2027_ResetLayout", "CAM2027_About",
+NO_UNDO = {"CAM2027_ToolLibrary", "CAM2027_Theme", "CAM2027_AdvancedMode", "CAM2027_UseGpu", "CAM2027_ResetLayout", "CAM2027_About",
            "CAM2027_Simulate", "CAM2027_Export", "CAM2027_SaveTemplate", "CAM2027_SetupSheetPdf",
            "CAM2027_Compute", "CAM2027_MaterialCheck", "CAM2027_NewProject"}
 #: propriétés recalculées (résultat du calcul, pas une donnée de l'utilisateur) ou d'affichage
