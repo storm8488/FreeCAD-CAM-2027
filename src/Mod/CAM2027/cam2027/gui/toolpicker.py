@@ -65,10 +65,12 @@ def snapshot_preset_id(tool, preset_id, name=None):
     return tool.presets[0].id if tool.presets else None
 
 
-def _edited_copy(proj, user, tool):
+def _edited_copy(proj, user, tool, op_name=None):
     """Outil de la bibliothèque modifié (cotes, type ou nom) depuis sa copie dans l'instantané du projet : sa
-    version actuelle y est ajoutée sous un nouvel identifiant, avec son assemblage (même numéro), ou retrouvée si
-    elle y est déjà. L'ancienne copie reste pour les opérations calculées avec elle. Retourne son identifiant."""
+    version actuelle y est ajoutée sous un nouvel identifiant, avec son assemblage, ou retrouvée si elle y est
+    déjà. L'ancienne copie reste pour les opérations calculées avec elle : si une autre opération que ``op_name``
+    l'utilise encore, la nouvelle version prend le premier numéro libre (sinon le G-code demanderait le même T
+    pour deux fraises différentes) ; sinon elle garde le numéro. Retourne son identifiant."""
     from ..tools.model import ToolAssembly, ToolDefinition
 
     snap = proj.library
@@ -79,10 +81,15 @@ def _edited_copy(proj, user, tool):
     data = tool.to_dict()
     data.pop("id", None)
     copy = snap.add_tool(ToolDefinition.from_dict(data))
+    in_use = any(rec.get("tool_id") == tool.id and name != op_name for name, rec in proj.registry.items())
     for asm in user.assemblies_for_tool(tool.id):
         data = asm.to_dict()
         data.pop("id", None)
         data["tool_id"] = copy.id
+        if in_use:  # [C135] sécurité machine : un numéro par fraise
+            free = max([a.output.tool_number for a in snap.assemblies.values()] + [0]) + 1
+            data["output"]["tool_number"] = free
+            data["name"] = "T%d %s" % (free, tool.name)
         try:
             snap.add_assembly(ToolAssembly.from_dict(data))
         except ValueError:  # sortie trop courte pour les nouvelles cotes : assemblage par défaut (assembly_for)
@@ -91,9 +98,9 @@ def _edited_copy(proj, user, tool):
     return copy.id
 
 
-def assembly_for(proj, tool_id):
+def assembly_for(proj, tool_id, op_name=None):
     """Assemblage de l'outil dans l'instantané du projet (l'outil y est ajouté s'il le faut) ; None si
-    l'outil est introuvable."""
+    l'outil est introuvable. ``op_name`` : opération modifiée (registre), dont l'outil va changer."""
     user = state.library()
     if tool_id in user.tools:
         if user.ensure_usable(tool_id, tr("New preset")):
@@ -105,7 +112,7 @@ def assembly_for(proj, tool_id):
     lib = proj.library
     mine = user.tools.get(tool_id)
     if mine is not None and tool_id in lib.tools and tool_key(lib.tools[tool_id]) != tool_key(mine):
-        tool_id = _edited_copy(proj, user, mine)  # modifié depuis sa copie dans le projet [C135]
+        tool_id = _edited_copy(proj, user, mine, op_name)  # modifié depuis sa copie dans le projet [C135]
         lib = proj.library
     else:
         tool_id = snapshot_tool_id(lib, mine) or tool_id
@@ -142,6 +149,7 @@ class ToolField(QtWidgets.QWidget):
         self.preset_usages = ()  # usages de préréglage qui conviennent à la stratégie, le meilleur d'abord
         self.target = ""  # ce que sert le champ (nom de l'opération), montré par la bibliothèque
         self.reopen = None  # champ qui le remplace quand la page est reconstruite (la bibliothèque le suit)
+        self.op_name = None  # opération modifiée (clé du registre) : son ancien outil ne compte pas comme utilisé
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         head = QtWidgets.QHBoxLayout()
@@ -306,7 +314,7 @@ class ToolField(QtWidgets.QWidget):
     def choose(self, tool_id, preset_id=None, preset_name=None):
         """Outil ``tool_id`` (et son préréglage ``preset_id``) choisi dans la bibliothèque : l'outil est ajouté
         à l'instantané du projet s'il le faut, puis ``on_chosen`` applique. Retourne ``(réussi, texte)``."""
-        asm_id = assembly_for(self.proj, tool_id)
+        asm_id = assembly_for(self.proj, tool_id, self.op_name)
         if asm_id is None:
             return False, tr("This tool could not be added to the project.")
         self.user_chose = True

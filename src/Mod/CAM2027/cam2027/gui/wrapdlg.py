@@ -49,6 +49,7 @@ class WrapDialog(QtWidgets.QDialog):
         from .toolpicker import ToolField
 
         self.asm = ToolField(proj, "engrave")
+        self.asm.op_name = op.Name if op is not None else None  # [C135]
         self.preset = QtWidgets.QComboBox()
         self.asm.changed.connect(self._fill_presets)
         if rec:

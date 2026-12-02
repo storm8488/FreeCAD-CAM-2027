@@ -421,6 +421,7 @@ class OperationEditor(Page):
         # comme Aspire : Choisir… (bibliothèque en fenêtre libre) / Modifier…, outils du document en liste
         self.asm_combo = ToolField(self.proj, self.rec.get("kind"))
         self.asm_combo.target = self.op.Label
+        self.asm_combo.op_name = self.op.Name  # [C135]
         self.asm_combo.on_chosen = self._tool_chosen
         self.asm_combo.reopen = lambda key=self.op_key: _tool_field_of(key)
         self.asm_combo.set_assembly(self.rec.get("assembly_id"))
