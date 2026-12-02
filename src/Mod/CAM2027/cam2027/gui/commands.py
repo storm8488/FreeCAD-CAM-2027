@@ -339,13 +339,18 @@ class ImportModel(_Base):
         except Exception as exc:
             _warn(tr_msg(exc))
             adopted = []
+        round_stock = res.kind == "vector" and not adopted and _round_stock(proj)
+        # C097 : pièce déjà dans le job (plateau puis SVG) : dessin posé sur le dessus du brut s'il en était sorti
+        placed = jobsetup.place_drawing(proj, res) if res.kind == "vector" and not adopted and not round_stock else None
         FreeCADGui.SendMsgToActiveView("ViewFit")
         _after_change()
         shown = [o.Label for o in res.objects if o.TypeId.startswith(("Part::", "Mesh::"))]  # pas les repères du STEP
         lines = [tr("Imported: {objects}", objects=", ".join(shown) or "-")]
         if res.kind == "vector" and not adopted:
-            if _round_stock(proj):  # brut rond déjà posé : le dessin sert à une opération enroulée, pas de panneau
+            if round_stock:  # brut rond déjà posé : le dessin sert à une opération enroulée, pas de panneau
                 lines.append(tr("2D drawing: the stock is round, use it as the unrolled drawing of a wrapped operation (Rotary machining or Wrapped engraving)."))  # noqa: E501
+            elif placed is not None:
+                lines += placed or [tr("2D drawing: on the top of the stock, ready for an engraving or a contour.")]
             else:
                 lines.append(tr("2D drawing: next, Prepare > Stock and origin > Set..., then Stock shape: Sheet under the 2D drawing."))
         lines += [tr_msg(w) for w in res.warnings]

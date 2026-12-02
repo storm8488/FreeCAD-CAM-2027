@@ -25,7 +25,7 @@ import FreeCADGui
 
 from .qt import QtCore, QtGui, QtWidgets
 from ..i18n import tr, tr_msg
-from .labels import preset_label
+from .labels import preset_label, v_angle
 from ..tools import bridge
 from ..project.operations import STRATEGIES, param_kind, read_params, thread_names
 from ..project import paramspec, undo
@@ -890,7 +890,9 @@ class OperationEditor(Page):
         """Diamètre, broche, avance, plongée, profondeur finale, passe axiale, hauteurs : toujours lisibles."""
         parts = []
         tool = self.asm_combo.tool() if hasattr(self, "asm_combo") else None
-        if tool is not None:
+        if tool is not None and v_angle(tool):
+            parts.append("V <b>%.3g</b>°" % v_angle(tool))
+        elif tool is not None:
             parts.append("Ø <b>%.4g</b> mm" % tool.geometry.diameter)
         if hasattr(self, "feed_widgets"):
             f = {k: spin.value() for k, (spin, _s) in self.feed_widgets.items()}
@@ -904,7 +906,9 @@ class OperationEditor(Page):
         self.key_strip.setText(" &nbsp;·&nbsp; ".join(parts))
         # résumé concret avant calcul
         summary = [self.geometry_summary()]
-        if tool is not None:
+        if tool is not None and v_angle(tool):
+            summary.append(tr("V-bit {a}°", a="%.3g" % v_angle(tool)))
+        elif tool is not None:
             summary.append(tr("tool Ø {d} mm", d="%.4g" % tool.geometry.diameter))
         if "FinalDepth" in self.widgets:
             summary.append(tr("depth {z} mm", z="%.3g" % self.widgets["FinalDepth"][1].value()))

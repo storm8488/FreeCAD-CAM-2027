@@ -404,6 +404,9 @@ class Shell(QtCore.QObject):
         self.project_label.setToolTip(doc.FileName or tr("Not saved yet (File > Save)"))
 
     def refresh_selection(self):
+        page = getattr(self.inspector, "page", None)
+        if page is not None and hasattr(page, "schedule_selection"):
+            page.schedule_selection()  # C100 : « Ajouter une opération » prend la sélection faite après son ouverture
         try:
             sel = FreeCADGui.Selection.getSelectionEx()
         except Exception:

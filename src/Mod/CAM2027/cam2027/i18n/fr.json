@@ -2359,5 +2359,11 @@
   "60° V-bit": "Fraise en V 60°",
   "90° V-bit": "Fraise en V 90°",
   "3 mm drill": "Foret 3 mm",
-  "4 mm thread mill (M5-M8, pitch 0.5-1.25)": "Fraise à fileter 4 mm (M5-M8, pas 0,5-1,25)"
+  "4 mm thread mill (M5-M8, pitch 0.5-1.25)": "Fraise à fileter 4 mm (M5-M8, pas 0,5-1,25)",
+  "2D drawing placed on the top of the stock, centered (it was outside the stock): move it if needed.": "Dessin 2D posé au centre du dessus du brut (il était hors du brut) : déplacez-le au besoin.",
+  "The drawing ({w} x {h} mm) is larger than the stock ({sw} x {sh} mm): scale it or enlarge the stock.": "Le dessin ({w} x {h} mm) est plus grand que le brut ({sw} x {sh} mm) : mettez-le à l'échelle ou agrandissez le brut.",
+  "2D drawing: on the top of the stock, ready for an engraving or a contour.": "Dessin 2D : sur le dessus du brut, prêt pour une gravure ou un contour.",
+  "(nothing selected: every 2D drawing: {names})": "(rien de sélectionné : tous les dessins 2D : {names})",
+  "Select first the drawing shapes or edges to machine (3D view or model tree): this strategy only machines the selection.": "Sélectionnez d'abord les formes du dessin ou les arêtes à usiner (vue 3D ou arbre du modèle) : cette stratégie n'usine que la sélection.",
+  "V-bit {a}°": "fraise en V {a}°"
 }
