@@ -44,6 +44,7 @@ class WrapDialog(QtWidgets.QDialog):
         if rec:
             names = [n for n, _s in rec["wrap_base"]]
             self.drawing.setCurrentIndex(max(0, self.drawing.findData(names[0]) if names else 0))
+        self._drawing0 = self.drawing.currentData()  # modification : dessin remplacé seulement si choisi
         form.addRow(tr("Unrolled drawing"), self.drawing)
         from .toolpicker import ToolField
 
@@ -57,8 +58,6 @@ class WrapDialog(QtWidgets.QDialog):
         self._fill_presets()
         if rec:
             self.preset.setCurrentIndex(max(0, self.preset.findData(rec["preset_id"])))
-            for w in (self.drawing, self.asm, self.preset):
-                w.setEnabled(False)  # outil et dessin : recréer l'opération pour les changer
         form.addRow(tr("Tool"), self.asm)
         form.addRow(tr("Cutting preset"), self.preset)
         params = rec["params"] if rec else {"depth": -0.5, "step_down": 0.25, "safe_margin": 5.0}
@@ -109,7 +108,13 @@ class WrapDialog(QtWidgets.QDialog):
         depth, step, safe = -self.depth.value(), self.step_down.value(), self.safe.value()
         if self.op is not None:
             self.op.Label = self.name.text().strip() or self.op.Label
-            self.proj.update_wrapped_engraving(self.op, depth=depth, step_down=step, safe_margin=safe)
+            drawing = None
+            if self.drawing.currentData() not in (None, self._drawing0):
+                drawing = self.proj.doc.getObject(self.drawing.currentData())
+            self.proj.update_wrapped_engraving(self.op, depth=depth, step_down=step, safe_margin=safe,
+                                               assembly_id=self.asm.currentData(),
+                                               preset_id=self.preset.currentData(),
+                                               base=[(drawing, [])] if drawing is not None else None)
             return self.op
         drawing = self.proj.doc.getObject(self.drawing.currentData())
         op, _rec = self.proj.add_wrapped_engraving(self.name.text().strip() or tr("Wrapped engraving"),

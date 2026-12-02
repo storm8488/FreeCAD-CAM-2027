@@ -1376,6 +1376,7 @@
   "Rotary machining (A axis)": "Usinage rotatif (axe A)",
   "Wrapped contour or pocket of an unrolled drawing, or rotary 3D finishing of the part: X, Z and A move together (continuous 4th axis, G93)": "Contour ou poche enroulés d'un dessin déroulé, ou finition 3D rotative de la pièce : X, Z et A bougent ensemble (4e axe continu, G93)",
   "Rotary machining (continuous A axis)": "Usinage rotatif (4e axe continu)",
+  "The strategy of an existing operation cannot be changed: its settings and checks are those of this strategy. Create a new operation for another one.": "La stratégie d'une opération existante ne se change pas : ses réglages et ses contrôles sont ceux de cette stratégie. Créez une nouvelle opération pour en changer.",
   "Wrapped contour (continuous A axis)": "Contour enroulé (4e axe continu)",
   "Wrapped pocket (continuous A axis)": "Poche enroulée (4e axe continu)",
   "Rotary 3D finishing (continuous A axis)": "Finition 3D rotative (4e axe continu)",
