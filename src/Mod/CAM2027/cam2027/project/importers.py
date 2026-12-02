@@ -454,6 +454,23 @@ def is_light_surface(obj):
         SURFACE_MESH_PROPERTY in obj.PropertiesList or SURFACE_SOURCE_PROPERTY in obj.PropertiesList)
 
 
+_REBUILD_FAILED = set()  # (dossier temporaire du document ouvert, objet) : reconstruction en échec
+
+
+def _rebuild_shape(mesh):
+    """Faces de ``mesh`` comme à l'import : par les processus de calcul de ``parallel_surface`` s'il existe [F5]
+    (carpe : ~30 s au lieu de ~100 s en série), sinon en série."""
+    try:
+        from . import parallel_surface
+    except ImportError:
+        parallel_surface = None
+    shape = parallel_surface.surface(mesh, MESH_SURFACE_TOLERANCE) if parallel_surface is not None else None
+    if shape is None:  # petit maillage, processus indisponibles, ou module absent
+        points, facets = mesh.Topology
+        shape = _surface_from_topology(points, facets, MESH_SURFACE_TOLERANCE)
+    return shape
+
+
 def restore_light_surface(obj):
     """[F8] Surface allégée rouverte (forme vide) : faces reconstruites, placement gardé, document non modifié.
     Retourne True si la forme a été remise."""
@@ -463,10 +480,16 @@ def restore_light_surface(obj):
         return False
     if SURFACE_MESH_PROPERTY in obj.PropertiesList:
         mesh = getattr(obj, SURFACE_MESH_PROPERTY)
-        if not mesh.CountFacets:
+        key = (obj.Document.TransientDir, obj.Name)  # ce document ouvert : rouvert, il est réessayé
+        if not mesh.CountFacets or key in _REBUILD_FAILED:
             return False
-        points, facets = mesh.Topology
-        shape = _surface_from_topology(points, facets, MESH_SURFACE_TOLERANCE)
+        try:
+            shape = _rebuild_shape(mesh)
+        except Exception as exc:  # processus de calcul en échec : pas de reprise en série, ni de nouvel essai seul
+            _REBUILD_FAILED.add(key)
+            FreeCAD.Console.PrintError("Fraiz: the faces of the 3D surface %s could not be rebuilt (%s): reopen the project to retry\n"
+                                       % (obj.Label, exc))
+            return False
     else:
         src = getattr(obj, SURFACE_SOURCE_PROPERTY)
         if src is None:

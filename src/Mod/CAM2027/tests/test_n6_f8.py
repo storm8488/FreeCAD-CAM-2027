@@ -162,6 +162,103 @@ class TestLightSurface(unittest.TestCase):
         again.close()
 
 
+class TestRebuildWorkers(unittest.TestCase):
+    """Reconstruction à l'ouverture par les processus de calcul de l'import (``parallel_surface``, F5) s'ils sont
+    là ; leur échec n'est jamais repris en série ni relancé seul (retours nuit 6, point 9)."""
+
+    def setUp(self):
+        import sys
+        import types
+
+        from cam2027.project import importers
+
+        self.importers = importers
+        self.saved_min = importers.LIGHT_SURFACE_MIN_FACETS
+        importers.LIGHT_SURFACE_MIN_FACETS = 500
+        self.tmp = tempfile.mkdtemp(prefix="f8-workers-")
+        self.name = "cam2027.project.parallel_surface"
+        self.saved_mod = sys.modules.get(self.name)
+        fake = types.ModuleType(self.name)
+        fake.calls = []
+        self.fake = fake
+        sys.modules[self.name] = fake
+        import cam2027.project as pkg
+
+        self.saved_attr = getattr(pkg, "parallel_surface", None)
+        pkg.parallel_surface = fake
+
+    def tearDown(self):
+        import sys
+
+        import cam2027.project as pkg
+
+        self.importers.LIGHT_SURFACE_MIN_FACETS = self.saved_min
+        if self.saved_mod is None:
+            sys.modules.pop(self.name, None)
+        else:
+            sys.modules[self.name] = self.saved_mod
+        if self.saved_attr is None:
+            if hasattr(pkg, "parallel_surface"):
+                del pkg.parallel_surface
+        else:
+            pkg.parallel_surface = self.saved_attr
+        for name in list(FreeCAD.listDocuments()):
+            if name.startswith("F8Work"):
+                FreeCAD.closeDocument(name)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _saved(self, name):
+        import Mesh
+
+        stl = os.path.join(self.tmp, "bumps.stl")
+        _open_stl(stl)
+        doc = FreeCAD.newDocument(name)
+        mesh = doc.addObject("Mesh::Feature", "bumps")
+        mesh.Mesh = Mesh.Mesh(stl)
+        self.fake.surface = lambda m, tol: None  # import : en série
+        surface = self.importers.mesh_to_surface(doc, mesh)
+        faces = surface.Shape.countElement("Face")
+        path = os.path.join(self.tmp, name + ".FCStd")
+        doc.saveAs(path)
+        sname = surface.Name
+        FreeCAD.closeDocument(doc.Name)
+        return path, sname, faces
+
+    def test_rebuilt_by_the_workers(self):
+        path, sname, faces = self._saved("F8WorkA")
+        importers = self.importers
+
+        def workers(mesh, tol):
+            self.fake.calls.append((mesh.CountFacets, tol))
+            points, facets = mesh.Topology
+            return importers._surface_from_topology(points, facets, tol)
+
+        self.fake.surface = workers
+        doc = FreeCAD.openDocument(path)
+        surf = doc.getObject(sname)
+        self.assertTrue(importers.restore_light_surface(surf))
+        self.assertEqual(self.fake.calls, [(faces, importers.MESH_SURFACE_TOLERANCE)])
+        self.assertEqual(surf.Shape.countElement("Face"), faces)
+
+    def test_worker_failure_not_rebuilt_in_series_nor_retried(self):
+        path, sname, _faces = self._saved("F8WorkB")
+
+        class WorkerFailure(Exception):
+            pass
+
+        def failing(mesh, tol):
+            self.fake.calls.append(1)
+            raise WorkerFailure("a worker process stopped with exit code 1")
+
+        self.fake.surface = failing
+        doc = FreeCAD.openDocument(path)
+        surf = doc.getObject(sname)
+        self.assertFalse(self.importers.restore_light_surface(surf))
+        self.assertTrue(surf.Shape.isNull())
+        self.assertFalse(self.importers.restore_light_surface(surf))  # pas relancé à chaque rafraîchissement
+        self.assertEqual(self.fake.calls, [1])
+
+
 class TestDeleteGenerated4Axis(unittest.TestCase):
     """Supprimer une finition 4 axes générée (gros parcours) : immédiat."""
 
