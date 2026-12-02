@@ -212,6 +212,7 @@ class ImportPage(Page):
         self.depth = None  # None : dessus affleurant (suit l'orientation et la taille)
         self.flush = False  # brut rond d'axe X : « au ras du dessus » demandé au lieu du centrage sur l'axe
         self.axis_shift = None  # [N6 M1] décalage de « Centrer au mieux » (seulement au clic ; effacé si la pose change)
+        self._enlarge_to = None  # [R1, C125] diamètre de brut rond proposé (dépassement autour de l'axe), ou None
         self.step = 0
         self._busy = False
         self._typed = False  # une taille a été saisie dans les champs depuis la dernière taille appliquée
@@ -356,6 +357,8 @@ class ImportPage(Page):
         lay.addWidget(self.center_check)
         self.center_best_button = self._center_best_button()
         lay.addWidget(self.center_best_button)
+        self.enlarge_button = self._enlarge_button()
+        lay.addWidget(self.enlarge_button)
         self.transform_info = _muted("")
         lay.addWidget(self.transform_info)
         lay.addStretch(1)
@@ -397,6 +400,8 @@ class ImportPage(Page):
         lay.addWidget(self.overflow_label)
         self.center_best_button2 = self._center_best_button()
         lay.addWidget(self.center_best_button2)
+        self.enlarge_button2 = self._enlarge_button()
+        lay.addWidget(self.enlarge_button2)
 
         # [N5] « Créer les deux côtés » (Aspire) : projet double face, brut boîte. La face B usine le modèle
         # retourné autour de X (même brut, même repère) : « Usinage recto-verso » la règle ensuite.
@@ -420,6 +425,29 @@ class ImportPage(Page):
         b.clicked.connect(lambda: self.center_best())
         b.setVisible(modelplace.axis_z(self.round) is not None)
         return b
+
+    def _enlarge_button(self):
+        """[R1, C125] « Agrandir le brut à Ø… » : brut rond dont la pièce placée dépasse autour de l'axe (comme la
+        fenêtre de refus du contrôle 4 axes, K3) ; affiché par ``_refresh``."""
+        b = QtWidgets.QPushButton()
+        b.clicked.connect(lambda: self.enlarge_stock())
+        b.setVisible(False)
+        return b
+
+    def enlarge_stock(self):
+        """Brut rond porté au diamètre proposé (une étape d'annulation), puis relu par la page. Retourne le diamètre
+        (mm), None sans dépassement autour de l'axe."""
+        from ..project import jobsetup
+
+        d = self._enlarge_to
+        if d is None:
+            return None
+        with undo.transaction(self.proj.doc, tr("Stock and fixture")):
+            jobsetup.set_round_diameter(self.proj, d)
+        self.round = modelplace.round_stock(self.proj.job.Stock)
+        self.stock = modelplace.round_stock_bounds(self.round)
+        self._refresh()
+        return d
 
     def _two_sided_offered(self):
         """Projet réglé en double face (« Dimensions du brut ») ou déjà recto-verso, brut boîte."""
@@ -718,6 +746,13 @@ class ImportPage(Page):
         else:
             over = modelplace.overflow(box, st)
         sides = [("%s %s" % (k.upper(), n(v))) for k, v in over.items() if v]
+        self._enlarge_to = None  # [R1, C125] dépassement autour de l'axe : le brut rond peut être agrandi
+        if self.round is not None and over.get("r", 0.0) > 0.0 and over["r"] != float("inf"):
+            self._enlarge_to = modelplace.fitting_diameter(self.round["radius"] + over["r"])
+        for b in (self.enlarge_button, self.enlarge_button2):
+            if self._enlarge_to is not None:
+                b.setText(tr("Enlarge the stock to Ø{d} mm", d=_n(self._enlarge_to, 1)))
+            b.setVisible(self._enlarge_to is not None)
         if box is None:
             self.overflow_label.setText(tr("Nothing is kept above the zero plane."))
             theme.set_role(self.overflow_label, "warning")
