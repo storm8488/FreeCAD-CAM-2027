@@ -28,6 +28,7 @@ import os
 import Path.Op.Base as PathOp
 
 from ..i18n import Msg, UserError
+from . import meshlod
 from . import scallop_drop
 
 KIND = "scallop"
@@ -97,6 +98,12 @@ def make_stl(shapes, deflection):
     stl = ocl.STLSurf()
     n = 0
     for shape in shapes:
+        lod = meshlod.toolpath_mesh(shape)  # gros maillage importé : allégé à 0,02 mm près (``meshlod``)
+        if lod is not None:
+            for va, vb, vc in lod[0][lod[1]].tolist():
+                stl.addTriangle(ocl.Triangle(ocl.Point(*va), ocl.Point(*vb), ocl.Point(*vc)))
+                n += 1
+            continue
         verts, facets = shape.tessellate(deflection)
         for a, b, c in facets:
             stl.addTriangle(ocl.Triangle(ocl.Point(*verts[a]), ocl.Point(*verts[b]), ocl.Point(*verts[c])))
@@ -162,6 +169,10 @@ def triangles(shapes, deflection):
     np = _np()
     parts = []
     for shape in shapes:
+        lod = meshlod.toolpath_mesh(shape)  # gros maillage importé : allégé à 0,02 mm près (``meshlod``)
+        if lod is not None:
+            parts.append(lod[0][lod[1]])
+            continue
         mine = []
         for piece, count in _pieces(shape):
             verts, facets = piece.tessellate(deflection)

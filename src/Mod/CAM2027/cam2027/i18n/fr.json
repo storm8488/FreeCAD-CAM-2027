@@ -2305,5 +2305,13 @@
   "A computation process stopped responding: the computation was cancelled so that Fraiz stays responsive. Run the computation again. A copy of the project was saved before the computation: {path}": "Un processus de calcul ne répond plus : le calcul est annulé pour que Fraiz reste utilisable. Relancez le calcul. Une copie du projet a été enregistrée avant le calcul : {path}",
   "Saving a recovery copy of the project...": "Copie de secours du projet...",
   "Computation processes at low priority": "Processus de calcul en priorité basse",
-  "Keeps the computer responsive during long computations; they take longer when other programs are busy.": "Garde l'ordinateur fluide pendant les longs calculs ; ils durent plus longtemps quand d'autres programmes travaillent."
+  "Keeps the computer responsive during long computations; they take longer when other programs are busy.": "Garde l'ordinateur fluide pendant les longs calculs ; ils durent plus longtemps quand d'autres programmes travaillent.",
+  "Mesh tolerance (mm)": "Tolérance du maillage (mm)",
+  "An imported mesh is lightened for the computation, never further than this distance from its surface (checked on every triangle). 0 = whole mesh (slower). The material check uses the whole mesh.": "Un maillage importé est allégé pour le calcul, jamais à plus de cette distance de sa surface (vérifié sur chaque triangle). 0 = maillage entier (plus lent). Le contrôle matière utilise le maillage entier.",
+  "Estimated computation time: about {t}": "Durée de calcul estimée : environ {t}",
+  "{n} s": "{n} s",
+  "{n} min": "{n} min",
+  "{h} h {m} min": "{h} h {m} min",
+  "{p} % done": "{p} % fait",
+  "{p} % done, about {t} left": "{p} % fait, environ {t} restantes"
 }

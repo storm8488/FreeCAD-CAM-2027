@@ -83,8 +83,19 @@ def heights(model, jobs, spec, reach, stop=None, bodies=None):
                      xs=np.concatenate(xs) if xs else np.zeros(0))
             procs.append((workers.start([exe, "-I", os.path.abspath(__file__), task, out], env=env,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), idx, out))
-        if not workers.wait([p for p, _i, _o in procs], stop, label="rotary 3D finishing"):
+        from . import progress
+
+        base = progress.current()["done"] if progress.active() else 0
+        progress.ensure_work(len(jobs))
+
+        def check():
+            """Appelée à chaque tour de l'attente : angles faits par les processus (avancement), puis l'arrêt."""
+            progress.advance(base + sum(_done(o) for _p, _i, o in procs))
+            return bool(stop is not None and stop())
+
+        if not workers.wait([p for p, _i, _o in procs], check, label="rotary 3D finishing"):
             return None
+        progress.advance(base + len(jobs))
         for p, idx, out in procs:
             if p.returncode != 0 or not os.path.isfile(out):
                 return workers.failed(p)  # interface : erreur claire, jamais en série dans son fil
@@ -104,6 +115,26 @@ def heights(model, jobs, spec, reach, stop=None, bodies=None):
         except OSError:
             pass
     return results
+
+
+def _done(out):
+    """Angles déjà faits par le processus qui écrit ``out`` (fichier d'avancement), 0 s'il n'y en a pas."""
+    try:
+        with open(out[:-4] + ".progress", "r") as f:
+            return int(f.read() or 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def _report(out, n):
+    """Avancement du processus : ``n`` angles faits (fichier remplacé d'un coup : jamais lu à moitié)."""
+    path = out[:-4] + ".progress"
+    try:
+        with open(path + ".tmp", "w") as f:
+            f.write(str(n))
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass
 
 
 def _worker(task, out):
@@ -136,6 +167,7 @@ def _worker(task, out):
     for theta, dy, a, b in zip(t["thetas"].tolist(), t["dys"].tolist(), (np.cumsum(sizes) - sizes).tolist(),
                                np.cumsum(sizes).tolist()):
         zs.append(model.heights(theta, xs_all[a:b], cutter, reach, dy, bodies))
+        _report(out, len(zs))
     part = out[:-4] + ".part.npz"
     np.savez(part, z=np.concatenate(zs) if zs else np.zeros(0), sizes=sizes)
     os.replace(part, out)  # le fichier n'apparaît qu'entier

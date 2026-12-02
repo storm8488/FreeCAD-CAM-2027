@@ -32,6 +32,8 @@ from ..i18n import Msg, UserError, tr, tr_msg
 from ..tools.model import tapered_ball_cutter, taper_cutter
 from ..tools.vectric_import import ESTIMATED_TAG
 from . import flutelimit
+from . import meshlod
+from . import progress
 from . import wrap as wrapmod
 
 KINDS = {
@@ -471,22 +473,32 @@ def _preview(moves, radius, center):
 class RotaryModel(object):
     """Pièce triangulée autour de l'axe A (droite parallèle à X passant par ``center``)."""
 
-    def __init__(self, shapes, center, deflection=0.005, obstacles=None):
+    def __init__(self, shapes, center, deflection=0.005, obstacles=None, mesh_tol=0.0):
         """``obstacles`` : zones interdites ``[(x0, x1, rayon)]`` (mandrin, contre-pointe : ``keepout_zones``),
         cylindres autour de l'axe ajoutés aux facettes : la fraise et ses corps sont posés dessus comme sur la pièce
-        (jamais dedans) ; ``r_max``, ``x_min`` et ``x_max`` restent ceux de la pièce."""
+        (jamais dedans) ; ``r_max``, ``x_min`` et ``x_max`` restent ceux de la pièce.
+
+        ``mesh_tol`` (mm) : un maillage importé est allégé à cet écart près de sa surface (``meshlod``) ; 0 : tel
+        quel. ``mesh_info`` : triangles avant / après (None sans allègement)."""
         np = _np()
+        from . import meshlod
         from .sim import _mesh_source
 
         verts, tris = [], []
+        self.mesh_info = None
         for shape in shapes:
             base = sum(len(a) for a in verts)
             # surface d'un maillage (ou son clone) : les triangles du maillage, ceux de ses faces planes ; la
             # triangulation des 578 258 faces de la figurine était un seul appel d'OpenCascade de 50 s
             source = _mesh_source(shape)
             if source is not None:
-                verts.append(np.array(source[0], dtype=float))
-                tris.append(np.array(source[1], dtype=np.int64) + base)
+                v, f, info = meshlod.for_toolpath(source[0], source[1], mesh_tol)
+                if info is not None:
+                    prev = self.mesh_info or {"before": 0, "after": 0}
+                    self.mesh_info = dict(info, before=prev["before"] + info["before"],
+                                          after=prev["after"] + info["after"])
+                verts.append(np.array(v, dtype=float))
+                tris.append(np.array(f, dtype=np.int64) + base)
                 continue
             v, f = shape.tessellate(deflection)
             verts.append(np.array([(p.x, p.y, p.z) for p in v], dtype=float))
@@ -769,11 +781,13 @@ def _heights(model, jobs, cutter, reach, spec, bodies=None):
             if out is not None:
                 return out
     out = []
+    progress.ensure_work(len(jobs))
     for j in jobs:
         extra = {"dy": j[2]} if len(j) > 2 and j[2] else {}
         if bodies:
             extra["bodies"] = bodies
         out.append(model.heights(j[0], j[1], cutter, reach, **extra))  # sans décalage ni corps : l'appel d'avant
+        progress.step()
     return out
 
 
@@ -1915,6 +1929,8 @@ def defaults(kind):
                 "safe_margin": 5.0}
     if kind in ("rotary3d", "rotary4_finish"):
         base.update(stepover_mode="scallop", scallop_height=0.01)
+    if kind in ("rotary3d",) + tuple(KINDS4):
+        base["mesh_tol"] = meshlod.DEFAULT_TOL  # maillage importé allégé à cet écart près pour le calcul (mm)
     return base
 
 
@@ -1949,7 +1965,31 @@ def _memo_key(project, op, shapes, center, radius, spec, params):
 
 
 def generate(project, op):
-    """(Re)calcule une opération rotative du projet : G-code G93 dans l'opération « Custom », aperçu 3D."""
+    """(Re)calcule une opération rotative du projet : G-code G93 dans l'opération « Custom », aperçu 3D.
+
+    Finition 3D rotative et 4 axes : avancement réel (``progress``, angles calculés) ouvert avec la durée estimée
+    avant le calcul, fermé à la fin."""
+    rec = project.registry.get(op.Name) or {}
+    started = False
+    if rec.get("kind") in EST_CALLS and not progress.active():
+        plan = None
+        try:
+            plan = estimate_plan(project, rec["kind"], rec.get("params"), project.library.tool(rec["tool_id"]))
+        except Exception:  # estimation impossible (brut, outil) : le calcul dira pourquoi
+            plan = None
+        progress.begin(op.Label, plan[1] if plan else 0, plan[0] if plan else None)
+        started = True
+    try:
+        out = _generate(project, op)
+        if started:
+            progress.finish()
+        return out
+    finally:
+        if started:
+            progress.end()
+
+
+def _generate(project, op):
     from .indexing import check_machine
 
     reg = project.registry
@@ -2009,7 +2049,7 @@ def generate(project, op):
         key = _memo_key(project, op, shapes, (cy, cz), radius, spec, dict(p, _flute=flute))
         hit = _MEMO.get(key) if key is not None else None
         if hit is None:
-            model = RotaryModel(shapes, (cy, cz))
+            model = RotaryModel(shapes, (cy, cz), mesh_tol=p["mesh_tol"])
             extent = (model.r_max, model.x_min, model.x_max)
         else:
             extent = hit[0]
@@ -2225,7 +2265,7 @@ def _compute4(project, op, rec, center, radius, zones):
         left, excess, simulated = sim_rotary.rest_map(project, op, p["resolution"])
         if not simulated:
             raise UserError(REST4_NO_PREVIOUS, op=op.Label)
-    model = RotaryModel(shapes, center, obstacles=_obstacles(zones))
+    model = RotaryModel(shapes, center, obstacles=_obstacles(zones), mesh_tol=p["mesh_tol"])
     _check_part_in_stock(model.r_max, radius)
     cutter = cutter_from_spec(spec)
     if kind == "rotary4_rough":
@@ -2475,6 +2515,88 @@ def json_key(params):
     import json
 
     return json.dumps(params, sort_keys=True, default=str)
+
+
+#: coût d'un angle de calcul 4 axes (s, un processus) : ``EST_PER_TRI`` par triangle du modèle (tri des facettes,
+#: surface OpenCamLib) plus ``EST_PER_POINT`` par point de la ligne. Mesuré sur la carpe koï de l'utilisateur
+#: (ébauche fraise plate 6, 61 lignes, 8 processus, machine chargée) : 141 s avec le maillage allégé (314 000
+#: triangles, allègement compris), 1 923 s avec le maillage entier (1,15 M : plus lent que proportionnel, la
+#: valeur sous-estime donc le maillage entier). L'avancement corrige l'estimation par la vitesse mesurée.
+EST_PER_TRI = 2.2e-5
+EST_PER_POINT = 5.0e-4
+#: appels par angle (ligne et ses milieux, subdivisions suivantes ; finition : passes inclinées des deux côtés)
+EST_CALLS = {"rotary3d": 1.5, "rotary4_rough": 1.5, "rotary4_finish": 4.0, "rotary4_rest": 4.0}
+#: allègement du maillage (s par triangle d'origine, une fois par maillage et par tolérance)
+EST_REDUCE_PER_TRI = 2.8e-5
+
+
+def _model_triangles(project):
+    """Triangles de la pièce du job : ceux des maillages importés (sans les lire), sinon ~20 par face ;
+    ``(triangles, triangles de maillage, longueur X de la pièce)``."""
+    from . import importers
+
+    total = meshed = 0
+    x0, x1 = float("inf"), -float("inf")
+    for obj in project.job.Model.Group:
+        shape = getattr(obj, "Shape", None)
+        if shape is None or shape.isNull():
+            continue
+        bb = shape.BoundBox
+        x0, x1 = min(x0, bb.XMin), max(x1, bb.XMax)
+        sources = [obj] + list(getattr(obj, "Objects", None) or [])
+        mesh = None
+        for src in sources:
+            if importers.is_mesh_surface(src) and src.Name.endswith("_surface"):
+                mesh = src.Document.getObject(src.Name[:-len("_surface")])
+                break
+        if mesh is not None and hasattr(mesh, "Mesh"):
+            n = int(mesh.Mesh.CountFacets)
+            total += n
+            meshed += n
+        else:
+            total += 20 * int(shape.countElement("Face"))
+    return total, meshed, (x1 - x0 if x1 > x0 else 0.0)
+
+
+def estimate_seconds(project, kind, params, tool):
+    """Durée estimée du calcul d'une opération rotative (s), avant de le lancer : angles x appels x (triangles du
+    modèle, allégé si ``mesh_tol`` > 0, et points de ligne) / processus, plus l'allègement du maillage s'il n'est
+    pas encore fait. Ordre de grandeur (machine de l'utilisateur), pas une promesse. None hors finition 3D et 4 axes."""
+    plan = estimate_plan(project, kind, params, tool)
+    return None if plan is None else plan[0]
+
+
+def estimate_plan(project, kind, params, tool):
+    """``(secondes estimées, angles à calculer)`` d'une opération rotative (``estimate_seconds``) ; les angles
+    servent d'unités à l'avancement (``progress``). None hors finition 3D et 4 axes."""
+    if kind not in EST_CALLS:
+        return None
+    import os
+
+    from . import parallel_rotary
+    from .rotary_scallop import resolve_stepover
+
+    p = dict(defaults(kind), **(params or {}))
+    radius = wrapmod.radius_of_stock(project.job)
+    total, meshed, length = _model_triangles(project)
+    tol = float(p.get("mesh_tol") or 0.0)
+    reduce_s = 0.0
+    n_tri = total
+    if tol > 0 and meshed >= meshlod.MIN_TRIANGLES:
+        n_tri = total - meshed + int(meshed * meshlod.EXPECTED_RATIO)
+        reduce_s = meshed * EST_REDUCE_PER_TRI
+    step = p["stepover"]
+    if kind in ("rotary3d", "rotary4_finish") and p.get("stepover_mode", "scallop") == "scallop":
+        try:
+            step = resolve_stepover(cutter_spec(tool)[0], p, radius)
+        except (UserError, ValueError, KeyError):
+            pass
+    angles = max(4, int(math.ceil(2.0 * math.pi * radius / max(step, 1e-3))))
+    points = 4.0 * max(2.0, length / max(p["sample"], 1e-3))
+    workers = max(1, min(parallel_rotary.MAX_WORKERS, (os.cpu_count() or 2) - 1))
+    per_angle = EST_PER_TRI * n_tri + EST_PER_POINT * points
+    units = int(math.ceil(angles * EST_CALLS[kind]))
+    return reduce_s + units * per_angle / workers, units
 
 
 def _check_part_in_stock(r_max, radius):
