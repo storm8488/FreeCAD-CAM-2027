@@ -2541,21 +2541,34 @@ def _model_triangles(project):
         shape = getattr(obj, "Shape", None)
         if shape is None or shape.isNull():
             continue
-        bb = shape.BoundBox
-        x0, x1 = min(x0, bb.XMin), max(x1, bb.XMax)
         sources = [obj] + list(getattr(obj, "Objects", None) or [])
-        mesh = None
+        mesh = surface = None
         for src in sources:
             if importers.is_mesh_surface(src) and src.Name.endswith("_surface"):
-                mesh = src.Document.getObject(src.Name[:-len("_surface")])
+                mesh, surface = src.Document.getObject(src.Name[:-len("_surface")]), src
                 break
         if mesh is not None and hasattr(mesh, "Mesh"):
             n = int(mesh.Mesh.CountFacets)
             total += n
             meshed += n
+            # boîte des sommets du maillage, placée comme la pièce : celle de la surface (1,15 M faces) prenait
+            # 1,4 s à chaque estimation, soit 3 à 4 s de gel à l'ouverture d'une opération 4 axes (carpe)
+            bb = _mesh_box(mesh.Mesh.BoundBox, shape.Placement.multiply(surface.Shape.Placement.inverse()))
         else:
             total += 20 * int(shape.countElement("Face"))
+            bb = shape.BoundBox
+        x0, x1 = min(x0, bb.XMin), max(x1, bb.XMax)
     return total, meshed, (x1 - x0 if x1 > x0 else 0.0)
+
+
+def _mesh_box(box, placement):
+    """Boîte englobante de ``box`` déplacée par ``placement`` (ses 8 coins : exacte pour une translation)."""
+    import FreeCAD
+
+    out = FreeCAD.BoundBox()
+    for i in range(8):
+        out.add(placement.multVec(box.getPoint(i)))
+    return out
 
 
 def estimate_seconds(project, kind, params, tool):
