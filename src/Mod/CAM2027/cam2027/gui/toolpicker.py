@@ -19,7 +19,7 @@ from . import state, theme
 def tool_label(tool, number=None):
     """« #1 - Ø6 mm (6 mm flat end mill 2F) » : numéro, diamètre, nom (comme la liste de Fusion)."""
     head = ("#%d - " % number) if number else ""
-    return "%sØ%.4g mm (%s)" % (head, tool.geometry.diameter, tool.name)
+    return "%sØ%.4g mm (%s)" % (head, tool.geometry.diameter, tr(tool.name))
 
 
 def _all_tools(proj):
@@ -202,7 +202,7 @@ class ToolField(QtWidgets.QWidget):
         else:
             self.name_label.setText(tr("(no tool chosen)"))
             self.icon.clear()
-        self.combo.setToolTip("%s - %s" % (tool.name, tr(tool.type_label())) if tool is not None
+        self.combo.setToolTip("%s - %s" % (tr(tool.name), tr(tool.type_label())) if tool is not None
                               else tr("Tools already used in this document"))
         self.changed.emit()
 
@@ -269,4 +269,4 @@ class ToolField(QtWidgets.QWidget):
         self.preset_id = snapshot_preset_id(tool, preset_id, preset_name)
         if self.on_chosen is not None:
             return self.on_chosen(self.preset_id)
-        return True, tr("{tool} chosen for {target}.", tool=tool.name, target=self.target_text())
+        return True, tr("{tool} chosen for {target}.", tool=tr(tool.name), target=self.target_text())

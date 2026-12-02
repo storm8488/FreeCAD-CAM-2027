@@ -8,7 +8,7 @@ def asm_label(a):
     """« T1 - fraise… » ; sans doubler le numéro quand le nom de l'assemblage commence déjà par « T1 »."""
     prefix = "T%d" % a.output.tool_number
     name = a.name[len(prefix):].lstrip(" -") if a.name.startswith(prefix + " ") else a.name
-    return "%s - %s" % (prefix, name)
+    return "%s - %s" % (prefix, tr(name))  # nom de démarrage traduit à l'affichage ; nom enregistré inchangé
 
 
 def preset_label(p):
