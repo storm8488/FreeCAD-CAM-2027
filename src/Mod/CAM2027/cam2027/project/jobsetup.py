@@ -242,15 +242,28 @@ def _stock_color(stock):
     return "#%02x%02x%02x" % tuple(int(round(c * 255)) for c in (r, g, b))
 
 
+STOCK_EDGE_COLOR = (0.8, 0.8, 0.8)  # arêtes du brut : gris clair, fines, discrètes (décision C111)
+STOCK_EDGE_WIDTH = 1.0
+STOCK_TRANSPARENCY = 80
+
+
+def style_stock_view(vo, color=None):
+    """Style d'affichage du brut sur son ViewObject ``vo`` : face de la couleur choisie (``#rrggbb``, facultative),
+    arêtes fines, gris clair, brut semi-transparent. Même style pour un pavé et un brut rond."""
+    if color:
+        c = color.lstrip("#")
+        vo.ShapeColor = tuple(int(c[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+    vo.LineColor = STOCK_EDGE_COLOR
+    vo.LineWidth = STOCK_EDGE_WIDTH
+    vo.Transparency = STOCK_TRANSPARENCY
+
+
 def apply_color(job, color):
-    """Couleur d'affichage du brut (``#rrggbb``)."""
+    """Couleur d'affichage du brut (``#rrggbb``) ; arêtes discrètes (``style_stock_view``)."""
     vo = getattr(job.Stock, "ViewObject", None) if FreeCAD.GuiUp else None
-    if vo is None or not color:
+    if vo is None:
         return
-    c = color.lstrip("#")
-    rgb = tuple(int(c[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
-    vo.ShapeColor = rgb
-    vo.LineColor = rgb  # le brut de FreeCAD est en fil de fer : la couleur se voit aussi sur ses arêtes
+    style_stock_view(vo, color)
 
 
 # -- job sans modèle, pièce ajoutée ensuite -------------------------------------------------------------------
