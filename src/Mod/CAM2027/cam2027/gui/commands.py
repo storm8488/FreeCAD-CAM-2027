@@ -282,7 +282,7 @@ class ImportModel(_Base):
             if _round_stock(proj):  # brut rond déjà posé : le dessin sert à une opération enroulée, pas de panneau
                 lines.append(tr("2D drawing: the stock is round, use it as the unrolled drawing of a wrapped operation (Rotary machining or Wrapped engraving)."))  # noqa: E501
             else:
-                lines.append(tr("2D drawing: next, Stock and fixture > Sheet under the 2D drawing."))
+                lines.append(tr("2D drawing: next, Prepare > Stock and origin > Set..., then Stock shape: Sheet under the 2D drawing."))
         lines += [tr_msg(w) for w in res.warnings]
         if res.warnings or res.kind == "vector":
             _info("\n".join(lines))
@@ -600,7 +600,7 @@ class Nest(_Base):
                 lines.append(tr("Kept together: {parts}", parts=" + ".join(group)))
             if rep["unplaced"]:
                 lines.append(tr("Not placed (no room): {parts}", parts=", ".join(rep["unplaced"])))
-            lines.append(tr("Next: Stock and fixture > sheet under the 2D drawing (the sheet keeps the nesting size)."))
+            lines.append(tr("Next: Prepare > Stock and origin > Set..., then Stock shape: Sheet under the 2D drawing (the sheet keeps the nesting size)."))
             _info("\n".join(lines))
             FreeCADGui.SendMsgToActiveView("ViewFit")
 
