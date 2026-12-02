@@ -637,6 +637,20 @@ class RotaryModel(object):
         bdc.run()
         z = np.array([p.z for p in bdc.getCLPoints()], dtype=float)
         z[z <= -1.0e6 + 1.0] = np.nan
+        if isinstance(cutter, (ocl.BallConeCutter, ocl.BullConeCutter, ocl.CylConeCutter)):
+            # fraise composée : dropCutter ne regarde plus les sommets ni les arêtes d'une facette dès que son plan
+            # relève la fraise, or ici un contact de plan (bord du cône) peut être plus bas qu'une arête de la même
+            # facette (pointe dépendant de l'ordre des facettes : cône dans l'arête). Deuxième passe partie de la
+            # première hauteur, au-dessus de tous les contacts de plan : sommets et arêtes de toutes les facettes,
+            # hauteur = plus haut de tous les contacts.
+            bdc = ocl.BatchDropCutter()
+            bdc.setSTL(stl)
+            bdc.setCutter(cutter)
+            for x, h in zip(np.asarray(xs, dtype=float).tolist(), z.tolist()):
+                bdc.appendPoint(ocl.CLPoint(x, 0.0, -1.0e6 if math.isnan(h) else h))
+            bdc.run()
+            z = np.array([p.z for p in bdc.getCLPoints()], dtype=float)
+            z[z <= -1.0e6 + 1.0] = np.nan
         # pointe jamais au-delà de l'axe : les facettes entièrement sous l'axe ne sont pas données à OpenCamLib, la
         # fraise y tombait à travers l'axe jusqu'à une facette qui le traverse et entaillait la pièce de l'autre
         # côté (figurine : 12,8 mm). Une facette sous l'axe ne porte la pointe que sous l'axe : à l'axe ou plus

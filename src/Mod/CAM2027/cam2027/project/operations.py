@@ -870,6 +870,70 @@ def patch_surface_tapered_ball():
 
     getOclTool.cam2027_patched = True
     support.OCL_Tool.getOclTool = getOclTool
+    _patch_surface_composite_redrop()
+
+
+def _patch_surface_composite_redrop():
+    """Finition 3D avec une fraise composée (boule-cône, tore-cône, plate-cône) : ``dropCutter`` d'OpenCamLib ne
+    regarde plus les sommets ni les arêtes d'une facette dès que son plan relève la fraise, or un contact de plan
+    (bord du cône) peut être plus bas qu'une arête de la même facette : le cône entaillait l'arête (0,65 mm, même
+    défaut qu'en 4 axes, ``rotary._drop``). Les points d'un balayage sont repris par une deuxième chute partie de
+    leur première hauteur, au-dessus de tous les contacts de plan : plus haut de tous les contacts."""
+    import Path.Op.Surface as surface
+
+    cls = surface.ObjectSurface
+    if getattr(cls._planarPerformOclScan, "cam2027_patched", False):
+        return
+    get_pdc, scan = cls._planarGetPDC, cls._planarPerformOclScan
+
+    def _planarGetPDC(self, stl, finalDep, SampleInterval, cutter):
+        pdc = get_pdc(self, stl, finalDep, SampleInterval, cutter)
+        if not hasattr(self, "_cam2027_pdc_stl"):
+            self._cam2027_pdc_stl = {}
+        self._cam2027_pdc_stl[id(pdc)] = (pdc, stl, cutter)
+        return pdc
+
+    def _planarPerformOclScan(self, obj, pdc, pathGeom, offsetPoints=False):
+        scans = scan(self, obj, pdc, pathGeom, offsetPoints)
+        hit = getattr(self, "_cam2027_pdc_stl", {}).get(id(pdc))
+        if hit is not None and hit[0] is pdc:
+            redrop_composite(hit[1], hit[2], scans)
+        return scans
+
+    _planarGetPDC.cam2027_patched = True
+    _planarPerformOclScan.cam2027_patched = True
+    cls._planarGetPDC = _planarGetPDC
+    cls._planarPerformOclScan = _planarPerformOclScan
+
+
+def redrop_composite(stl, cutter, scans):
+    """Deuxième chute OpenCamLib (un seul ``BatchDropCutter``) des points d'un balayage de la finition 3D, partie
+    de leur première hauteur, pour les fraises composées seulement ; hauteurs mises à jour sur place. ``scans`` :
+    listes imbriquées de points FreeCAD (``x``, ``y``, ``z``) et de marqueurs ``"BRK"``."""
+    from .scallop_drop import ocl_module
+
+    ocl = ocl_module()
+    if not isinstance(cutter, (ocl.BallConeCutter, ocl.BullConeCutter, ocl.CylConeCutter)):
+        return
+    points = []
+    stack = [scans]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, (list, tuple)):
+            stack.extend(item)
+        elif hasattr(item, "z"):
+            points.append(item)
+    if not points:
+        return
+    bdc = ocl.BatchDropCutter()
+    bdc.setSTL(stl)
+    bdc.setCutter(cutter)
+    for p in points:
+        bdc.appendPoint(ocl.CLPoint(p.x, p.y, p.z))
+    bdc.run()
+    for p, c in zip(points, bdc.getCLPoints()):
+        if c.z > p.z:
+            p.z = c.z
 
 
 _BALL_CONE = {}
