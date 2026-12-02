@@ -211,6 +211,7 @@ class ImportPage(Page):
         self.scale = (1.0, 1.0, 1.0)
         self.depth = None  # None : dessus affleurant (suit l'orientation et la taille)
         self.flush = False  # brut rond d'axe X : « au ras du dessus » demandé au lieu du centrage sur l'axe
+        self.axis_shift = None  # [N6 M1] décalage de « Centrer au mieux » (seulement au clic ; effacé si la pose change)
         self.step = 0
         self._busy = False
         self._typed = False  # une taille a été saisie dans les champs depuis la dernière taille appliquée
@@ -351,8 +352,10 @@ class ImportPage(Page):
         lay.addLayout(form)
         self.center_check = QtWidgets.QCheckBox(tr("Centre the model in the stock"))
         self.center_check.setChecked(True)
-        self.center_check.toggled.connect(lambda _on: self._refresh())
+        self.center_check.toggled.connect(lambda _on: self._pose_changed())
         lay.addWidget(self.center_check)
+        self.center_best_button = self._center_best_button()
+        lay.addWidget(self.center_best_button)
         self.transform_info = _muted("")
         lay.addWidget(self.transform_info)
         lay.addStretch(1)
@@ -392,6 +395,8 @@ class ImportPage(Page):
         self.overflow_label = QtWidgets.QLabel()
         self.overflow_label.setWordWrap(True)
         lay.addWidget(self.overflow_label)
+        self.center_best_button2 = self._center_best_button()
+        lay.addWidget(self.center_best_button2)
 
         # [N5] « Créer les deux côtés » (Aspire) : projet double face, brut boîte. La face B usine le modèle
         # retourné autour de X (même brut, même repère) : « Usinage recto-verso » la règle ensuite.
@@ -407,6 +412,14 @@ class ImportPage(Page):
         lay.addWidget(self.position_info)
         lay.addStretch(1)
         return area
+
+    def _center_best_button(self):
+        """[N6 M1] « Centrer au mieux » : projet rotatif (brut rond d'axe X) seulement."""
+        b = QtWidgets.QPushButton(tr("Centre at best on the A axis"))
+        b.setToolTip(tr("Move the part so that the smallest circle around its vertices is centred on the A axis"))
+        b.clicked.connect(lambda: self.center_best())
+        b.setVisible(modelplace.axis_z(self.round) is not None)
+        return b
 
     def _two_sided_offered(self):
         """Projet réglé en double face (« Dimensions du brut ») ou déjà recto-verso, brut boîte."""
@@ -450,7 +463,34 @@ class ImportPage(Page):
         return {"orientation": self.orientation, "rotate_z": self.rotate_z, "scale": self.scale,
                 "center": self.center_check.isChecked(), "depth": self.depth, "source_box": self.box,
                 "stock_bounds": self.stock, "axis_z": None if self.flush else modelplace.axis_z(self.round),
-                "points": self._vertices() if self._free_angle() else None}
+                "points": self._vertices() if self._free_angle() else None, "axis_shift": self.axis_shift}
+
+    def center_best(self):
+        """[N6 M1] « Centrer au mieux » : le modèle, centré sur l'axe A (profondeur automatique), est décalé pour que
+        le centre du cercle minimal de ses sommets (ceux gardés au-dessus du plan zéro si rejet) soit sur l'axe.
+        Retourne le rayon obtenu (mm), None sans brut rond d'axe X."""
+        if modelplace.axis_z(self.round) is None:
+            return None
+        if self._pending_size() and not self.apply_size():
+            return None
+        self.depth, self.flush, self.axis_shift = None, False, None
+        m, info = self.placement()
+        pts = self._placed_points(m)
+        if self.discard_check.isChecked():
+            pts = modelplace.kept_points(pts, self._triangles(), info["zero_z"])
+        if not len(pts):
+            self._refresh()
+            return None
+        shift, r = modelplace.axis_center_shift(pts, self.round)
+        self.axis_shift = (shift.x, shift.y, shift.z)
+        self._refresh()
+        return r
+
+    def _pose_changed(self):
+        """Orientation, rotation, taille ou centrage changés : le décalage de « Centrer au mieux » (calculé pour
+        l'ancienne pose) est oublié, le modèle reprend le centrage de sa boîte."""
+        self.axis_shift = None
+        self._refresh()
 
     def fit_round(self, quiet=False):
         """Brut rond : pose (orientation, rotation autour de Z) qui fait le mieux tenir le modèle ; une pose qui
@@ -475,6 +515,7 @@ class ImportPage(Page):
         self.orientation, self.rotate_z, self.scale = fit["orientation"], fit["rotate_z"], fit["scale"]
         if fit["depth"] is None:
             self.depth, self.flush = None, False
+        self.axis_shift = fit.get("axis_shift")
         self._refresh()
         if fit["overflow"] > 1e-6 and not quiet:
             over = "∞" if fit["overflow"] == float("inf") else _n(fit["overflow"])
@@ -495,7 +536,7 @@ class ImportPage(Page):
         if fit is None:
             _info(tr("The model cannot fit in the stock."))
             return None
-        self.scale, self.depth = fit["scale"], None
+        self.scale, self.depth, self.axis_shift = fit["scale"], None, fit.get("axis_shift")
         self._refresh()
         return fit
 
@@ -513,12 +554,12 @@ class ImportPage(Page):
 
     def _set_orientation(self, name):
         self.orientation = name
-        self._refresh()
+        self._pose_changed()
 
     def _set_rotation(self, angle):
         self.rotate_z = angle
         self._show_rotation(angle)
-        self._refresh()
+        self._pose_changed()
 
     def _angle_edited(self, value):
         quarter = [a for a in modelplace.ROTATIONS_Z if abs(a - value) < 1e-9]
@@ -596,7 +637,7 @@ class ImportPage(Page):
         except Exception as exc:
             _warn(tr_msg(exc))
             return False
-        self._refresh()
+        self._pose_changed()
         return True
 
     def _units_changed(self, previous):

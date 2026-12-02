@@ -42,11 +42,35 @@ def _warn_failed(proj, exc):
     box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, "Fraiz", text, QtWidgets.QMessageBox.Ok,
                                 FreeCADGui.getMainWindow())
     enlarge = box.addButton(tr("Enlarge the stock to Ø{d} mm", d="%.1f" % d), QtWidgets.QMessageBox.AcceptRole)
+    # [N6 M1] « Centrer au mieux » : la pièce sur le cercle minimal de ses sommets autour de l'axe A (seulement au clic)
+    centre = box.addButton(tr("Centre at best on the A axis"), QtWidgets.QMessageBox.ActionRole)
+    centre.setToolTip(tr("Move the part so that the smallest circle around its vertices is centred on the A axis"))
     exec_dialog(box)
+    if box.clickedButton() is centre:
+        return center_on_axis(proj)
     if box.clickedButton() is not enlarge:
         return False
     with undo.transaction(proj.doc, tr("Stock and fixture")):
         jobsetup.set_round_diameter(proj, d)
+    return True
+
+
+def center_on_axis(proj):
+    """[N6 M1] « Centrer au mieux » (projet rotatif) : une étape d'annulation, puis le rayon obtenu et le brut qui
+    tient. Retourne True si la pièce a bougé."""
+    from ..project import modelplace
+
+    try:
+        with undo.transaction(proj.doc, tr("Centre at best on the A axis")):
+            r = modelplace.center_on_axis(proj)
+    except Exception as exc:
+        _warn(tr_msg(exc))
+        return False
+    s = modelplace.round_stock(proj.job.Stock)["radius"]
+    if r > s + 1e-6:
+        _info(tr("Part centred at best on the A axis: radius {r} mm, still larger than the stock (radius {s} mm); a round stock of at least Ø{d} mm fits.", r="%.2f" % r, s="%.2f" % s, d="%.1f" % modelplace.fitting_diameter(r)))
+    else:
+        _info(tr("Part centred at best on the A axis: radius {r} mm, it fits in the stock (radius {s} mm). Compute the operations again.", r="%.2f" % r, s="%.2f" % s))
     return True
 
 

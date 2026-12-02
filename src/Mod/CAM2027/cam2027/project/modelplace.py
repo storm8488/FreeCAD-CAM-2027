@@ -198,6 +198,11 @@ def placement_matrix(box, spec, stock):
         depth = stock["zmax"] - zero - (float(spec["axis_z"]) - (scaled.ZMin + scaled.ZMax) / 2.0)
     if depth is None:
         depth = default_depth(scaled)
+    # [N6 M1] « Centrer au mieux » : décalage en plus du centrage (cercle minimal autour de l'axe A) ; en Z
+    # seulement quand le modèle est centré sur l'axe (profondeur automatique), sinon la profondeur saisie décide
+    shift = spec.get("axis_shift") or (0.0, 0.0, 0.0)
+    if spec.get("depth") is None and spec.get("axis_z") is not None:
+        depth -= float(shift[2])
     depth = float(depth)
     dz = stock["zmax"] - depth - zero
     if spec.get("center", True):
@@ -205,6 +210,7 @@ def placement_matrix(box, spec, stock):
         dy = (stock["ymin"] + stock["ymax"]) / 2.0 - (scaled.YMin + scaled.YMax) / 2.0
     else:
         dx = dy = 0.0
+    dx, dy = dx + float(shift[0]), dy + float(shift[1])
     tmat = FreeCAD.Matrix()
     tmat.move(V(dx, dy, dz))
     m = tmat.multiply(sr)
@@ -555,19 +561,167 @@ def best_fit(box, points, cyl, spec, discard=False, facets=None):
     total, _kept, radius = score(spec)
     if total <= 1e-6:  # déjà dedans : rien ne bouge, profondeur saisie comprise
         return {"orientation": current[0], "rotate_z": spec.get("rotate_z", 0), "scale": scale,
-                "depth": spec.get("depth"), "overflow": 0.0, "radius": radius}
+                "depth": spec.get("depth"), "overflow": 0.0, "radius": radius, "axis_shift": spec.get("axis_shift")}
     best = None
     poses = [(o, rz) for o in ORIENTATION_ORDER for rz in ROTATIONS_Z if rz != -180]
     if current not in poses:
         poses.insert(0, current)  # rotation libre : candidate aussi
     for o, rz in poses:
         s = carry_scale(scale, current, (o, rz))
-        total, kept, radius = score(dict(spec, orientation=o, rotate_z=rz, scale=s, depth=None))
+        # [N6 M1] le décalage « Centrer au mieux » ne vaut que pour la pose où il a été calculé
+        shift = spec.get("axis_shift") if (o, rz) == current else None
+        total, kept, radius = score(dict(spec, orientation=o, rotate_z=rz, scale=s, depth=None, axis_shift=shift))
         key = (round(total, 6), -kept, (o, rz) != current)
         if best is None or key < best[0]:
             best = (key, {"orientation": o, "rotate_z": rz, "scale": s, "depth": None, "overflow": total,
-                          "radius": radius})
+                          "radius": radius, "axis_shift": shift})
     return best[1]
+
+
+def _circle2(a, b):
+    return ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5 / 2.0)
+
+
+def _circle3(a, b, c):
+    """Cercle passant par trois points ; presque alignés : le plus grand des cercles sur deux d'entre eux."""
+    bx, by, cx, cy = b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]
+    d = 2.0 * (bx * cy - by * cx)
+    scale = max(bx * bx + by * by, cx * cx + cy * cy, 1e-300)
+    if abs(d) <= 1e-12 * scale:
+        return max((_circle2(a, b), _circle2(a, c), _circle2(b, c)), key=lambda k: k[2])
+    b2, c2 = bx * bx + by * by, cx * cx + cy * cy
+    ux, uy = (cy * b2 - by * c2) / d, (bx * c2 - cx * b2) / d
+    return (a[0] + ux, a[1] + uy, (ux * ux + uy * uy) ** 0.5)
+
+
+def _welzl(pts):
+    """Cercle minimal de quelques points (liste de (x, y)) : Welzl itératif, ordre mélangé (graine fixe)."""
+    import random
+
+    p = list(pts)
+    random.Random(0).shuffle(p)
+
+    def inside(c, q):
+        return ((q[0] - c[0]) ** 2 + (q[1] - c[1]) ** 2) ** 0.5 <= c[2] + 1e-9 * max(1.0, c[2])
+
+    c = (p[0][0], p[0][1], 0.0)
+    for i in range(1, len(p)):
+        if inside(c, p[i]):
+            continue
+        c = (p[i][0], p[i][1], 0.0)
+        for j in range(i):
+            if inside(c, p[j]):
+                continue
+            c = _circle2(p[i], p[j])
+            for k in range(j):
+                if not inside(c, p[k]):
+                    c = _circle3(p[i], p[j], p[k])
+    return c
+
+
+def min_circle(points, directions=32, batch=32):
+    """[N6 M1] Plus petit cercle contenant les points 2D ``points`` (numpy, n x 2) : ``(cx, cy, rayon)``.
+    Welzl sur un petit ensemble (points extrêmes dans ``directions`` directions), puis les points encore dehors
+    (les ``batch`` plus loin) y sont ajoutés jusqu'à ce qu'aucun ne dépasse : exact, sans boucle Python sur le
+    million de sommets d'un maillage (numpy seulement sur eux)."""
+    import math
+
+    import numpy
+
+    p = numpy.asarray(points, dtype=float).reshape(-1, 2)
+    if not len(p):
+        raise ValueError("min_circle: no point")
+    chosen = set()
+    for t in range(directions):
+        a = math.pi * t / directions
+        v = p[:, 0] * math.cos(a) + p[:, 1] * math.sin(a)
+        chosen.update((int(v.argmin()), int(v.argmax())))
+    while True:
+        c = _welzl([(p[i, 0], p[i, 1]) for i in sorted(chosen)])
+        d = numpy.hypot(p[:, 0] - c[0], p[:, 1] - c[1])
+        out = numpy.nonzero(d > c[2] + 1e-9 * max(1.0, c[2]))[0]
+        out = [int(i) for i in out if int(i) not in chosen]
+        if not out:
+            return c
+        out.sort(key=lambda i: -d[i])
+        chosen.update(out[:batch])
+
+
+def _axis_frame(cyl):
+    """Base orthonormée (u, w) du plan normal à l'axe du brut rond (numpy)."""
+    import numpy
+
+    a = numpy.array((cyl["axis"].x, cyl["axis"].y, cyl["axis"].z))
+    u = numpy.cross(a, (1.0, 0.0, 0.0) if abs(a[0]) < 0.9 else (0.0, 1.0, 0.0))
+    u /= numpy.linalg.norm(u)
+    return u, numpy.cross(a, u)
+
+
+def axis_center_shift(points, cyl):
+    """[N6 M1] « Centrer au mieux » : translation (FreeCAD.Vector, normale à l'axe) qui amène le centre du cercle
+    minimal des points (numpy, n x 3, projetés sur le plan normal à l'axe du brut rond ``cyl``) sur l'axe, et le
+    rayon de ce cercle : après elle, le plus loin des points est à ce rayon de l'axe (le plus petit possible ;
+    centrer la boîte englobante laissait la figurine à 31,3 mm au lieu de 29,7)."""
+    import numpy
+
+    p = numpy.asarray(points, dtype=float).reshape(-1, 3)
+    u, w = _axis_frame(cyl)
+    d = p - numpy.array((cyl["base"].x, cyl["base"].y, cyl["base"].z))
+    cu, cw, r = min_circle(numpy.stack((d.dot(u), d.dot(w)), axis=1))
+    s = -(cu * u + cw * w)
+    return V(float(s[0]), float(s[1]), float(s[2])), r
+
+
+def part_points(shape, deflection=0.005):
+    """Sommets d'une pièce du job (numpy, n x 3) : ceux du maillage d'origine pour une surface de maillage (ou son
+    clone), sinon de la triangulation, comme ``rotary.RotaryModel`` les mesure (``r_part``)."""
+    import numpy
+
+    from .sim import _mesh_source
+
+    source = _mesh_source(shape)
+    if source is not None:
+        return numpy.asarray(source[0], dtype=float).reshape(-1, 3)
+    v, _f = shape.tessellate(deflection)
+    return numpy.array([(q.x, q.y, q.z) for q in v], dtype=float).reshape(-1, 3)
+
+
+def _moved_objects(obj):
+    """Objets à déplacer avec une pièce du job : le clone, et pour une surface de maillage sa surface et le
+    maillage d'origine (celui qui est affiché ; ``sim._mesh_source`` relie les trois par leurs placements)."""
+    out = [obj]
+    for src in getattr(obj, "Objects", None) or []:
+        if src.Name.endswith("_surface"):
+            out.append(src)
+            mesh = src.Document.getObject(src.Name[:-len("_surface")])
+            if mesh is not None and hasattr(mesh, "Mesh"):
+                out.append(mesh)
+    return out
+
+
+def center_on_axis(proj):
+    """[N6 M1] « Centrer au mieux » dans un projet rotatif : la pièce du job (``rotary.part_objects``) est déplacée,
+    normalement à l'axe A, pour que le centre du cercle minimal de ses sommets soit sur l'axe du brut rond.
+    Appelé seulement par le bouton (l'appelant ouvre la transaction d'annulation). Retourne le rayon de la pièce
+    autour de l'axe après le centrage (mm) ; erreur sans brut rond d'axe X ou sans pièce."""
+    import numpy
+
+    from .rotary import part_objects
+
+    cyl = round_stock(proj.job.Stock) if proj.has_job else None
+    if axis_z(cyl) is None:
+        raise UserError("Centring at best needs a round stock along the A axis")
+    objs = part_objects(proj)
+    if not objs:
+        raise UserError("No 3D part to centre")
+    pts = numpy.concatenate([part_points(o.Shape) for o in objs])
+    shift, r = axis_center_shift(pts, cyl)
+    move = FreeCAD.Placement(shift, FreeCAD.Rotation())
+    for obj in objs:
+        for o in _moved_objects(obj):
+            o.Placement = move.multiply(o.Placement)
+    proj.doc.recompute()  # un clone Draft garde son placement à son recalcul : la pièce reste où elle est mise
+    return r
 
 
 def fitting_diameter(radius, step=0.1):
@@ -594,8 +748,12 @@ def fit_size(box, points, spec, stock, cyl=None, discard=False, rel=1e-6, facets
     spec = dict(spec, depth=None)
     spec.pop("size", None)
 
+    shift = spec.get("axis_shift")
+
     def fits(k):
         trial = dict(spec, scale=tuple(s * k for s in base))
+        if shift is not None:  # [N6 M1] le centre du cercle minimal suit l'échelle uniforme
+            trial["axis_shift"] = tuple(v * k for v in shift)
         m, info = placement_matrix(box, trial, stock)
         b = info["box"]
         placed = None
@@ -636,7 +794,8 @@ def fit_size(box, points, spec, stock, cyl=None, discard=False, rel=1e-6, facets
             lo = mid
         else:
             hi = mid
-    return {"scale": tuple(s * lo for s in base), "factor": lo}
+    return {"scale": tuple(s * lo for s in base), "factor": lo,
+            "axis_shift": tuple(v * lo for v in shift) if shift is not None else None}
 
 
 def _away_from_axis(tris, cyl, tol=1e-6):
