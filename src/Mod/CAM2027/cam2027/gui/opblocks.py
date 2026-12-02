@@ -220,6 +220,7 @@ class LimitChoice(Block):
         self._bound_initial = bound_value
         self._bound_choices = tuple(bound_choices)
         self.radios = {}
+        self._ready = False
         self.group = QtWidgets.QButtonGroup(self)
         self.group.setExclusive(True)
         choices = [("model", tr("Model boundary"), tr("The whole part: everything the strategy finds on the model."))]
@@ -283,6 +284,7 @@ class LimitChoice(Block):
         initial = "selected" if (has_base and self.picked) else ("stock" if bound_value == "Stock" and "stock" in self.radios else "model")
         self.radios[initial].setChecked(True)
         self._show_geometry()
+        self._ready = True
 
     # -- état ----------------------------------------------------------------------------------------------------
 
@@ -341,10 +343,30 @@ class LimitChoice(Block):
             if idx >= 0 and idx != self.bound_combo.currentIndex():
                 self.bound_combo.setCurrentIndex(idx)  # émet changed
         self._show_geometry()
+        if self._ready and self.has_base and key == "selected":
+            QtCore.QTimer.singleShot(0, self._reveal_buttons)  # pas à l'ouverture de la page
         self.changed.emit()
 
     def _show_geometry(self):
         self.geometry.setVisible(self.has_base and self.current() == "selected")
+
+    def _reveal_buttons(self):
+        """C030 : la liste et les boutons apparus font grandir la page ; la zone défilante est remise à jour et fait
+        défiler jusqu'au dernier bouton, sinon il restait sous le pied de page fixe."""
+        try:
+            area = self.parentWidget()
+            while area is not None and not isinstance(area, QtWidgets.QScrollArea):
+                area = area.parentWidget()
+            if area is None or not self.geometry.isVisible():
+                return
+            body = area.widget()
+            if body is not None and body.layout() is not None:
+                body.layout().invalidate()
+                body.layout().activate()
+                body.updateGeometry()
+            area.ensureWidgetVisible(self.clear_button, 0, 12)
+        except RuntimeError:  # page déjà détruite
+            pass
 
     def set_base(self, base):
         """Géométrie relue sur l'opération (après un changement d'index A) ; bouton radio suivi."""
@@ -397,6 +419,7 @@ class LimitChoice(Block):
         self.status.setText("")
         self._refresh_base_list()
         self.select("selected")
+        QtCore.QTimer.singleShot(0, self._reveal_buttons)
         self.changed.emit()
         return True
 
