@@ -312,7 +312,7 @@ class TestSurfaceSavedOnce(unittest.TestCase):
         path = os.path.join(self.tmp, "c1save.FCStd")
         proj.save(path)
         names = [i.filename for i in zipfile.ZipFile(path).infolist()]
-        self.assertIn("%s.Shape.brp" % surface.Name, names)
+        self.assertTrue({"%s.Shape.brp" % surface.Name, "%s.Shape.bin" % surface.Name} & set(names), names)  # [G3] binaire
         self.assertFalse([n for n in names if n.startswith(clone.Name + ".")], names)
         proj.close()
 
