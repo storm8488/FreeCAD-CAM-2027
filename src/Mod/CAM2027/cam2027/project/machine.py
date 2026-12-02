@@ -182,6 +182,11 @@ class MachineProfile(object):
             missing += ["rotary.%s" % f for f in self.ROTARY_ASKED if getattr(self.rotary, f) is None]
         return missing
 
+    def spindle_range_error(self):
+        """``(mini, maxi)`` si la plage de broche est incohérente (mini > maxi), sinon None. Rien n'est corrigé."""
+        lo, hi = self.spindle_min_rpm, self.spindle_max_rpm
+        return (lo, hi) if lo is not None and hi is not None and lo > hi else None
+
     def to_dict(self):
         d = {"id": self.id, "data_version": DATA_VERSION}
         for f in self.FIELDS:

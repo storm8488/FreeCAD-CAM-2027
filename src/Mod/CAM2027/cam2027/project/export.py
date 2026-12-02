@@ -989,7 +989,11 @@ def verify(analysis, machine, stock_bounds=None):
     if machine.max_feed_z_mm_min is not None and analysis.get("max_feed_z_g93", 0.0) > machine.max_feed_z_mm_min + 1e-6:
         issues.append(("error", Msg("inverse-time (G93) plunges reach {f:.0f} mm/min, above the machine Z maximum {m:.0f}",
                                     f=analysis["max_feed_z_g93"], m=machine.max_feed_z_mm_min)))
-    if analysis["spindle_speeds"]:
+    bad_range = machine.spindle_range_error()
+    if bad_range:  # une seule erreur nommant la plage, pas un « au-dessus du maximum » par opération
+        issues.append(("error", Msg("spindle range inconsistent in the machine profile: minimum {lo:.0f} > maximum {hi:.0f} rpm, correct it",
+                                    lo=bad_range[0], hi=bad_range[1])))
+    elif analysis["spindle_speeds"]:
         smax = max(analysis["spindle_speeds"])
         smin = min(s for s in analysis["spindle_speeds"] if s > 0) if any(s > 0 for s in analysis["spindle_speeds"]) else 0
         if machine.spindle_max_rpm is None or machine.spindle_min_rpm is None:
