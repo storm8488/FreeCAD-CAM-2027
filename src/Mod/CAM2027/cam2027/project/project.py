@@ -590,21 +590,47 @@ class Project(object):
         self._renumber()
         return op, self.registry[op.Name]
 
-    def update_wrapped_engraving(self, op, depth=None, step_down=None, safe_margin=None):
-        """Nouveaux réglages puis calcul ; s'il échoue, les réglages d'avant sont remis (le parcours n'a pas changé)."""
-        reg = self.registry
-        params = reg[op.Name]["params"]
-        old = dict(params)
-        for key, value in (("depth", depth), ("step_down", step_down), ("safe_margin", safe_margin)):
-            if value is not None:
-                params[key] = float(value)
-        self._save_registry(reg)
+    def update_wrapped_engraving(self, op, depth=None, step_down=None, safe_margin=None, assembly_id=None,
+                                 preset_id=None, base=None):
+        """Nouveaux réglages, outil (``assembly_id``, ``preset_id``) ou dessin (``base``) puis calcul ; s'il échoue,
+        l'opération d'avant est remise (le parcours n'a pas changé)."""
+        if base is not None:
+            wrapmod.check_drawing(base)
+
+        def change(rec):
+            for key, value in (("depth", depth), ("step_down", step_down), ("safe_margin", safe_margin)):
+                if value is not None:
+                    rec["params"][key] = float(value)
+            if base is not None:
+                rec["wrap_base"] = [[obj.Name, list(subs)] for obj, subs in base]
+
+        self.edit_wrap_operation(op, assembly_id, preset_id, change, lambda: self._generate_wrap(op))
+
+    def edit_wrap_operation(self, op, assembly_id, preset_id, change, compute):
+        """Modifie une opération enroulée ou 4 axes déjà calculée : outil et préréglage (s'ils changent), puis
+        ``change(record)`` et ``compute()`` ; si l'un échoue, l'outil, le contrôleur d'outil (surcharges d'avance
+        comprises) et l'enregistrement d'avant sont remis, et l'erreur repart. Retourne ce que rend ``compute``."""
+        import copy
+
+        old = copy.deepcopy(self.registry[op.Name])
+        retool = bool(assembly_id and preset_id) and (assembly_id, preset_id) != (old["assembly_id"],
+                                                                                  old["preset_id"])
         try:
-            self._generate_wrap(op)
-        except Exception:
+            if retool:
+                self.change_operation_tool(op, assembly_id, preset_id)
             reg = self.registry
-            reg[op.Name]["params"] = old
+            change(reg[op.Name])
             self._save_registry(reg)
+            return compute()
+        except Exception:
+            if retool:
+                new = self.change_operation_tool(op, old["assembly_id"], old["preset_id"])
+                old["tool_controller"], old["toolbit"] = new["tool_controller"], new["toolbit"]
+            reg = self.registry
+            reg[op.Name] = old
+            self._save_registry(reg)
+            if retool and old.get("overrides"):
+                self.set_operation_feeds(op, {})  # remet les surcharges d'avant dans le contrôleur d'outil
             raise
 
     def _generate_wrap(self, op):
@@ -1382,7 +1408,14 @@ class Project(object):
                     "preset_id": preset.id, "values": values, "warnings": warnings})
         rec.pop("overrides", None)  # nouveau préréglage : les surcharges de l'ancien ne valent plus
         self._save_registry(reg)
+        self._forget_check()
         return rec
+
+    def _forget_check(self):
+        """Le dernier contrôle matière / collisions ne vaut plus (autre fraise ou porte-outil : son empreinte ne
+        regarde que le G-code, qui peut rester le même)."""
+        if getattr(self.info, "MaterialCheck", ""):
+            self.info.MaterialCheck = ""
 
     #: valeurs de coupe qu'une opération peut surcharger (les autres viennent toujours du préréglage)
     FEED_KEYS = ("spindle_rpm", "feed_mm_min", "plunge_feed_mm_min")

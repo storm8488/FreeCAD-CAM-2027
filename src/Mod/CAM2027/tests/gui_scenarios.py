@@ -1015,6 +1015,7 @@ def main():
             + __import__("tests.gui_scenarios_v4", fromlist=["*"]).scenarios(globals(), files, tmp) \
             + __import__("tests.gui_scenarios_fc", fromlist=["*"]).scenarios(globals(), files, tmp) \
             + __import__("tests.gui_scenarios_f1", fromlist=["*"]).scenarios(globals(), files, tmp) \
+            + __import__("tests.gui_scenarios_f7", fromlist=["*"]).scenarios(globals(), files, tmp) \
             + __import__("tests.gui_scenarios_sa", fromlist=["*"]).scenarios(globals(), files, tmp):
         if os.environ.get("CAM2027_SCENARIO_ONLY") and not name.startswith(os.environ["CAM2027_SCENARIO_ONLY"]):
             continue

@@ -2613,6 +2613,27 @@ def _post_precision(machine):
     return min(4, int(m.group(1))) if m else 3
 
 
+def check_tool(kind, tool):
+    """UserError si la stratégie rotative ``kind`` refuse la fraise ``tool``."""
+    if kind == "rotary4_rough" and tool.tool_type not in ROUGH4_TOOLS:
+        raise UserError("4-axis roughing needs a milling cutter (flat, ball, bull nose, V, engraving or tapered)")
+    if kind == "rotary4_finish" and tool.tool_type not in FINISH4_TOOLS:
+        raise UserError("4-axis finishing needs a milling cutter (flat, ball, bull nose, V, engraving or tapered)")
+    if kind == "rotary4_rest" and tool.tool_type not in REST4_TOOLS:
+        raise UserError("4-axis rest machining needs a ball, V or tapered ball end mill")
+    if kind == "rotary3d" or kind in KINDS4:
+        make_cutter(tool)
+    elif tool.tool_type not in WRAP_TOOLS + CONE_TOOLS:
+        raise UserError("wrapped contour and pocket need a milling cutter (flat, ball, bull nose, V, engraving or tapered)")
+
+
+def check_base(kind, base):
+    """UserError si le dessin déroulé ``base`` ne convient pas au contour ou à la poche enroulés."""
+    wrapmod.check_drawing(base)  # modèle 3D ou dessin démesuré : refusé avant de créer quoi que ce soit
+    if kind == "wrap_pocket":
+        check_pocket_contours(wrapmod.drawing_wires(base), base)
+
+
 def add_operation(project, kind, name, assembly_id, preset_id, base=None, params=None):
     """Crée une opération rotative continue (``KINDS``) ; ``base`` : dessin déroulé (contour, poche).
 
@@ -2631,22 +2652,11 @@ def add_operation(project, kind, name, assembly_id, preset_id, base=None, params
     if not surface and not base:
         raise UserError("wrapped machining: select the unrolled drawing")
     if not surface:
-        wrapmod.check_drawing(base)  # modèle 3D ou dessin démesuré : refusé avant de créer quoi que ce soit
-    if kind == "wrap_pocket":
-        check_pocket_contours(wrapmod.drawing_wires(base), base)
+        check_base(kind, base)
     wrapmod.allow_job_without_model()  # job sans pièce (brut rond seul) : parcours construit quand même
     job = project.job
     asm, tool, holder = project.library.resolve_assembly(assembly_id)
-    if kind == "rotary4_rough" and tool.tool_type not in ROUGH4_TOOLS:
-        raise UserError("4-axis roughing needs a milling cutter (flat, ball, bull nose, V, engraving or tapered)")
-    if kind == "rotary4_finish" and tool.tool_type not in FINISH4_TOOLS:
-        raise UserError("4-axis finishing needs a milling cutter (flat, ball, bull nose, V, engraving or tapered)")
-    if kind == "rotary4_rest" and tool.tool_type not in REST4_TOOLS:
-        raise UserError("4-axis rest machining needs a ball, V or tapered ball end mill")
-    if surface:
-        make_cutter(tool)
-    elif tool.tool_type not in WRAP_TOOLS + CONE_TOOLS:
-        raise UserError("wrapped contour and pocket need a milling cutter (flat, ball, bull nose, V, engraving or tapered)")
+    check_tool(kind, tool)
     preset = tool.preset(preset_id)
     values = preset.resolve(tool)
     toolbit, bit_warnings = bridge.create_toolbit(project.doc, tool, label="%s (T%d)" % (tool.name, asm.output.tool_number))
@@ -2688,18 +2698,20 @@ def add_operation(project, kind, name, assembly_id, preset_id, base=None, params
     return op, project.registry[op.Name]
 
 
-def update_operation(project, op, **params):
-    """Nouveaux réglages puis calcul ; s'il échoue, les réglages d'avant sont remis (le parcours n'a pas changé)."""
-    reg = project.registry
-    old = dict(reg[op.Name]["params"])
-    if reg[op.Name]["kind"] in ("rotary3d", "rotary4_finish") and "stepover" in params and "stepover_mode" not in params:
+def update_operation(project, op, assembly_id=None, preset_id=None, base=None, **params):
+    """Nouveaux réglages, outil (``assembly_id``, ``preset_id``) ou dessin déroulé (``base``), puis calcul ; s'il
+    échoue, l'opération d'avant est remise (outil, réglages ; le parcours n'a pas changé)."""
+    kind = project.registry[op.Name]["kind"]
+    if assembly_id:
+        check_tool(kind, project.library.resolve_assembly(assembly_id)[1])
+    if base is not None and kind not in ("rotary3d",) + tuple(KINDS4):
+        check_base(kind, base)
+    if kind in ("rotary3d", "rotary4_finish") and "stepover" in params and "stepover_mode" not in params:
         params["stepover_mode"] = "manual"
-    reg[op.Name]["params"].update({k: v for k, v in params.items() if v is not None})
-    project._save_registry(reg)
-    try:
-        return generate(project, op)
-    except Exception:
-        reg = project.registry
-        reg[op.Name]["params"] = old
-        project._save_registry(reg)
-        raise
+
+    def change(rec):
+        rec["params"].update({k: v for k, v in params.items() if v is not None})
+        if base is not None and kind not in ("rotary3d",) + tuple(KINDS4):
+            rec["wrap_base"] = [[obj.Name, list(subs)] for obj, subs in base]
+
+    return project.edit_wrap_operation(op, assembly_id, preset_id, change, lambda: generate(project, op))

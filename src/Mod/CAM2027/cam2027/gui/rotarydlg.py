@@ -56,6 +56,7 @@ class RotaryDialog(QtWidgets.QDialog):
             self.drawing.addItem(obj.Label, obj.Name)
         if rec and rec.get("wrap_base"):
             self.drawing.setCurrentIndex(max(0, self.drawing.findData(rec["wrap_base"][0][0])))
+        self._drawing0 = self.drawing.currentData()  # modification : dessin remplacé seulement si choisi
         form.addRow(tr("Unrolled drawing"), self.drawing)
         from .toolpicker import ToolField
 
@@ -70,8 +71,9 @@ class RotaryDialog(QtWidgets.QDialog):
         self._fill_presets()
         if rec:
             self.preset.setCurrentIndex(max(0, self.preset.findData(rec["preset_id"])))
-            for w in (self.kind, self.drawing, self.asm, self.preset):
-                w.setEnabled(False)  # stratégie, outil et dessin : recréer l'opération pour les changer
+            # outil, préréglage et dessin : modifiables, « OK » recalcule ; la stratégie non (autres réglages)
+            self.kind.setEnabled(False)
+            self.kind.setToolTip(tr("The strategy of an existing operation cannot be changed: its settings and checks are those of this strategy. Create a new operation for another one."))  # noqa: E501
         form.addRow(tr("Tool"), self.asm)
         self.tool_note = QtWidgets.QLabel(tr(WRAP_TOOL_NOTE))
         self.tool_note.setWordWrap(True)
@@ -396,7 +398,12 @@ class RotaryDialog(QtWidgets.QDialog):
         """Crée ou met à jour l'opération ; retourne l'opération."""
         if self.op is not None:
             self.op.Label = self.name.text().strip() or self.op.Label
-            rotary.update_operation(self.proj, self.op, **self.params())
+            base = None
+            chosen = self.drawing.currentData()
+            if self.current_kind() not in SURFACE_KINDS and chosen not in (None, self._drawing0):
+                base = [(self.proj.doc.getObject(chosen), [])]
+            rotary.update_operation(self.proj, self.op, assembly_id=self.asm.currentData(),
+                                    preset_id=self.preset.currentData(), base=base, **self.params())
             return self.op
         kind = self.current_kind()
         base = None
