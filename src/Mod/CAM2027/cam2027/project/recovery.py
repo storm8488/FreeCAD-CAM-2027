@@ -100,11 +100,13 @@ class _FastProjectSave(object):
     7 par défaut : projet 4 axes de la carpe koï (Astra C023), 5,6 s figées pour 33,7 Mo ; au niveau 1, 1,9 s pour
     31,5 Mo (triangles du maillage, aperçu du parcours et G-code se compressent mal plus fort).
 
-    [G3] Dans l'interface : curseur d'attente et message dans la barre d'état pendant l'écriture (Astra C057 :
-    ~4 s figées sans indicateur pour la carpe 4 axes)."""
+    [G3] Formes en BREP binaire de la même façon (``SaveBinaryBrep``, si l'utilisateur n'a rien choisi) : l'aperçu
+    du parcours de la carpe (110 578 segments, Astra C057) s'écrivait en 37,5 Mo de BREP texte, ~2,2 s des ~4 s ;
+    en binaire 18 Mo, 1,2 s de moins. Dans l'interface : curseur d'attente et message dans la barre d'état."""
 
     def __init__(self):
         self.reset = set()  # documents dont la préférence est à remettre absente
+        self.reset_binary = set()
         self.busy = set()  # documents dont le curseur d'attente est posé
 
     def slotStartSaveDocument(self, doc, _filename):
@@ -113,6 +115,7 @@ class _FastProjectSave(object):
         g = FreeCAD.ParamGet(_FastSave.PARAMS)
         # jamais réglé, ou réglé par un enregistrement qui n'a pas fini (erreur d'écriture : pas de signal de fin)
         level = g.GetInt("CompressionLevel", 7) != g.GetInt("CompressionLevel", 3) or self.reset
+        binary = g.GetBool("SaveBinaryBrep", False) != g.GetBool("SaveBinaryBrep", True) or self.reset_binary
         try:
             ours = docobjects.find_info(doc) is not None
         except Exception:  # noqa: BLE001 - document en cours de fermeture
@@ -122,6 +125,9 @@ class _FastProjectSave(object):
         if level:
             g.SetInt("CompressionLevel", 1)
             self.reset.add(doc.Name)
+        if binary:
+            g.SetBool("SaveBinaryBrep", True)
+            self.reset_binary.add(doc.Name)
         if FreeCAD.GuiUp and not self.busy:
             try:
                 from PySide import QtCore, QtWidgets
@@ -141,6 +147,9 @@ class _FastProjectSave(object):
         if doc.Name in self.reset:
             self.reset.discard(doc.Name)
             FreeCAD.ParamGet(_FastSave.PARAMS).RemInt("CompressionLevel")
+        if doc.Name in self.reset_binary:
+            self.reset_binary.discard(doc.Name)
+            FreeCAD.ParamGet(_FastSave.PARAMS).RemBool("SaveBinaryBrep")
         self._idle(doc.Name)
 
     def _idle(self, name):
