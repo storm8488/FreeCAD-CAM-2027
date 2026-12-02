@@ -362,13 +362,20 @@ class Shell(QtCore.QObject):
             docs = False  # fenêtres de document fermées (le document peut rester listé un instant)
         if self.standalone and not docs:
             # accueil seul : aucun panneau latéral tant qu'aucun document n'est ouvert
+            if self.nav_dock.isVisible():
+                # [H5] largeur rendue au prochain projet : Qt le remettait à sa largeur de départ, colonnes coupées
+                # (« Opéra », « Éb... ») à la réouverture (Astra C096)
+                self._nav_width = self.nav_dock.width()
             self.nav_dock.hide()
             self.insp_dock.hide()
         elif docs and not self.nav_dock.isVisible() and not self.insp_dock.isVisible():
             self.nav_dock.show()
-            if not getattr(self, "_nav_sized", False):
+            width = getattr(self, "_nav_width", None)
+            if width or not getattr(self, "_nav_sized", False):
                 self._nav_sized = True
-                QtCore.QTimer.singleShot(0, lambda: self._resize_dock(self.nav_dock, NAVIGATOR_WIDTH))
+                self._nav_width = None
+                width = max(width or 0, NAVIGATOR_WIDTH)
+                QtCore.QTimer.singleShot(0, lambda: self._resize_dock(self.nav_dock, width))
         self._sync_toggles()
 
     def refresh(self):
