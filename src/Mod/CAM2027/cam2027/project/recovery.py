@@ -122,6 +122,12 @@ class _FastProjectSave(object):
             ours = False
         if not ours:
             return
+        try:
+            from . import rotary
+
+            rotary.store_model_digests(doc)  # [L1] empreinte du relief reprise à la réouverture (C108)
+        except Exception as exc:  # noqa: BLE001 - jamais d'échec de l'enregistrement pour une empreinte
+            FreeCAD.Console.PrintWarning("Fraiz: relief fingerprint not saved: %s\n" % exc)
         if level:
             g.SetInt("CompressionLevel", 1)
             self.reset.add(doc.Name)
