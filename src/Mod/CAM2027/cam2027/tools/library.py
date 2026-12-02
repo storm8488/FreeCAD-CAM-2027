@@ -19,6 +19,7 @@ import copy
 import datetime
 import json
 import os
+import uuid
 
 from ..i18n import UserError, UserKeyError
 from ..ids import new_id
@@ -178,6 +179,8 @@ class ToolLibrary(object):
         if not tool.presets:
             tool.add_preset(CuttingPreset(preset_name, spindle_rpm=12000, feed_mm_min=600))
             changed = True
+        if ensure_cautious_roughing(tool):
+            changed = True
         if not self.assemblies_for_tool(tool_id):
             number = max([x.output.tool_number for x in self.assemblies.values()] + [0]) + 1
             for holder_id in [next(iter(self.holders), None), None]:
@@ -242,6 +245,8 @@ class ToolLibrary(object):
         lib.updated = data.get("updated")
         for d in data.get("tools", []):
             lib.add_tool(ToolDefinition.from_dict(d))
+        for tool in lib.tools.values():  # bibliothèque existante : T11 reçoit son préréglage d'ébauche prudent [M2]
+            ensure_cautious_roughing(tool)
         for d in data.get("holders", []):
             lib.add_holder(Holder.from_dict(d))
         for d in data.get("assemblies", []):
@@ -295,6 +300,63 @@ def _diameter_match(text, tool):
     except ValueError:
         return False
     return abs(tool.geometry.diameter - value) < 1e-6
+
+
+#: Préréglage d'ébauche prudent des fraises coniques à pointe très fine (T11 : pointe Ø1, R0,5, 5,4°) [lot M2].
+#: Nom et description sont des clés du catalogue français ; la valeur est « à vérifier sur la machine ».
+CAUTIOUS_ROUGHING_NAME = "Cautious roughing (to check on the machine)"
+CAUTIOUS_ROUGHING_DESCRIPTION = ("Cautious roughing for a very small tapered tip, derived from the finishing preset: "
+                                 "feed 40 %, plunge about a quarter of the feed, step down 0.3 mm, step over 0.2 mm. "
+                                 "Not measured on the machine: to check on the machine before real cutting.")
+#: usage des stratégies d'ébauche (3 axes et 4 axes) : seules elles reçoivent ce préréglage d'office
+ROUGHING_KINDS = ("stockrough", "adaptive", "rough3d", "rotary4_rough")
+#: pointe de la boule (Ø mm) jusqu'à laquelle la fraise conique est « à pointe très fine » (T11 : 1 mm ; la
+#: conique Ø6 de la bibliothèque n'est pas concernée)
+FINE_TIP_MAX_DIAMETER = 1.5
+_CAUTIOUS_NS = uuid.UUID("6f0f3a52-5d7c-4a3e-9d44-0c11f2a0b7e1")
+
+
+def is_fine_tapered_ball(tool):
+    """Fraise conique à bout sphérique dont la pointe est très fine (T11)."""
+    return tool.tool_type == "taperedball" and 0.0 < tool.geometry.diameter <= FINE_TIP_MAX_DIAMETER
+
+
+def cautious_preset_id(tool_id):
+    """Identifiant STABLE du préréglage d'ébauche prudent d'un outil (le même à chaque lecture de la
+    bibliothèque, donc jamais de doublon ni d'identifiant qui change)."""
+    return str(uuid.uuid5(_CAUTIOUS_NS, tool_id))
+
+
+def is_cautious_preset(tool, preset):
+    return preset is not None and preset.id == cautious_preset_id(tool.id)
+
+
+def cautious_roughing_preset(tool, base):
+    """Préréglage d'ébauche prudent dérivé du préréglage de finition ``base`` (None : valeurs de T11) : même
+    broche et même matière, avance de coupe à 40 %, plongée au quart de l'avance, passe de 0,3 mm, largeur de
+    0,2 mm (20 % de la pointe de 1 mm : la queue et la boule ne sont jamais chargées à pleine largeur)."""
+    from .model import CuttingPreset
+
+    rpm = (base.spindle_rpm if base is not None and base.spindle_rpm else None) or 5000.0
+    feed = (base.feed_mm_min if base is not None and base.feed_mm_min else None) or 1000.0
+    return CuttingPreset(CAUTIOUS_ROUGHING_NAME, id=cautious_preset_id(tool.id), usage="roughing",
+                         material=base.material if base is not None else "",
+                         description=CAUTIOUS_ROUGHING_DESCRIPTION, spindle_rpm=rpm,
+                         feed_mm_min=round(0.4 * feed, 2), plunge_feed_mm_min=round(0.1 * feed, 2),
+                         axial_engagement_mm=0.3, radial_engagement_mm=0.2,
+                         coolant=base.coolant if base is not None else "none")
+
+
+def ensure_cautious_roughing(tool):
+    """Ajoute à une fraise conique à pointe fine, qui a déjà un préréglage mais aucun d'ébauche, le préréglage
+    prudent (après les siens : l'ordre et les identifiants existants ne changent pas). True si ajouté."""
+    if not is_fine_tapered_ball(tool) or not tool.presets:
+        return False
+    if any(p.usage in ("roughing", "adaptive") for p in tool.presets):
+        return False
+    base = next((p for p in tool.presets if p.usage == "finishing"), tool.presets[0])
+    tool.add_preset(cautious_roughing_preset(tool, base))
+    return True
 
 
 def migrate(data):

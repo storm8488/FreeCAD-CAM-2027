@@ -15,7 +15,7 @@ from ..project import families, undo
 from ..project.operations import STRATEGIES
 from . import opblocks, state, theme
 from .inspector import Page
-from .labels import preset_label
+from .labels import cautious_preset_id, cautious_preset_note, preset_label
 
 class ElidedButton(QtWidgets.QToolButton):
     """Bouton dont le libellé est abrégé (« … », infobulle = libellé complet) au lieu d'élargir le panneau."""
@@ -150,6 +150,11 @@ class AddOperationPage(Page):
         self.preset.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.preset.setMinimumContentsLength(10)  # le libellé d'un préréglage long n'élargit pas le panneau
         b3.add_row(tr("Cutting preset"), self.preset)
+        self.preset_note = QtWidgets.QLabel()  # ébauche prudente de T11 : à vérifier sur la machine [M2]
+        self.preset_note.setWordWrap(True)
+        theme.set_role(self.preset_note, "warning")
+        self.preset_note.setVisible(False)
+        b3.add_widget(self.preset_note)
         self.compatible = opblocks.muted("")
         b3.add_row(tr("Compatible tools"), self.compatible)
 
@@ -191,6 +196,7 @@ class AddOperationPage(Page):
         lay.addStretch(1)
         self.asm.changed.connect(self._fill_presets)
         self.preset.currentIndexChanged.connect(lambda _i: setattr(self.asm, "preset_id", self.preset.currentData()))
+        self.preset.currentIndexChanged.connect(lambda _i: self._show_preset_note())
         self.add_buttons(tr("Create the operation"), tr("Cancel"))
         self._opsmod = opsmod
         self._refresh_geometry()
@@ -368,6 +374,11 @@ class AddOperationPage(Page):
             self.preset.setCurrentIndex(idx)
         return True, tr("{tool} chosen for the new operation: click Create the operation.", tool=self.asm.tool().name)
 
+    def _show_preset_note(self):
+        text = cautious_preset_note(self.asm.tool(), self.preset.currentData())
+        self.preset_note.setText(text)
+        self.preset_note.setVisible(bool(text))
+
     def _fill_presets(self):
         self.preset.clear()
         tool = self.asm.tool()
@@ -375,6 +386,10 @@ class AddOperationPage(Page):
         if tool is not None:
             for p in tool.presets:
                 self.preset.addItem(preset_label(p), p.id)
+            auto = cautious_preset_id(tool, self.kind)  # ébauche + T11 : préréglage prudent d'office [M2]
+            if auto is not None:
+                self.preset.setCurrentIndex(self.preset.findData(auto))
+        self._show_preset_note()
         self.tool_note.setText("" if ok else tr("No tool of the right type for this strategy: click Choose... to choose one or create a new one."))
         self.tool_note.setVisible(not ok)
 

@@ -2377,5 +2377,9 @@
   "(nothing selected: every 2D drawing: {names})": "(rien de sélectionné : tous les dessins 2D : {names})",
   "Select first the drawing shapes or edges to machine (3D view or model tree): this strategy only machines the selection.": "Sélectionnez d'abord les formes du dessin ou les arêtes à usiner (vue 3D ou arbre du modèle) : cette stratégie n'usine que la sélection.",
   "V-bit {a}°": "fraise en V {a}°",
-  "Select an operation in the list first.": "Choisissez d'abord une opération dans la liste."
+  "Select an operation in the list first.": "Choisissez d'abord une opération dans la liste.",
+  "to check on the machine": "à vérifier sur la machine",
+  "Cautious roughing (to check on the machine)": "Ébauche prudente (à vérifier sur la machine)",
+  "Cautious roughing for a very small tapered tip, derived from the finishing preset: feed 40 %, plunge about a quarter of the feed, step down 0.3 mm, step over 0.2 mm. Not measured on the machine: to check on the machine before real cutting.": "Ébauche prudente pour une pointe conique très fine, dérivée du préréglage de finition : avance de coupe à 40 %, plongée environ au quart de l'avance, passe de 0,3 mm, largeur de 0,2 mm. Non mesuré sur la machine : à vérifier sur la machine avant de couper pour de vrai.",
+  "Cautious roughing preset for this very small tip (reduced feeds, small step down), derived from the finishing preset: to check on the machine before real cutting.": "Préréglage d'ébauche prudent pour cette pointe très fine (avances réduites, petite passe), dérivé du préréglage de finition : à vérifier sur la machine avant de couper pour de vrai."
 }

@@ -51,3 +51,23 @@ def preset_label(p):
     """Nom traduit s'il est au catalogue (préréglages de démarrage, C006), sinon tel que l'utilisateur l'a tapé ; le
     nom enregistré ne change pas."""
     return "%s (%s, %s)" % (tr(p.name), tr(p.usage), tr(p.material) if p.material else "-")
+
+
+def cautious_preset_id(tool, kind):
+    """Préréglage d'ébauche prudent de ``tool`` (fraise conique à pointe fine, T11) quand ``kind`` est une
+    ébauche (3 axes ou 4 axes) : choisi d'office [M2] ; None sinon (finition, autre outil : choix inchangé)."""
+    from ..tools import library
+
+    if tool is None or kind not in library.ROUGHING_KINDS:
+        return None
+    return next((p.id for p in tool.presets if library.is_cautious_preset(tool, p)), None)
+
+
+def cautious_preset_note(tool, preset_id):
+    """Note orange sous la liste des préréglages quand le préréglage choisi est l'ébauche prudente, sinon ''."""
+    from ..tools import library
+
+    p = next((p for p in tool.presets if p.id == preset_id), None) if tool is not None else None
+    if not library.is_cautious_preset(tool, p):
+        return ""
+    return tr("Cautious roughing preset for this very small tip (reduced feeds, small step down), derived from the finishing preset: to check on the machine before real cutting.")  # noqa: E501
