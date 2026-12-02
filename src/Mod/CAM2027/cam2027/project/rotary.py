@@ -1056,11 +1056,14 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
                         clamped.append((xr[short], yr[short] / stock_radius, (lim - zz)[short]))
                     zz = np.where(short, lim, zz)
             run, start = [], None
+            # points usinés et leurs coordonnées tirés du tableau d'un coup (mêmes valeurs qu'élément par élément)
+            cut = (np.isfinite(zz) & (zz < top + 1e-9 + (0 if floor is not None else 1e9))).tolist()
+            pts = list(zip(xr.tolist(), yr.tolist(), zz.tolist()))
             for i in list(range(len(zz))) + [None]:
-                if i is not None and np.isfinite(zz[i]) and zz[i] < top + 1e-9 + (0 if floor is not None else 1e9):
+                if i is not None and cut[i]:
                     if not run:
                         start = i
-                    run.append((float(xr[i]), float(yr[i]), float(zz[i])))
+                    run.append(pts[i])
                     continue
                 # ébauche : un point seul est usiné aussi (plongée), sinon le niveau suivant le croirait enlevé
                 if len(run) >= (2 if floor is None else 1):
