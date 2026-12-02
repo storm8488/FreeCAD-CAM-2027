@@ -194,7 +194,8 @@ class AddOperationPage(Page):
         grid.addWidget(self.four_axis_hint, 0, 0)
         for i, (key, label, icon) in enumerate(FOUR_AXIS):
             b = ElidedButton(tr(label))
-            b.setToolTip(tr("{op}: opens its window (strategy, tool, settings)", op=tr(label)))
+            # infobulle = libellé complet (bouton abrégé) ; l'explication va dans la barre d'état
+            b.setStatusTip(tr("{op}: opens its window (strategy, tool, settings)", op=tr(label)))
             b.setIcon(theme.icon(icon))
             b.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
             b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
