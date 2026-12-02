@@ -43,6 +43,15 @@ def phase(name, busy=False):
         _notify()
 
 
+def relabel(label):
+    """Opération suivante d'un calcul de plusieurs opérations (``rotary.batch_progress``) : son nom, étape
+    effacée ; travail, durée estimée et temps restant restent ceux de tout le lot."""
+    if _STATE:
+        _leave_busy()
+        _STATE.update(label=label, phase=None, busy=False, phase_t0=_clock())
+        _notify()
+
+
 def _leave_busy():
     """Fin d'une étape sans unités : son temps ne compte pas dans la vitesse mesurée (ni dans l'estimation, qui ne
     le prévoit pas : la carte de la matière restante de la reprise n'y est pas)."""

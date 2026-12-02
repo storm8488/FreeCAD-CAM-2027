@@ -2003,6 +2003,62 @@ def generate(project, op):
             progress.end()
 
 
+class _Batch(object):
+    """Opérations d'un ``batch_progress`` : ``start(op)`` avant le calcul d'une opération (son nom et son rang
+    dans le texte), ``done(op)`` après (le travail prévu pour elle compté fait, même si sa mémoire de calcul l'a
+    rendue tout de suite)."""
+
+    def __init__(self, plans=None):
+        self.plans = plans or {}  # nom de l'opération -> unités prévues
+        self.cum, self.index = 0, 0
+
+    def start(self, op):
+        if op.Name in self.plans:
+            self.index += 1
+            progress.relabel("%s (%d/%d)" % (op.Label, self.index, len(self.plans)))
+
+    def done(self, op):
+        if op.Name in self.plans:
+            self.cum += self.plans[op.Name]
+            progress.advance(self.cum)
+
+
+def batch_progress(project, ops):
+    """Un seul avancement pour plusieurs opérations rotatives recalculées à la suite (``Project.compute``, que le
+    contrôle matière appelle) : travail et durée estimée de toutes, temps restant du lot entier. Avant, chaque
+    opération ouvrait le sien : « 2 min restantes » puis « 12 min » à l'opération suivante (constat C047).
+    Rend un ``_Batch`` ; sans effet (``start``/``done`` vides) pour moins de deux opérations à avancement, une
+    estimation impossible ou un avancement déjà ouvert."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def _ctx():
+        plans, secs = {}, 0.0
+        if not progress.active():
+            reg = project.registry
+            for op in ops:
+                rec = reg.get(op.Name) or {}
+                if rec.get("kind") not in EST_CALLS:
+                    continue
+                try:
+                    plan = estimate_plan(project, rec["kind"], rec.get("params"), project.library.tool(rec["tool_id"]))
+                except Exception:  # estimation impossible : chaque opération garde son propre avancement
+                    plans = None
+                    break
+                plans[op.Name] = plan[1]
+                secs += plan[0]
+        if not plans or len(plans) < 2:
+            yield _Batch()
+            return
+        progress.begin("", sum(plans.values()), secs)
+        try:
+            yield _Batch(plans)
+        finally:
+            progress.end()
+
+    return _ctx()
+
+
 def _generate(project, op):
     from .indexing import check_machine
 
