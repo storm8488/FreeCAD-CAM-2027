@@ -121,7 +121,7 @@ class TestLightSurface(unittest.TestCase):
         path = os.path.join(self.tmp, "small.FCStd")
         proj.save(path)
         names = [i.filename for i in zipfile.ZipFile(path).infolist()]
-        self.assertIn("%s.Shape.brp" % surface.Name, names)
+        self.assertTrue({"%s.Shape.brp" % surface.Name, "%s.Shape.bin" % surface.Name} & set(names), names)  # [G3] binaire
         proj.close()
 
     def test_file_much_smaller(self):
