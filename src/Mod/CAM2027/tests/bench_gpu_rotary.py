@@ -51,7 +51,9 @@ def _placed_project(tmp, src, name, radius, length):
     proj = Project.create("Bench " + name, starter_library(), b4._machine())
     proj.create_job([], stock={"kind": "cylinder_x", "radius": radius, "length": length, "x_start": -length / 2.0,
                                "center": (0.0, 0.0)})
+    print("  mesh load", flush=True)
     mesh = Mesh.Mesh(copy)
+    print("  mesh: %d facets, placing" % mesh.CountFacets, flush=True)
     pts = np.array([(v.x, v.y, v.z) for v in mesh.Topology[0]], dtype=float)
     box = mesh.BoundBox
     cyl = modelplace.round_stock(proj.job.Stock)
@@ -63,7 +65,9 @@ def _placed_project(tmp, src, name, radius, length):
     size = modelplace.fit_size(box, pts, spec, stock, cyl)
     spec["scale"] = size["scale"]
     matrix = modelplace.placement_matrix(box, spec, stock)[0]
+    print("  import_model", flush=True)
     part = proj.import_model(copy, label=name, matrix=matrix).objects[0]
+    print("  imported", flush=True)
     proj.job.Model.addObject(part) if part not in proj.job.Model.Group else None
     proj.doc.recompute()
     return proj
