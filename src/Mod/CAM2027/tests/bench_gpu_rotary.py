@@ -48,7 +48,10 @@ def _placed_project(tmp, src, name, radius, length):
 
     copy = os.path.join(tempfile.mkdtemp(dir=tmp), name + ".stl")
     shutil.copyfile(src, copy)
-    proj = Project.create("Bench " + name, starter_library(), b4._machine())
+    machine = b4._machine()
+    if name.endswith("_r3d"):  # pièce à l'échelle du brut entier : la finition 3D touche le mandrin Ø80 ;
+        machine.rotary.chuck_diameter_mm = 0.0  # mandrin inconnu : zone signalée, pas refusée (hauteurs mesurées)
+    proj = Project.create("Bench " + name, starter_library(), machine)
     proj.create_job([], stock={"kind": "cylinder_x", "radius": radius, "length": length, "x_start": -length / 2.0,
                                "center": (0.0, 0.0)})
     print("  mesh load", flush=True)
@@ -109,13 +112,14 @@ def _gen(proj, kind, tool, params):
 
 def _moves_diff(a, b):
     """Écart maximal (mm) entre deux parcours de même longueur (commandes du chemin) ; None si tailles différentes."""
-    ca, cb = a.Path.Commands, b.Path.Commands
+    ca = [c for c in a.Path.Commands if not c.Name.startswith("(")]  # commentaires (nom de l'opération) écartés
+    cb = [c for c in b.Path.Commands if not c.Name.startswith("(")]
     if len(ca) != len(cb):
         return None, len(ca), len(cb)
     worst = 0.0
-    for x, y in zip(ca, cb):
+    for i, (x, y) in enumerate(zip(ca, cb)):
         if x.Name != y.Name:
-            return float("inf"), len(ca), len(cb)
+            return "command %d: %s / %s (%s / %s)" % (i, x.Name, y.Name, x.toGCode(), y.toGCode()), len(ca), len(cb)
         px, py = x.Parameters, y.Parameters
         for k in set(px) | set(py):
             if k in ("F",):
@@ -175,8 +179,18 @@ def run_case(tmp, name, src, kind, fraction, radius, length):
         flat = b4._tool(proj, "6 mm flat end mill")
         rough, out["rough_cpu_s"] = _gen(proj, "rotary4_rough", flat, rotary.defaults("rotary4_rough"))
         params["from_rough"] = rough.Name
+    full = os.environ.get("BENCH_FULL_CPU") == "1"
+    if full:  # opération CPU d'abord : caches de la pièce (maillage allégé...) chauds pour les deux mesures
+        os.environ["CAM2027_GPU"] = "0"
+        print("  CPU operation (cold)", flush=True)
+        _op, out["op_cpu_cold_s"] = _gen(proj, kind, ball, params)
     os.environ["CAM2027_GPU"] = "1"
     runner.reset()
+    print("  GPU operation (GPU process start)", flush=True)
+    with Recorder() as rec0:
+        _op, out["op_gpu_first_s"] = _gen(proj, kind, ball, params)
+    out["gpu_heights_first_s"] = round(sum(c["s"] for c in rec0.calls), 2)
+    print("  GPU operation", flush=True)
     with Recorder() as rec:
         op_gpu, out["op_gpu_s"] = _gen(proj, kind, ball, params)
     out["gpu"] = runner.status()
@@ -186,7 +200,7 @@ def run_case(tmp, name, src, kind, fraction, radius, length):
     print("  GPU op %.1f s (heights %.1f s), %s" % (out["op_gpu_s"], out["gpu_heights_s"], out["gpu"]), flush=True)
     out["compare"] = _compare(rec.calls, fraction)
     print("  compare %s" % out["compare"], flush=True)
-    if os.environ.get("BENCH_FULL_CPU") == "1":
+    if full:
         os.environ["CAM2027_GPU"] = "0"
         with Recorder() as rc:
             op_cpu, t = _gen(proj, kind, ball, params)
@@ -219,7 +233,13 @@ def main():
     for name in os.environ.get("BENCH_CASES", "carp_r3d,fig_r3d,fig_finish4").split(","):
         src, kind, radius, length = CASES[name]()
         print("== %s (%s)" % (name, kind), flush=True)
-        res[name] = run_case(tmp, name, src, kind, fraction, radius, length)
+        try:
+            res[name] = run_case(tmp, name, src, kind, fraction, radius, length)
+        except BaseException:
+            import traceback
+
+            print("  FAILED\n" + traceback.format_exc(), flush=True)
+            raise
         print(json.dumps(res[name], ensure_ascii=False, indent=1, default=str), flush=True)
         path = os.environ.get("BENCH_OUT")
         if path:
