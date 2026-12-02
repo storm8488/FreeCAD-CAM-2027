@@ -919,6 +919,11 @@ def _pre_mids(pre, level, where, asks):
     return mids
 
 
+#: finition depuis une ébauche : matière laissée au-dessus de l'axe (mm) à partir de laquelle un point sans pièce
+#: sous la fraise est usiné, pointe sur l'axe (C136)
+AIR_LEFT_MIN = 0.1
+
+
 def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, step_down=0.0, leave=0.0,
                  x_range=None, spiral=False, spec=None, bodies=None, finish=True, start=None, refine=False,
                  stock_x=None, flute=None):
@@ -1041,6 +1046,14 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
         for r, (xr, yr, base) in enumerate(seq):
             grid = base + level_leave
             zz = grid if floor is None else np.where(np.isfinite(grid), np.maximum(grid, floor), floor)
+            if floor is None and given is not None:
+                # fraise sans facette de la pièce sous elle (NaN : rien au-dessus de l'axe, corps compris) : pointe
+                # posée sur l'axe là où l'ébauche a laissé de la matière (contre une paroi, un relief que la fraise
+                # d'ébauche ne pouvait pas longer) ; avant, le point était sauté et cette matière restait (C136)
+                air = ~np.isfinite(zz)
+                if air.any():
+                    left = given.at(yr / stock_radius, xr)
+                    zz = np.where(air & (left > -stock_radius + AIR_LEFT_MIN), -stock_radius, zz)
             if flute:  # jamais plus bas que la goujure sous la matière restante
                 lim = (given.at(yr / stock_radius, xr) if given is not None and floor is None else top) - flute
                 short = np.isfinite(zz) & (zz < lim - 1e-9)

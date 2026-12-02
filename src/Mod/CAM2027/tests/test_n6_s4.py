@@ -74,5 +74,78 @@ class TestMaterialCheckProgress(unittest.TestCase):
         self.assertIsNone(progress.current())
 
 
+def _ears():
+    """Tête Ø16 (X 0..10) et deux « oreilles » : plaques radiales 2 mm (X 10..20, rayon 4..20) à ±50°, rien d'autre
+    au-delà de X 10 (comme la figurine de l'utilisateur, C136)."""
+    import FreeCAD
+    import Part
+
+    shape = Part.makeCylinder(8., 10., FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(1, 0, 0))
+    for sign in (1., -1.):
+        ear = Part.makeBox(10., 2., 16., FreeCAD.Vector(10., -1., 4.))
+        ear.rotate(FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(1, 0, 0), sign * 50.)
+        shape = shape.fuse(ear)
+    return shape.removeSplitter()
+
+
+class TestFinishFromRoughingInFreeAir(unittest.TestCase):
+    """C136 (retour de test, figurine en 4 axes) : de la matière restait entre les oreilles et derrière elles après
+    l'ébauche (boule 6) puis la finition (fraise plate Ø0,5). Sur ces lignes, la fraise de finition ne trouve aucune
+    facette de la pièce (hauteur NaN : rien au-dessus de l'axe sous elle) : le point était sauté, alors que l'ébauche
+    y avait laissé de la matière (la boule s'appuie sur les parois des oreilles et sur le haut de la tête). Mesuré sur
+    la figurine : jusqu'à 11 mm de matière (rayon 11,4) entre les oreilles, 18,7 derrière, aucune passe de finition."""
+
+    R = 22.0
+
+    def _run(self):
+        from cam2027.project import rotary, sim, sim_rotary
+        from cam2027.tools.library import starter_library
+        from cam2027.tools.model import ToolDefinition
+
+        lib = starter_library()
+        ball = [t for t in lib.search("6 mm ball end mill") if t.tool_type == "ballend"][0]
+        flat = lib.add_tool(ToolDefinition("flat 0.5", "endmill", dict(diameter=0.5, shank_diameter=0.5,
+                                                                         overall_length=50., flute_length=18.),
+                                           flute_count=2))
+        shape = _ears()
+        model = rotary.RotaryModel([shape], (0., 0.))
+        bspec, br = rotary.cutter_spec(ball)
+        fspec, fr = rotary.cutter_spec(flat)
+        rm, _ri, stock = rotary.rough_moves(model, self.R, rotary.cutter_from_spec(bspec), br, 1.5, 0.5, 5., 2., 0.5,
+                                            spec=bspec, stock_x=(-1., 21.), flute=15.)
+        fm, finfo = rotary.finish_moves(model, self.R, rotary.cutter_from_spec(fspec), fr, 0.5, 0.25, 5.,
+                                        start=stock, spec=fspec, tilt=False, stock_x=(-1., 21.), flute=18.)
+        st = sim_rotary.RadialStock(-1., 21., self.R, 0.25)
+        part, floor, inner = st.part_intervals([shape], (0., 0.))
+        st.set_part(part, floor, inner)
+        st.sweep_moves(rm, sim.ToolProfile.from_library_tool(ball)[0])
+        rough = st.surface().copy()
+        st.sweep_moves(fm, sim.ToolProfile.from_library_tool(flat)[0])
+        return st, part, rough, st.surface(), finfo
+
+    def test_stock_left_by_the_roughing_beside_the_ears_is_finished(self):
+        import math
+
+        import numpy as np
+
+        st, part, rough, fin, finfo = self._run()
+        deg = (np.degrees(st.ts) + 180.) % 360. - 180.
+        # rayons sans pièce où la fraise radiale Ø0,5 descend jusqu'à l'axe (à plus de son rayon des faces des plaques,
+        # décalées de 1 mm du plan radial : plus près, coin en contre-dépouille radiale, hors de portée)
+        free = ~np.isfinite(part)
+        between = free & ((st.xs > 12.) & (st.xs < 18.))[:, None] & (np.abs(deg) < 20.)[None, :]
+        behind = free & ((st.xs > 12.) & (st.xs < 18.))[:, None] & (np.abs(deg) > 70.)[None, :] & \
+            (np.abs(deg) < 120.)[None, :]
+        for name, zone in (("between", between), ("behind", behind)):
+            self.assertTrue(zone.any())
+            # l'ébauche (boule 6) laisse de la matière contre les parois : c'est elle que la finition doit enlever
+            self.assertGreater(float(rough[zone].max()), 3., name)
+            self.assertLess(float(fin[zone].max()), 1.0, "%s the ears: %.2f mm left after finishing at %s" % (
+                name, float(fin[zone].max()), np.unravel_index(int(np.argmax(np.where(zone, fin, -1))), fin.shape)))
+        # jamais dans la pièce
+        self.assertLess(float(np.nanmax(np.where(np.isfinite(part), part - fin, -1.))), 0.05)
+        self.assertTrue(math.isfinite(finfo["engagement"]))
+
+
 if __name__ == "__main__":
     unittest.main()
