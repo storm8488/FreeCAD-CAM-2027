@@ -169,6 +169,24 @@ def make_faces(doc, vectors):
 
 #: stratégies qui attendent une face (les autres prennent les arêtes du vecteur)
 FACE_STRATEGIES = ("pocket2d", "offsetpocket", "vcarve", "pocket", "adaptive", "millface")
+#: stratégies qui suivent le tracé entier d'une arête de dessin choisie (Astra C101 : une arête du rectangle cliquée
+#: dans la vue 3D, seule cette arête était gravée)
+OUTLINE_STRATEGIES = ("engrave",)
+
+
+def outline_edges(obj, subs):
+    """Arêtes ``EdgeN`` des tracés (contours) de ``obj`` qui contiennent les arêtes ``subs`` ; ``subs`` inchangé
+    pour une arête hors de tout tracé."""
+    shape = obj.Shape
+    edges = shape.Edges
+    picked = [shape.getElement(s) for s in subs]
+    keep = set()
+    for wire in shape.Wires:
+        wire_edges = wire.Edges
+        if any(p.isSame(e) for p in picked for e in wire_edges):
+            keep |= {i for i, e in enumerate(edges) if any(e.isSame(w) for w in wire_edges)}
+    names = {"Edge%d" % (i + 1) for i in keep} | set(subs)
+    return sorted(names, key=lambda n: int(n[4:]))
 
 
 def expand_drawing_base(doc, kind, base):
@@ -198,6 +216,9 @@ def expand_drawing_base(doc, kind, base):
         is_vector = (not is_face_obj and source.TypeId in VECTOR_TYPES and not is_mesh_surface(source)
                      and source.Shape.countElement("Solid") == 0 and source.Shape.countElement("Face") == 0
                      and source.Shape.countElement("Edge") > 0)
+        if subs and is_vector and kind in OUTLINE_STRATEGIES and all(s.startswith("Edge") for s in subs):
+            out.append((obj, outline_edges(obj, subs)))
+            continue
         if subs or not (is_vector or is_face_obj):
             out.append((obj, subs))
             continue
