@@ -1183,8 +1183,9 @@ class GuiTicker(object):
 
     SIGNAL = "SIGBREAK"  # Windows ; SIGUSR1 ailleurs
     RESTOP_S = 0.3
-    #: fonctions (noms de code) dans lesquelles l'arrêt n'est jamais levé
-    PROTECTED = {"keep_gui_alive", "__exit__"}
+    #: fonctions (noms de code) dans lesquelles l'arrêt n'est jamais levé (``workers`` : arrêt des processus de
+    #: calcul, à finir en entier)
+    PROTECTED = {"keep_gui_alive", "__exit__", "kill_workers", "stop_all"}
 
     _depth = 0
     _deferred = []

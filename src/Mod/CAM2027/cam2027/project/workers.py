@@ -23,6 +23,7 @@ STALL_FACTOR = 4.0
 STALL_MIN_S = 30.0
 
 _JOB = []  # poignée de l'objet job Windows, créé au premier processus
+_LIVE = []  # processus lancés par ``start`` (``live``, ``stop_all``)
 
 
 def _job():
@@ -61,15 +62,65 @@ def _job():
     return _JOB[0]
 
 
+PARAMS = "User parameter:BaseApp/Preferences/CAM2027"
+
+
+def low_priority():
+    """Réglage « processus de calcul en priorité basse » (faux par défaut)."""
+    try:
+        import FreeCAD
+
+        return FreeCAD.ParamGet(PARAMS).GetBool("LowPriorityWorkers", False)
+    except Exception:
+        return False
+
+
+def set_low_priority(value):
+    import FreeCAD
+
+    FreeCAD.ParamGet(PARAMS).SetBool("LowPriorityWorkers", bool(value))
+
+
+def full_speed(handle=None):
+    """Retire le processus ``handle`` (Fraiz lui-même si None) du « mode efficacité » de Windows 11
+    (``ProcessPowerThrottling``, EcoQoS) : Fraiz en arrière-plan (l'utilisateur dans un jeu ou une autre fenêtre
+    pendant un long calcul), Windows le cantonnait aux cœurs lents avec ses propres processus de calcul ; son fil
+    d'interface, prêt mais sans processeur, faisait « Ne répond pas » (mesuré nuit 6 : 2 % d'un cœur). Vrai si fait."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class State(ctypes.Structure):
+            _fields_ = [("Version", wintypes.ULONG), ("ControlMask", wintypes.ULONG), ("StateMask", wintypes.ULONG)]
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.SetProcessInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        state = State(1, 0x1, 0x0)  # EXECUTION_SPEED géré, non bridé
+        h = k32.GetCurrentProcess() if handle is None else wintypes.HANDLE(handle)
+        return bool(k32.SetProcessInformation(h, 4, ctypes.byref(state), ctypes.sizeof(state)))  # ProcessPowerThrottling
+    except Exception:
+        return False
+
+
 def start(args, **kw):
     """``subprocess.Popen(args, **kw)`` sans fenêtre, rattaché au job de FreeCAD (arrêté avec lui)."""
     kw.setdefault("creationflags", getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    # priorité normale par défaut : en « inférieure à la normale », toute charge normale (un jeu, d'autres calculs)
+    # les affamait (3 s de processeur en 2,5 min, mesure de l'utilisateur, nuit 6) ; l'interface reste servie par
+    # ``full_speed``. Réglage ``low_priority`` : pour garder la machine fluide pendant un long calcul.
+    if low_priority():
+        kw["creationflags"] |= getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
     # un seul fil OpenBLAS (sauf valeur déjà choisie) : importer numpy engageait 2,9 Go par processus (tampons par
     # fil), la mémoire de Windows saturait avec 8 processus ; les calculs des processus n'en dépendent pas
     env = dict(os.environ if kw.get("env") is None else kw["env"])
     env.setdefault("OPENBLAS_NUM_THREADS", "1")
     kw["env"] = env
     proc = subprocess.Popen(args, **kw)
+    _LIVE[:] = [p for p in _LIVE if p.poll() is None] + [proc]
+    full_speed(int(proc._handle) if os.name == "nt" else None)  # priorité basse, mais pas bridés par Windows
     job = _job()
     if job is not None:
         try:
@@ -82,6 +133,73 @@ def start(args, **kw):
         except Exception:
             pass
     return proc
+
+
+def _ui():
+    from .operations import _gui_up
+
+    return _gui_up()
+
+
+class WorkerFailed(Exception):
+    """Calcul annulé : un processus de calcul est sorti en échec ou figé (dans l'interface)."""
+
+
+def _failure(template, **params):
+    """Erreur affichée à l'utilisateur (``UserError``) ; dit où le projet a été enregistré avant le calcul
+    (``recovery``)."""
+    from ..i18n import UserError
+    from . import recovery
+
+    cls = type("WorkerFailedError", (UserError, WorkerFailed), {})
+    if recovery.LAST.get("path"):
+        return cls(template + " A copy of the project was saved before the computation: {path}",
+                   path=recovery.LAST["path"], **params)
+    return cls(template, **params)
+
+
+def failed(proc):
+    """Processus de calcul ``proc`` sorti en échec (tué, plantage, mémoire) : dans l'interface, le calcul est annulé
+    par une erreur claire (``UserError``) ; avant, l'appelant le refaisait en série dans le fil de l'interface
+    (« Ne répond pas » de longues minutes, retour de l'utilisateur, point 9 de la nuit 6). En console : None,
+    l'appelant calcule en série comme avant."""
+    if not _ui():
+        return None
+    raise _failure("A computation process stopped unexpectedly (exit code {code}): the computation was cancelled "
+                   "so that Fraiz stays responsive. Run the computation again; if this happens again, close other "
+                   "programs to free memory.", code=proc.returncode)
+
+
+def live():
+    """Processus de calcul lancés par ``start`` encore vivants."""
+    _LIVE[:] = [p for p in _LIVE if p.poll() is None]
+    return list(_LIVE)
+
+
+def kill_workers(procs, timeout=5.0):
+    """Arrête les processus ``procs`` encore vivants : tous d'abord, puis l'attente de leur fin (``timeout`` en
+    tout). Jamais interrompu par « Arrêter le calcul » (``operations.GuiTicker.PROTECTED``) : avant, l'arrêt répété
+    toutes les 0,3 s tombait dans l'attente du 1er processus tué (1 Go à libérer) et les 7 autres continuaient
+    (retour de l'utilisateur, carpe koï, nuit 6)."""
+    alive = [p for p in procs if p.poll() is None]
+    for p in alive:
+        try:
+            p.kill()
+        except OSError:
+            pass
+    end = time.time() + timeout
+    for p in alive:
+        try:
+            p.wait(max(0.0, end - time.time()))
+        except Exception:
+            pass
+
+
+def stop_all():
+    """Arrête tous les processus de calcul encore vivants : ceux d'un calcul précédent (arrêté, interrompu) quand
+    un nouveau calcul commence, et ceux d'un calcul qu'on vient d'arrêter. Protégé comme ``kill_workers``."""
+    kill_workers(live())
+    live()
 
 
 def wait(procs, stop=None, poll=0.05, label="parallel computation"):
@@ -101,17 +219,20 @@ def wait(procs, stop=None, poll=0.05, label="parallel computation"):
             return True
         if stop is not None and stop():
             return None
+        dead = [p for p in procs if p.returncode not in (None, 0)]
+        if dead and _ui():  # un processus tué ou planté : calcul annulé tout de suite, les autres arrêtés
+            kill_workers(procs)
+            failed(dead[0])
         elapsed = time.time() - t0
         if first is None and len(alive) < len(procs):
             first = elapsed
         if first is not None and elapsed > STALL_MIN_S + STALL_FACTOR * first:
-            for p in alive:
-                p.kill()
-            for p in alive:
-                try:
-                    p.wait(5)
-                except Exception:
-                    pass
+            kill_workers(alive)
+            if _ui():  # jamais refait en série dans le fil de l'interface
+                FreeCAD.Console.PrintWarning("CAM2027 %s: %d process(es) stalled after %.0f s, computation "
+                                             "cancelled\n" % (label, len(alive), elapsed))
+                raise _failure("A computation process stopped responding: the computation was cancelled so that "
+                               "Fraiz stays responsive. Run the computation again.")
             FreeCAD.Console.PrintWarning("CAM2027 %s: %d process(es) stalled after %.0f s (others done in %.1f s), "
                                          "computed again in series\n" % (label, len(alive), elapsed, first))
             return False

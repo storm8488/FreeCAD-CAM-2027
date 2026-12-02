@@ -59,6 +59,21 @@ class busy(object):
         self.ticker = None
 
     def __enter__(self):
+        if not opsmod.GuiTicker._depth:  # nouveau calcul : les processus d'un calcul précédent sont arrêtés
+            from ..project import workers
+
+            workers.stop_all()
+            workers.full_speed()  # Fraiz en arrière-plan : jamais bridé par Windows pendant le calcul
+            if self.project is not None:  # calcul du projet : copie de secours d'abord (``recovery``)
+                from ..project import recovery
+
+                try:
+                    bar = FreeCADGui.getMainWindow().statusBar()
+                    bar.showMessage(tr("Saving a recovery copy of the project..."))
+                    bar.repaint()
+                except Exception:
+                    pass
+                recovery.save_before_computation(self.project.doc)
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
             FreeCADGui.getMainWindow().statusBar().showMessage(self.message)
@@ -73,8 +88,30 @@ class busy(object):
         self.dialog.show()
         self.ticker = opsmod.GuiTicker()
         self.ticker.__enter__()  # avant de traiter les événements : un rafraîchissement en attente est différé
+        # avancement réel (``project.progress``, lot F6 : pourcentage, temps restant) lu par une minuterie du fil
+        # de l'interface pendant les rendus de main : jamais d'appel Qt depuis le calcul
+        self.progress_timer = QtCore.QTimer()
+        self.progress_timer.timeout.connect(self.show_progress)
+        self.progress_timer.start(500)
         QtWidgets.QApplication.processEvents()
         return self
+
+    def show_progress(self):
+        """Pourcentage et temps restant du calcul en cours dans la fenêtre de progression et la barre d'état."""
+        try:
+            from ..project import progress
+        except ImportError:  # avancement pas encore disponible (lot F6)
+            return
+        state = progress.current()
+        if not state or self.dialog is None:
+            return
+        text = progress.text(state)
+        # texte seulement : ``setValue`` d'une fenêtre modale traite les événements (calcul relancé dedans)
+        self.dialog.setLabelText("%s\n%s" % (self.message, text))
+        try:
+            FreeCADGui.getMainWindow().statusBar().showMessage("%s %s" % (self.message, text))
+        except Exception:
+            pass
 
     def stop(self):
         self.stopped = True
@@ -88,6 +125,8 @@ class busy(object):
             pass
 
     def __exit__(self, exc_type, *_exc):
+        if getattr(self, "progress_timer", None) is not None:
+            self.progress_timer.stop()
         if self.ticker is not None:
             self.ticker.__exit__()
         if self.dialog is not None:
@@ -101,6 +140,11 @@ class busy(object):
             pass
         stopped_here = exc_type is not None and issubclass(exc_type, opsmod.ComputationStopped)
         self.stopped = self.stopped or stopped_here
+        if self.stopped:  # « Arrêter le calcul » : aucun processus de calcul ne lui survit
+            from ..project import autorecompute, workers
+
+            workers.stop_all()
+            autorecompute.hold(self.project)  # ni relancé seul par le recalcul automatique
         if self.stopped and self.project is not None:
             opsmod.hold_stopped(self.project.doc)
         if self.stopped:

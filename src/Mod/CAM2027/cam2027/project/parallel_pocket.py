@@ -82,14 +82,12 @@ def _run(tasks, files):
         results = []
         for p, out in procs:
             if p.returncode != 0 or not os.path.isfile(out):
-                return None
+                return workers.failed(p)  # interface : erreur claire, jamais en série dans son fil
             with open(out, encoding="utf-8") as fp:
                 results.append(json.load(fp)["result"])
         return results
     finally:
-        for p, _o in procs:
-            if p.poll() is None:
-                p.kill()
+        workers.kill_workers([p for p, _o in procs])
         for name in os.listdir(tmp):
             try:
                 os.remove(os.path.join(tmp, name))

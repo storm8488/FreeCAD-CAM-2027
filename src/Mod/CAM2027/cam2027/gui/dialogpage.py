@@ -159,6 +159,9 @@ class DialogPage(Page):
         import FreeCAD
 
         self._snapshot = field_state(dlg)
+        # le OK a fermé (caché) le dialogue : remontré, sinon la page restait vide pendant le calcul (plusieurs
+        # minutes pour une ébauche 4 axes, retour de l'utilisateur, nuit 6)
+        dlg.show()
         with undo.transaction(self.doc or FreeCAD.ActiveDocument, self.windowTitle()):
             self.value = self.work(dlg)
         return True

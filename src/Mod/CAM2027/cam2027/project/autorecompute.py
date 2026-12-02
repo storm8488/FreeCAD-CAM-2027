@@ -101,7 +101,9 @@ class Observer:
                 rec = project.registry.get(op.Name, {})
                 if rotary.is_stale4(project, rec):
                     fingerprint = rotary._fingerprint4(project, rec)
-                    if failed.get(op.Name) != fingerprint:
+                    if failed.get(op.Name) is HELD:  # arrêtée ou en échec : retenue jusqu'au prochain changement
+                        failed[op.Name] = fingerprint
+                    elif failed.get(op.Name) != fingerprint:
                         candidates.append((op, fingerprint))
                 else:
                     failed.pop(op.Name, None)
@@ -134,6 +136,25 @@ class Observer:
                 from ..gui.panels import refresh_project_panel
 
                 refresh_project_panel()
+
+
+#: opération retenue par ``hold`` dont l'empreinte n'est pas encore calculée
+HELD = object()
+
+
+def hold(project, ops=None):
+    """Calcul arrêté par l'utilisateur ou en échec (processus de calcul tué) : les opérations rotatives périmées
+    (``ops``, sinon toutes) ne sont pas relancées seules 250 ms plus tard (avant : « Arrêter le calcul » sur la
+    carpe, le recalcul automatique relançait aussitôt les 8 processus, nuit 6) ; elles le seront au prochain
+    changement du modèle, ou par l'utilisateur."""
+    if _observer is None or project is None:
+        return
+    _observer.pending.pop(project.doc.Name, None)
+    failed = _observer.failed.setdefault(project.doc.Name, {})
+    for op in project.wrapped_operations() if ops is None else ops:
+        # empreinte calculée au prochain passage (``refresh`` la calcule de toute façon) : sur la carpe, celle du
+        # maillage (1,15 M triangles) figeait Fraiz 8 s juste après « Arrêter le calcul »
+        failed[op.Name] = HELD
 
 
 def flush(project):

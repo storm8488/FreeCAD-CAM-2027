@@ -188,15 +188,13 @@ def _compute(model_shape, stock_shape, zs, stop=None):
             return None  # arrêté, ou processus figé : niveaux en série
         for p, idx, out in procs:
             if p.returncode != 0 or not os.path.isfile(out):
-                return None
+                return workers.failed(p)  # interface : erreur claire, jamais en série dans son fil
             with open(out, encoding="utf-8") as fp:
                 data = json.load(fp)["levels"]
             for i, d in zip(idx, data):
                 results[i] = tuple(_shape(x) for x in d)
     finally:
-        for p, _i, _o in procs:
-            if p.poll() is None:
-                p.kill()
+        workers.kill_workers([p for p, _i, _o in procs])
         for name in os.listdir(tmp):
             try:
                 os.remove(os.path.join(tmp, name))

@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+"""Copie de secours du projet avant un long calcul (retour de l'utilisateur, point 9 de la nuit 6).
+
+Le projet de la carpe koï (import, ébauche 4 axes) n'avait jamais été enregistré : Fraiz figé par un calcul, il a
+fallu le tuer, tout était perdu (la récupération automatique de FreeCAD, minutée dans la boucle d'événements, n'avait
+rien gardé). Avant chaque calcul lancé de l'interface, une copie est écrite (``Document.saveCopy`` : le document, son
+nom de fichier et son état « modifié » ne changent pas) :
+
+- projet enregistré : ``<projet>.recovery.FCStd`` à côté de lui (jamais le projet lui-même) ;
+- jamais enregistré : ``<dossier utilisateur de FreeCAD>/Fraiz-recovery/<nom du document>.FCStd``.
+
+Jamais de gros enregistrement d'un bloc dans le fil de l'interface : rien n'est écrit si le projet contient plus de
+``MAX_SURFACE_FACES`` faces de surfaces importées d'un maillage (leur BREP : 648 Mo pour la carpe, 24 s de gel).
+Chaque copie remplace la copie précédente du même projet (et seulement elle). Rien n'est écrit si le projet est
+enregistré et inchangé depuis (le fichier est déjà la copie), ni si la dernière copie a moins de ``MIN_INTERVAL_S``.
+"""
+
+import os
+import re
+import time
+
+import FreeCAD
+
+SUFFIX = ".recovery.FCStd"
+FOLDER = "Fraiz-recovery"
+#: dernière copie écrite : chemin et durée (cité par les messages d'erreur du calcul)
+LAST = {}
+#: au plus une copie par projet dans cet intervalle (s) : la copie de la carpe fige Fraiz ~25 s (C++ d'un bloc),
+#: pas avant chaque calcul d'une série de réglages ; au pire 10 min de modifications perdues
+MIN_INTERVAL_S = 600.0
+_DONE = {}  # nom du document -> (chemin, instant de la copie)
+#: au-delà de ce nombre de faces de surfaces importées d'un maillage, pas de copie : leur BREP (648 Mo pour la
+#: carpe koï, 1,15 M faces) ferait de la copie, d'un seul appel C++ dans le fil de l'interface, un gel de 24 s et
+#: plus (356 Mo de projet chez l'utilisateur, point F8). Le maillage seul s'écrit en une seconde.
+MAX_SURFACE_FACES = 200000
+
+
+def path_for(doc):
+    """Chemin de la copie de secours de ``doc``."""
+    if doc.FileName:
+        base = doc.FileName[:-6] if doc.FileName.lower().endswith(".fcstd") else doc.FileName
+        return base + SUFFIX
+    folder = os.path.join(FreeCAD.getUserAppDataDir(), FOLDER)
+    name = re.sub(r"[^\w.-]+", "_", doc.Label or doc.Name).strip("._") or doc.Name
+    return os.path.join(folder, name + ".FCStd")
+
+
+def _modified(doc):
+    try:
+        import FreeCADGui
+
+        gui = FreeCADGui.getDocument(doc.Name)
+        return bool(gui.Modified)
+    except Exception:
+        return True
+
+
+class _FastSave(object):
+    """Pendant la copie : formes en BREP binaire et compression rapide, comme la récupération automatique de FreeCAD
+    (``AutoSaver``) ; préférences de l'utilisateur rétablies ensuite. Carpe koï (1,15 M triangles) : 152 s en BREP
+    texte compressé niveau 7 (Fraiz figé), voir le bilan F1."""
+
+    PARAMS = "User parameter:BaseApp/Preferences/Document"
+
+    def __enter__(self):
+        g = self.grp = FreeCAD.ParamGet(self.PARAMS)
+        self.binary = g.GetBool("SaveBinaryBrep", True) if g.GetBool("SaveBinaryBrep", False) == \
+            g.GetBool("SaveBinaryBrep", True) else None  # None : jamais réglé
+        self.level = g.GetInt("CompressionLevel", 7) if g.GetInt("CompressionLevel", 7) == \
+            g.GetInt("CompressionLevel", 3) else None
+        g.SetBool("SaveBinaryBrep", True)
+        g.SetInt("CompressionLevel", 1)
+        return self
+
+    def __exit__(self, *_exc):
+        g = self.grp
+        if self.binary is None:
+            g.RemBool("SaveBinaryBrep")
+        else:
+            g.SetBool("SaveBinaryBrep", self.binary)
+        if self.level is None:
+            g.RemInt("CompressionLevel")
+        else:
+            g.SetInt("CompressionLevel", self.level)
+        return False
+
+
+def surface_faces(doc):
+    """Faces des surfaces importées d'un maillage (``importers.is_mesh_surface``) du document : ce qui rend sa copie
+    lente (comptées par leur maillage source, sans parcourir les formes)."""
+    from .importers import is_mesh_surface
+
+    total = 0
+    for obj in doc.Objects:
+        if not is_mesh_surface(obj):
+            continue
+        src = doc.getObject(obj.Name[:-len("_surface")]) if obj.Name.endswith("_surface") else None
+        if src is not None and hasattr(src, "Mesh"):
+            total += src.Mesh.CountFacets
+        else:
+            total += obj.Shape.countElement("Face")
+    return total
+
+
+def save_before_computation(doc):
+    """Écrit la copie de secours de ``doc`` (voir le module) ; retourne son chemin, ou None (inchangé, échec)."""
+    if doc is None:
+        return None
+    if doc.FileName and not _modified(doc):
+        LAST.pop("path", None)
+        return None
+    faces = surface_faces(doc)
+    if faces > MAX_SURFACE_FACES:  # jamais de gros enregistrement d'un bloc dans le fil de l'interface
+        LAST.clear()
+        LAST.update(skipped=faces)
+        FreeCAD.Console.PrintWarning("Fraiz: no recovery copy before the computation: %d faces of imported surfaces "
+                                     "would freeze Fraiz while writing it; save the project yourself\n" % faces)
+        return None
+    path = path_for(doc)
+    t0 = time.time()
+    done = _DONE.get(doc.Name)
+    if done and done[0] == path and t0 - done[1] < MIN_INTERVAL_S and os.path.isfile(path):
+        LAST.update(path=path, seconds=0.0)
+        return path
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        part = path[:-len(".FCStd")] + ".part.FCStd"  # saveCopy ajoute « .FCStd » à tout autre nom
+        if os.path.exists(part):
+            os.remove(part)  # reste d'une copie interrompue (sinon FreeCAD en ferait une sauvegarde .FCBak)
+        with _FastSave():
+            doc.saveCopy(part)
+        os.replace(part, path)  # la copie précédente n'est remplacée qu'une fois la nouvelle entière
+    except Exception as exc:
+        FreeCAD.Console.PrintWarning("Fraiz: recovery copy not written (%s)\n" % exc)
+        LAST.pop("path", None)
+        return None
+    LAST.update(path=path, seconds=time.time() - t0)
+    _DONE[doc.Name] = (path, t0)
+    FreeCAD.Console.PrintMessage("Fraiz: recovery copy of the project before the computation: %s (%.1f s)\n"
+                                 % (path, LAST["seconds"]))
+    return path
