@@ -510,6 +510,9 @@ def is_light_surface(obj):
 
 
 _REBUILD_FAILED = set()  # (dossier temporaire du document ouvert, objet) : reconstruction en échec
+# [H5] reconstruction en cours : l'interface rafraîchie pendant le calcul (``keep_gui_alive``) relit le projet et la
+# relançait sur la même surface encore vide (deux calculs, ~30 s de plus à l'ouverture de la carpe)
+_REBUILDING = set()
 
 
 def _rebuild_shape(mesh):
@@ -536,8 +539,9 @@ def restore_light_surface(obj):
     if SURFACE_MESH_PROPERTY in obj.PropertiesList:
         mesh = getattr(obj, SURFACE_MESH_PROPERTY)
         key = (obj.Document.TransientDir, obj.Name)  # ce document ouvert : rouvert, il est réessayé
-        if not mesh.CountFacets or key in _REBUILD_FAILED:
+        if not mesh.CountFacets or key in _REBUILD_FAILED or key in _REBUILDING:
             return False
+        _REBUILDING.add(key)
         try:
             shape = _rebuild_shape(mesh)
         except Exception as exc:  # processus de calcul en échec : pas de reprise en série, ni de nouvel essai seul
@@ -545,6 +549,8 @@ def restore_light_surface(obj):
             FreeCAD.Console.PrintError("Fraiz: the faces of the 3D surface %s could not be rebuilt (%s): reopen the project to retry\n"
                                        % (obj.Label, exc))
             return False
+        finally:
+            _REBUILDING.discard(key)
     else:
         src = getattr(obj, SURFACE_SOURCE_PROPERTY)
         if src is None:

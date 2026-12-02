@@ -37,6 +37,14 @@ class RawPathGuard(object):
             QtCore.QTimer.singleShot(0, hide_pending)
 
 
+def _gui_document(doc):
+    if not FreeCAD.GuiUp:
+        return None
+    import FreeCADGui
+
+    return FreeCADGui.getDocument(doc.Name)
+
+
 def hide_pending(documents=None, retry=True):
     """Remasque les parcours bruts rendus visibles pendant la lecture, une fois la lecture finie (la barre de
     progression de l'ouverture traite les événements : on peut être appelé en pleine lecture)."""
@@ -52,7 +60,13 @@ def hide_pending(documents=None, retry=True):
         obj = doc.getObject(key[1])
         vo = getattr(obj, "ViewObject", None)
         if vo is not None and vo.Visibility:
+            # [H5] FreeCAD marque le document modifié pour tout changement de vue : un projet juste rouvert restait
+            # « non enregistré » (Astra C095)
+            gdoc = _gui_document(doc)
+            modified = gdoc.Modified if gdoc is not None else None
             vo.Visibility = False
+            if gdoc is not None:
+                gdoc.Modified = modified
     if _pending and retry:
         from .qt import QtCore
 
