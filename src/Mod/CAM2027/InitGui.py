@@ -47,6 +47,17 @@ class CAM2027Workbench(FreeCADGui.Workbench):
         from cam2027.gui import decimalkeys, panels, prefs, standalone
 
         decimalkeys.install()  # point ou virgule dans toutes les cases de nombre
+        from cam2027 import i18n
+
+        # fenêtre Ouvrir et barre d'état du cœur en français (C058, C059) : avant tout le reste, pour qu'une erreur
+        # plus loin dans l'ouverture ne l'empêche pas ; Std_Open lit le traducteur à chaque ouverture de la fenêtre
+        i18n.install_core_translator()
+        try:
+            import FreeCADGui
+
+            i18n.install_status_translator(FreeCADGui.getMainWindow().statusBar())
+        except Exception as exc:
+            FreeCAD.Console.PrintWarning("CAM2027: status translator not installed: %s\n" % exc)
         if standalone.is_standalone() and not getattr(self.__class__, "_stripped", False):
             standalone.load_gui_modules()
             removed = standalone.strip_workbenches()
@@ -59,9 +70,6 @@ class CAM2027Workbench(FreeCADGui.Workbench):
             standalone.install_task_dock_tidier()
             standalone.enable_crash_log()
             standalone.install_qt_message_filter()
-            from cam2027 import i18n
-
-            i18n.install_core_translator()  # fenêtre Ouvrir et barre d'état du cœur en français (C058, C059)
             FreeCAD.Console.PrintLog("CAM2027: standalone, %d workbenches removed\n" % len(removed))
 
         done = None

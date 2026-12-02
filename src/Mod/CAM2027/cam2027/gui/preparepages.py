@@ -13,6 +13,21 @@ from ..project.machine import MachineProfile
 from . import state, theme
 from .inspector import Page
 
+
+class WindowFitCombo(QtWidgets.QComboBox):
+    """Liste déroulante dont le menu ne dépasse jamais du bord droit de la fenêtre (C070) : ses entrées sont plus
+    larges que le panneau étroit où elle se trouve, le menu est alors décalé vers la gauche."""
+
+    def showPopup(self):
+        super(WindowFitCombo, self).showPopup()
+        popup = self.view().window()
+        if popup is self.window():
+            return
+        limit = self.window().frameGeometry().right()
+        over = popup.frameGeometry().right() - limit
+        if over > 0:
+            popup.move(max(self.window().frameGeometry().left(), popup.x() - over), popup.y())
+
 #: au-delà, la fusion des corps d'un assemblage est trop lente (STEP de 37 000 faces : environ 1 min)
 MERGE_MAX_FACES = 20000
 
@@ -114,7 +129,7 @@ class StockPage(Page):
         form = QtWidgets.QFormLayout()
         form.setFieldGrowthPolicy(QtWidgets.QFormLayout.ExpandingFieldsGrow)
         c.addLayout(form)
-        kind = self.kind = QtWidgets.QComboBox()
+        kind = self.kind = WindowFitCombo()
         kinds = [("box", tr("Box of given size")), ("cylinder", tr("Cylinder (rotary / round stock)")),
                  ("cylinder_x", tr("Round bar along X on the A axis (4th axis)"))]
         if not new_project:

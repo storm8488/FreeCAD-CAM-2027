@@ -36,11 +36,11 @@ def _info(text):
 
 
 def warnings_box(texts, parent=None):
-    """Fenêtre d'information des avertissements d'un calcul, en liste (``labels.warnings_html``), assez large pour
+    """Fenêtre d'avertissement (icône de mise en garde, C086) des avertissements d'un calcul, en liste (``labels.warnings_html``), assez large pour
     qu'un avertissement tienne sur peu de lignes (C042). L'appelant l'affiche (``exec``)."""
     from .labels import warnings_html
 
-    box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Information, "Fraiz", "",
+    box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, "Fraiz", "",
                                 QtWidgets.QMessageBox.Ok, parent or FreeCADGui.getMainWindow())
     box.setTextFormat(QtCore.Qt.RichText)
     box.setText(warnings_html(texts))
@@ -107,6 +107,7 @@ class busy(object):
         parent = QtWidgets.QApplication.activeModalWidget() or FreeCADGui.getMainWindow()
         self.dialog = QtWidgets.QProgressDialog(self.message, tr("Stop the computation"), 0, 0, parent)
         self.dialog.setWindowTitle("Fraiz")
+        self.dialog.setMinimumWidth(520)  # titre et message d'étape entiers, barre dans la fenêtre (C071)
         self.dialog.setMinimumDuration(0)
         self.dialog.setWindowModality(QtCore.Qt.WindowModal)
         self.dialog.canceled.connect(self.stop)

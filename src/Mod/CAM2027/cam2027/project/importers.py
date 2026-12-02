@@ -15,10 +15,12 @@ Formats et état :
 
 import contextlib
 import os
+import re
 
 import FreeCAD
 
 from ..i18n import Msg, UserError, tr
+from ..i18n import language as i18n_language
 
 
 class ImportResult(object):
@@ -249,6 +251,11 @@ def import_file(doc, path, label=None, matrix=None, keep_above_z=None, source_me
         if o.Label.startswith("Open CASCADE STEP translator"):
             o.Label = os.path.splitext(os.path.basename(path))[0]
     if kind == "vector":
+        if i18n_language() == "fr":
+            for o in objects:  # étiquette seulement : le nom interne (Name) ne change jamais
+                french = french_vector_label(o.Label)
+                if french and french != o.Label:
+                    o.Label = french
         for o in objects:  # texte SVG / DXF : objet sans arête, ignoré en silence par le panneau
             shape = getattr(o, "Shape", None)
             if not hasattr(o, "Group") and (shape is None or shape.isNull() or not shape.Edges):  # groupes, calques : non
@@ -290,6 +297,22 @@ def import_file(doc, path, label=None, matrix=None, keep_above_z=None, source_me
         if not solids and not emptied:
             warnings.append(Msg("no solid in {file} (surfaces or wires only)", file=os.path.basename(path)))
     return ImportResult(kind, objects, warnings)
+
+
+#: étiquettes que importSVG / importDXF donnent aux éléments d'un dessin (``Circle``, ``Path_w``, ``Rectangle001``...)
+_VECTOR_LABEL = re.compile(r"^(Rectangle|Circle|Ellipse|Path|Line|Polyline|Polygon|Wire|Text)(?:[_ ](.+)|(\d+))?$")
+_VECTOR_NAMES = {"Rectangle": "Rectangle", "Circle": "Cercle", "Ellipse": "Ellipse", "Path": "Tracé", "Line": "Ligne",
+                 "Polyline": "Polyligne", "Polygon": "Polygone", "Wire": "Fil", "Text": "Texte"}
+
+
+def french_vector_label(label):
+    """Étiquette française d'un élément de dessin importé (``Path_w`` -> ``Tracé w``) ; ``None`` si ce n'est pas un
+    nom généré par l'importeur (nom d'identifiant du fichier : conservé)."""
+    m = _VECTOR_LABEL.match(label)
+    if not m:
+        return None
+    rest = (m.group(2) or m.group(3) or "").replace("_", " ").strip()
+    return ("%s %s" % (_VECTOR_NAMES[m.group(1)], rest)).strip()
 
 
 def _is_empty(o):
