@@ -156,7 +156,10 @@ def measure(scenario, proj, stop_after=None, step_down=None):
                 target=lambda: seen.__setitem__("workers_during", len(_workers_left())), daemon=True).start())
         return True
 
-    G.driver.handlers[G.tr("Rotary machining (continuous A axis)")] = fill
+    from cam2027.project.rotary import KINDS
+
+    # le titre de la fenêtre suit la stratégie (G4, C049) : elle s'ouvre sur la stratégie par défaut (poche enroulée)
+    G.driver.handlers[G.tr(KINDS["wrap_pocket"])] = fill
     FreeCADGui.Selection.clearSelection()
     gc.collect()
     before = f5._memory()

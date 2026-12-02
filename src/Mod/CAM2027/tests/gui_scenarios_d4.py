@@ -414,7 +414,10 @@ def spec_rotary(h, scenario, tmp):
         FreeCADGui.Selection.clearSelection()
         FreeCADGui.Selection.addSelection(h["project"]().doc.getObject("Unrolled"))
 
-    return {"name": "rotary", "command": "CAM2027_RotaryMachining", "title": "Rotary machining (continuous A axis)",
+    from cam2027.project.rotary import KINDS
+
+    # le titre de la page suit la stratégie (G4, C049) : elle s'ouvre sur la stratégie par défaut (poche enroulée)
+    return {"name": "rotary", "command": "CAM2027_RotaryMachining", "title": KINDS["wrap_pocket"],
             "select": select, "fill": lambda dlg: h["combo_select"](h["find_combo_with"](dlg, "wrap_pocket"), "wrap_pocket"),
             "applied": lambda p: len(p.wrapped_operations()) == 1}
 
