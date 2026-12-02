@@ -41,7 +41,9 @@ class Observer:
         self.timer.timeout.connect(self.drain)
 
     def slotRecomputedDocument(self, doc):
-        if not self.running and enabled() and docobjects.find_info(doc) is not None:
+        # [FZ10] pas pendant l'ouverture : les formes relues programmaient un recalcul que la barre de progression
+        # exécutait en pleine lecture, contrôleur d'outil recalculé avant que sa fraise ait son ``obj`` (C060-C062)
+        if not self.running and not doc.Restoring and enabled() and docobjects.find_info(doc) is not None:
             self.pending[doc.Name] = doc
             self.timer.start()
 
