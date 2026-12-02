@@ -212,10 +212,31 @@ def enabled():
     return _DETECT["state"] == "ok"
 
 
+def cutter_shape(cutter):
+    """``(kind, R, params)`` du noyau GPU (``drop.cutter_params``) pour une fraise OpenCamLib ; None : fraise non
+    prise en charge (calcul CPU). Boule et plate : rayon lu sur la fraise ; torique et boule-cône : paramètres
+    exacts posés par ``rotary.cutter_from_spec`` (``cam2027_shape``), OpenCamLib ne les rend pas."""
+    from . import drop
+
+    name = type(cutter).__name__
+    if name == "BallCutter":
+        return drop.KINDS["ball"], float(cutter.getRadius()), []
+    if name == "CylCutter":
+        return drop.cutter_params("cyl", float(cutter.getDiameter()))
+    spec = getattr(cutter, "cam2027_shape", None)
+    if not spec or abs(float(cutter.getDiameter()) - float(spec[2 if spec[0] == "ballcone" else 1])) > 1e-12:
+        return None
+    if name == "BullCutter" and spec[0] == "drop":
+        return drop.cutter_params("bull", float(spec[1]), float(spec[2]))
+    if name == "BallConeCutter" and spec[0] == "ballcone":
+        return drop.cutter_params("ballcone", float(spec[1]), float(spec[2]), float(spec[3]))
+    return None
+
+
 def wanted(model, jobs, cutter):
     if _STATE["disabled"] or not jobs or not enabled():
         return False
-    if type(cutter).__name__ != "BallCutter":  # prototype : fraise boule seulement
+    if cutter_shape(cutter) is None:  # boule, plate, torique, boule-cône (T11) ; autres fraises : CPU
         return False
     try:
         mini = int(os.environ.get("CAM2027_GPU_MIN", MIN_TRIANGLE_ANGLES))
@@ -359,7 +380,9 @@ def rotary_heights(model, jobs, cutter, bodies=None):
         q = _STATE["lines"]
         task = os.path.join(_tmp(), "task.npz")
         xs = [np.asarray(j[1], dtype=float) for j in jobs]
-        np.savez(task, model=np.array(_model_path(model)), R=np.array(float(cutter.getRadius())),
+        kind, radius, params = cutter_shape(cutter)
+        np.savez(task, model=np.array(_model_path(model)), R=np.array(radius), kind=np.array(kind),
+                 params=np.array(params, dtype=float),
                  bodies=np.array([tuple(map(float, b)) for b in bodies or ()], dtype=float).reshape(-1, 2),
                  thetas=np.array([j[0] for j in jobs], dtype=float),
                  dys=np.array([j[2] if len(j) > 2 else 0.0 for j in jobs], dtype=float),

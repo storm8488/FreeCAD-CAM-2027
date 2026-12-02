@@ -1600,10 +1600,16 @@ def cutter_from_spec(spec):
 
     kind, args = spec[0], spec[1:]
     if kind == "drop":  # boule ou torique, comme la finition à crête constante
-        return ball_or_bull(*args)
-    ocl = ocl_module()
-    return {"cyl": ocl.CylCutter, "cylcone": ocl.CylConeCutter, "cone": ocl.ConeCutter,
-            "ballcone": ocl.BallConeCutter, "bullcone": ocl.BullConeCutter}[kind](*args)
+        cutter = ball_or_bull(*args)
+    else:
+        ocl = ocl_module()
+        cutter = {"cyl": ocl.CylCutter, "cylcone": ocl.CylConeCutter, "cone": ocl.ConeCutter,
+                  "ballcone": ocl.BallConeCutter, "bullcone": ocl.BullConeCutter}[kind](*args)
+    try:  # forme exacte pour le calcul GPU (``gpu.runner.cutter_shape`` : OpenCamLib ne rend pas ses paramètres)
+        cutter.cam2027_shape = tuple(spec)
+    except AttributeError:
+        pass
+    return cutter
 
 
 def make_cutter(tool):
