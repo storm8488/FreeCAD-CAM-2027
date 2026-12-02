@@ -403,7 +403,7 @@ def mesh_to_surface(doc, mesh_obj, tolerance=MESH_SURFACE_TOLERANCE):
     obj.Shape = shape
     obj.addProperty("App::PropertyBool", MESH_SURFACE_PROPERTY, "CAM2027", "3D surface from a mesh: not a solid")
     setattr(obj, MESH_SURFACE_PROPERTY, True)
-    if len(facets) > LIGHT_SURFACE_MIN_FACETS:
+    if mesh_obj.Mesh.CountFacets > LIGHT_SURFACE_MIN_FACETS:
         make_light_surface(obj, mesh=mesh_obj.Mesh)
     name = mesh_obj.Label
     mesh_obj.Label = tr("{name} (mesh)", name=name)
