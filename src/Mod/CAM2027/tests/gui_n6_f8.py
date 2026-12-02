@@ -212,7 +212,7 @@ def run():
     except Exception:
         say("FAILED", trace=traceback.format_exc().replace("\n", " | "))
     finally:
-        QtCore.QTimer.singleShot(500, lambda: QtWidgets.QApplication.instance().quit())
+        QtCore.QTimer.singleShot(500, lambda: FreeCADGui.getMainWindow().close())  # quit() laissait FreeCAD ouvert
 
 
 QtCore.QTimer.singleShot(1000, run)
