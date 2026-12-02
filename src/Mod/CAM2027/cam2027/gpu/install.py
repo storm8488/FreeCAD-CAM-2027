@@ -46,6 +46,22 @@ def default_site():
     return os.path.join(default_dir(), "site")
 
 
+def _home():
+    """Dossier d'installation de Fraiz (``""`` hors de FreeCAD)."""
+    try:
+        import FreeCAD
+
+        return FreeCAD.getHomePath()
+    except Exception:
+        return ""
+
+
+def bundled_site():
+    """Paquets livres avec une copie autonome de Fraiz : ``<dossier de Fraiz>/gpu/site`` (``""`` hors de FreeCAD)."""
+    home = _home()
+    return os.path.join(home, "gpu", "site") if home else ""
+
+
 def installed(site=None):
     """Vrai si ``pyopencl`` est dans ``site`` (par defaut le dossier de l'utilisateur)."""
     return os.path.isdir(os.path.join(site or default_site(), "pyopencl"))

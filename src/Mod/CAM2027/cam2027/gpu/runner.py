@@ -84,14 +84,17 @@ def _stall_s():
 
 
 def site_dir():
-    """Dossier de pyopencl : ``CAM2027_GPU_SITE`` s'il est posé (même vide : rien), sinon le dossier installé par
-    ``install.py`` s'il existe, sinon ``""``."""
+    """Dossier de pyopencl : ``CAM2027_GPU_SITE`` s'il est posé (même vide : rien), sinon celui livré avec Fraiz
+    (``<dossier de Fraiz>/gpu/site``, copie autonome), sinon celui installé par ``install.py`` pour l'utilisateur,
+    sinon ``""``."""
     if ENV_SITE in os.environ:
         return os.environ[ENV_SITE]
     from . import install
 
-    site = install.default_site()
-    return site if install.installed(site) else ""
+    for site in (install.bundled_site(), install.default_site()):
+        if site and install.installed(site):
+            return site
+    return ""
 
 
 def preference():

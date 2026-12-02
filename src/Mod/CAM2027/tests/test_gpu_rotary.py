@@ -200,6 +200,25 @@ class TestGpuSettings(unittest.TestCase):
             os.environ["CAM2027_GPU_SITE"] = ""
             self.assertEqual(runner.site_dir(), "")  # vide : volontairement aucun dossier
 
+    def test_site_in_the_install_folder_first(self):
+        """Copie autonome de Fraiz (Fraiz-test, Fraiz-gpu) : pyopencl dans ``<dossier de Fraiz>/gpu/site`` est pris
+        avant celui de l'utilisateur, sans variable ni lanceur."""
+        from cam2027.gpu import install, runner
+
+        home = os.path.join(self.tmp, "Fraiz-copy")
+        real = install._home
+        install._home = lambda: home + os.sep
+        try:
+            with _Env(CAM2027_GPU_SITE=None, CAM2027_GPU_DIR=os.path.join(self.tmp, "user")):
+                os.makedirs(os.path.join(self.tmp, "user", "site", "pyopencl"))
+                self.assertEqual(runner.site_dir(), os.path.join(self.tmp, "user", "site"))  # pas de copie : utilisateur
+                os.makedirs(os.path.join(home, "gpu", "site", "pyopencl"))
+                self.assertEqual(os.path.normpath(runner.site_dir()), os.path.join(home, "gpu", "site"))
+                os.environ["CAM2027_GPU_SITE"] = "elsewhere"
+                self.assertEqual(runner.site_dir(), "elsewhere")  # la variable l'emporte toujours
+        finally:
+            install._home = real
+
     def test_default_dir_is_per_user_and_outside_freecad(self):
         from cam2027.gpu import install
 
