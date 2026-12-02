@@ -571,11 +571,16 @@ SURFACE_CACHE_ENV = "CAM2027_SURFACE_CACHE"
 
 
 def _surface_cache_root():
-    """[P2] Dossier du cache des surfaces : ``<données de l'utilisateur>\\cache`` (Fraiz de l'utilisateur :
-    ``%APPDATA%\\Fraiz\\v1-1\\cache``) ; suit le dossier des données, un profil de test isolé a le sien."""
+    """[P2] Dossier du cache des surfaces : ``%LOCALAPPDATA%\\Fraiz\\cache\\<empreinte courte du dossier des
+    données>`` : disque local (jamais le profil itinérant %APPDATA% : jusqu'à 2 Go), un sous-dossier par profil
+    (un profil de test isolé a le sien)."""
     if SURFACE_CACHE_ROOT:
         return SURFACE_CACHE_ROOT
-    return os.path.join(FreeCAD.getUserAppDataDir(), "cache")
+    import hashlib
+
+    base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".cache")
+    profile = os.path.normcase(os.path.abspath(FreeCAD.getUserAppDataDir()))
+    return os.path.join(base, "Fraiz", "cache", hashlib.sha256(profile.encode("utf-8")).hexdigest()[:12])
 
 
 def _dir_size(folder):

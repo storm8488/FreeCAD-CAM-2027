@@ -236,5 +236,31 @@ class TestSurfaceCacheParallel(_Base, unittest.TestCase):
         self.assertEqual(os.listdir(self.projects), ["P2CacheP.FCStd"])
 
 
+class TestSurfaceCacheDefaultFolder(unittest.TestCase):
+    """Dossier par défaut : %LOCALAPPDATA%\\Fraiz\\cache\\<empreinte courte du dossier des données> (jamais le profil
+    itinérant %APPDATA%, 2 Go de cache n'y ont pas leur place) ; un sous-dossier par profil (homes de test isolés)."""
+
+    def test_default_root_is_local_and_per_profile(self):
+        import unittest.mock
+
+        import FreeCAD
+
+        from cam2027.project import importers
+
+        local = tempfile.mkdtemp()
+        with unittest.mock.patch.object(importers, "SURFACE_CACHE_ROOT", None), \
+                unittest.mock.patch.dict(os.environ, {"LOCALAPPDATA": local}):
+            root = importers._surface_cache_root()
+            self.assertTrue(os.path.normcase(root).startswith(os.path.normcase(os.path.join(local, "Fraiz", "cache"))),
+                            root)
+            appdata = os.environ.get("APPDATA")
+            if appdata:
+                self.assertFalse(os.path.normcase(root).startswith(os.path.normcase(appdata)), root)
+            with unittest.mock.patch.object(FreeCAD, "getUserAppDataDir", lambda: r"C:\autre\profil"):
+                other = importers._surface_cache_root()
+            self.assertNotEqual(root, other)  # un sous-dossier par profil
+            self.assertEqual(os.path.dirname(root), os.path.dirname(other))
+
+
 if __name__ == "__main__":
     unittest.main()
