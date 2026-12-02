@@ -1388,7 +1388,34 @@ class _UndoObserver(object):
         QtCore.QTimer.singleShot(250, refresh_project_panel)  # le document est encore listé pendant le signal
 
 
+_after_reading = []  # rafraîchissements demandés pendant la lecture d'un document, faits une fois à la fin
+
+
+def _wait_for_reading(fn):
+    """Vrai si un document est en cours de lecture : ``fn`` est rappelée (une fois) quand elle est finie.
+
+    Astra C129 / C130 : la barre de progression « Importation des fichiers du projet... » traite les événements ;
+    l'activation différée du document rouvert rafraîchissait le navigateur sur des opérations encore « Touched »
+    et sans parcours (« À calculer », « 1 en attente », « à recalculer »)."""
+    if not any(getattr(d, "Restoring", False) for d in FreeCAD.listDocuments().values()):
+        return False
+    if fn not in _after_reading:
+        _after_reading.append(fn)
+        if len(_after_reading) == 1:
+            QtCore.QTimer.singleShot(100, _retry_after_reading)
+    return True
+
+
+def _retry_after_reading():
+    waiting = list(_after_reading)
+    _after_reading[:] = []
+    for fn in waiting:
+        fn()  # encore en lecture : elle se remet en attente
+
+
 def _document_activated():
+    if _wait_for_reading(_document_activated):
+        return
     proj = state.active_project()
     if proj is not None and proj.has_job:
         from ..project.project import attach_job_view
@@ -1515,6 +1542,8 @@ def refresh_project_panel():
     from ..project import operations as opsmod
 
     if opsmod.GuiTicker.defer(refresh_project_panel):  # calcul en cours : une fois à la fin
+        return
+    if _wait_for_reading(refresh_project_panel):  # document en lecture : une fois à la fin (C129)
         return
     from . import shell
 

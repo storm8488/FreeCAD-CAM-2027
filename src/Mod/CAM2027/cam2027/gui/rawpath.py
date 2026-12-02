@@ -82,13 +82,30 @@ def hide_pending(documents=None, retry=True):
         QtCore.QTimer.singleShot(50, hide_pending)
 
 
+class ReadingGuard(object):
+    """[R2] FreeCAD marque le document modifié en relisant les propriétés de vue (``DisplayMode`` du groupe
+    Operations, sans code Python dans la pile) : « * » et « non enregistré » pendant toute la lecture (Astra C130) ;
+    il le remet à « enregistré » à la fin. Une propriété relue n'est pas une modification."""
+
+    def slotChangedObject(self, vo, prop):
+        doc = getattr(getattr(vo, "Object", None), "Document", None)
+        if doc is None or not getattr(doc, "Restoring", False):
+            return
+        gdoc = _gui_document(doc)
+        if gdoc is not None and gdoc.Modified:
+            gdoc.Modified = False
+
+
 _guard = None
+_reading_guard = None
 
 
 def install():
-    global _guard
+    global _guard, _reading_guard
     if _guard is None and FreeCAD.GuiUp:
         import FreeCADGui
 
         _guard = RawPathGuard()
         FreeCADGui.addDocumentObserver(_guard)
+        _reading_guard = ReadingGuard()
+        FreeCADGui.addDocumentObserver(_reading_guard)
