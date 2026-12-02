@@ -97,8 +97,14 @@ def main():
         STATE["events"].append(("compute", STATE["depth"], computing()))
         chk("Calculer requested DURING the computation (depth %d)" % STATE["depth"])
         try:
+            del getattr(navigator, "_REFUSAL", [])[:]
             navigator._compute(proj)
-            chk("Calculer: ran (nested)")
+            boxes = [b.text() for b in getattr(navigator, "_REFUSAL", []) if b.isVisible()]
+            if boxes:  # refus montré dans une fenêtre non modale
+                STATE["refusals"].append(boxes[0])
+                chk("Calculer: refused, message window shown: %s" % boxes[0])
+            else:
+                chk("Calculer: ran (nested)")
         except Exception as exc:
             STATE["refusals"].append(str(exc))
             chk("Calculer: refused: %s" % exc)

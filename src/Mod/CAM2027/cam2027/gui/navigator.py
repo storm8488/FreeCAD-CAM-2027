@@ -38,11 +38,44 @@ def _compute(proj, action=None):
     from .commands import busy
 
     result = None
+    if _refused_during_computation():  # [S5] message clair, rien de lancé
+        return result
     with busy(tr("Computing the toolpaths..."), stoppable=proj):
         if action is not None:
             result = action()
         proj.compute()
     return result
+
+
+#: [S5] dernier message « calcul déjà en cours » (fenêtre non modale : gardée en vie ici)
+_REFUSAL = []
+
+
+def _refused_during_computation():
+    """[S5] Action du navigateur livrée pendant un rendu de main d'un calcul (attente des processus) : refusée avant de
+    toucher au projet, message clair dans une fenêtre NON modale (une fenêtre modale arrêterait le calcul en cours
+    jusqu'à sa fermeture). Vrai si refusée."""
+    import sys
+
+    from ..project import operations as opsmod
+
+    if not opsmod.pumped_computation(sys._getframe(1)):
+        return False
+    text = tr(opsmod.NESTED_COMPUTATION)
+    try:
+        parent = FreeCADGui.getMainWindow()
+    except Exception:
+        parent = None
+    box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, "Fraiz", text, QtWidgets.QMessageBox.Ok, parent)
+    box.setWindowModality(QtCore.Qt.NonModal)
+    box.show()
+    _REFUSAL[:] = [box]
+    try:
+        parent.statusBar().showMessage(text, 8000)
+    except Exception:
+        pass
+    FreeCAD.Console.PrintWarning("Fraiz: %s\n" % text)
+    return True
 
 
 def _warn(text):
@@ -1017,7 +1050,7 @@ class Navigator(QtWidgets.QWidget):
         if proj is None:
             return
         op = proj.doc.getObject(name)
-        if op is None:
+        if op is None or _refused_during_computation():
             return
         with undo.transaction(proj.doc, tr("Enable or disable the operation")):
             proj.set_operation_active(op, active)
@@ -1049,7 +1082,7 @@ class Navigator(QtWidgets.QWidget):
         if proj is None:
             return
         op = proj.doc.getObject(name)
-        if op is None:
+        if op is None or _refused_during_computation():
             return
         try:
             with undo.transaction(proj.doc, tr("Move the operation")):
@@ -1062,7 +1095,7 @@ class Navigator(QtWidgets.QWidget):
 
     def move_selected(self, delta):
         proj, op = self._selected()
-        if op is None:
+        if op is None or _refused_during_computation():
             return
         with undo.transaction(proj.doc, tr("Move the operation")):
             proj.move_operation(op, delta)
@@ -1072,7 +1105,7 @@ class Navigator(QtWidgets.QWidget):
 
     def duplicate_selected(self):
         proj, op = self._selected()
-        if op is None:
+        if op is None or _refused_during_computation():
             return
         try:
             with undo.transaction(proj.doc, tr("Duplicate")):
@@ -1086,7 +1119,7 @@ class Navigator(QtWidgets.QWidget):
 
     def delete_selected(self):
         proj, op = self._selected()
-        if op is None:
+        if op is None or _refused_during_computation():
             return
         if QtWidgets.QMessageBox.question(self, "Fraiz", tr("Delete the operation '{name}'?", name=op.Label)) \
                 != QtWidgets.QMessageBox.Yes:
