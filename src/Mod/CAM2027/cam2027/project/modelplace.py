@@ -35,6 +35,8 @@ ORIENTATIONS = {
 }
 ORIENTATION_ORDER = ("top", "bottom", "front", "back", "left", "right")
 ROTATIONS_Z = (-180, -90, 0, 90, 180)
+# [N6 H2] refus de l'import dans un brut rond trop petit : diamètre qui tient proposé
+ROUND_TOO_SMALL = "No orientation fits completely: {over} mm still stick out. Reduce the model size, or use a round stock of at least Ø{d} mm."
 INCH = 25.4
 #: plus petite taille acceptée pour un côté du modèle (mm) ; un côté nul (dessin plat) garde l'échelle 1
 MIN_SIZE = 1e-3
@@ -513,7 +515,8 @@ def carry_scale(scale, before, after):
 def best_fit(box, points, cyl, spec, discard=False, facets=None):
     """Pose (orientation initiale, rotation autour de Z) qui fait le mieux tenir le modèle dans le brut rond
     ``cyl`` : dict ``orientation``, ``rotate_z``, ``scale`` (reportée sur la pose), ``depth`` (gardée si la pose
-    courante tient déjà, sinon None : profondeur automatique), ``overflow`` (mm). ``points`` : sommets du modèle
+    courante tient déjà, sinon None : profondeur automatique), ``overflow`` (mm), ``radius`` (plus grande distance
+    d'un point gardé à l'axe dans cette pose : le rayon qu'il faudrait au brut [N6 H2]). ``points`` : sommets du modèle
     dans le fichier (numpy, n x 3) ; ``spec`` : réglages de la page ; ``discard`` : ce qui est sous le plan zéro
     est rejeté (une pose qui le rejette entièrement est écartée, la moins rognée est préférée à égalité) ; seuls
     les points gardés comptent (``facets`` : triangles du maillage, pour le bord coupé). Une rotation libre qui
@@ -545,24 +548,35 @@ def best_fit(box, points, cyl, spec, discard=False, facets=None):
         else:
             kept = len(placed)
         if not kept:
-            return float("inf"), 0
-        return sum(overflow_round(b, placed, cyl).values()), kept
+            return float("inf"), 0, float("inf")
+        over = overflow_round(b, placed, cyl)
+        return sum(over.values()), kept, cyl["radius"] + over["r"]
 
-    total, _kept = score(spec)
+    total, _kept, radius = score(spec)
     if total <= 1e-6:  # déjà dedans : rien ne bouge, profondeur saisie comprise
         return {"orientation": current[0], "rotate_z": spec.get("rotate_z", 0), "scale": scale,
-                "depth": spec.get("depth"), "overflow": 0.0}
+                "depth": spec.get("depth"), "overflow": 0.0, "radius": radius}
     best = None
     poses = [(o, rz) for o in ORIENTATION_ORDER for rz in ROTATIONS_Z if rz != -180]
     if current not in poses:
         poses.insert(0, current)  # rotation libre : candidate aussi
     for o, rz in poses:
         s = carry_scale(scale, current, (o, rz))
-        total, kept = score(dict(spec, orientation=o, rotate_z=rz, scale=s, depth=None))
+        total, kept, radius = score(dict(spec, orientation=o, rotate_z=rz, scale=s, depth=None))
         key = (round(total, 6), -kept, (o, rz) != current)
         if best is None or key < best[0]:
-            best = (key, {"orientation": o, "rotate_z": rz, "scale": s, "depth": None, "overflow": total})
+            best = (key, {"orientation": o, "rotate_z": rz, "scale": s, "depth": None, "overflow": total,
+                          "radius": radius})
     return best[1]
+
+
+def fitting_diameter(radius, step=0.1):
+    """Diamètre de brut rond à proposer pour une pièce de rayon ``radius`` (mm) autour de l'axe : ``2 * radius``
+    arrondi au ``step`` supérieur, donc accepté par l'import et par le contrôle 4 axes (même règle, 1e-6 mm)
+    [N6 H2, C067]."""
+    import math
+
+    return math.ceil(2.0 * radius / step - 1e-9) * step
 
 
 def fit_size(box, points, spec, stock, cyl=None, discard=False, rel=1e-6, facets=None):

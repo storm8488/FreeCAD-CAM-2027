@@ -2697,14 +2697,17 @@ def estimate_plan(project, kind, params, tool):
     return reduce_s + units * per_angle / workers, units
 
 
-PART_OUT_OF_STOCK = "{op}: the part (radius {r:.2f} mm) is larger than the round stock ({s:.2f} mm)"
+PART_OUT_OF_STOCK = "{op}: the part (radius {r:.2f} mm) is larger than the round stock (Ø{sd:.2f} mm, radius {s:.2f} mm); a round stock of at least Ø{d:.1f} mm fits"
 
 
 def _check_part_in_stock(r_part, radius, op_label):
     """Même règle que l'import (``modelplace.radial_overflow``, 1e-6 mm) sur les sommets de la vraie pièce
     (``RotaryModel.r_part``) ; le message nomme l'opération calculée (ébauche, finition, reprise) [N6 FZ7]."""
     if r_part > radius + 1e-6:
-        raise UserError(PART_OUT_OF_STOCK, op=op_label, r=r_part, s=radius)
+        from .modelplace import fitting_diameter
+
+        raise UserError(PART_OUT_OF_STOCK, op=op_label, r=r_part, s=radius, sd=2.0 * radius,
+                        d=fitting_diameter(r_part))  # [N6 H2] diamètre qui tient, même arrondi que l'import
 
 
 def _post_precision(machine):
