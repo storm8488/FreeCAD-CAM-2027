@@ -111,9 +111,17 @@ class Project(object):
             raise UserError("project written by a newer version (data_version {version})", version=info.DataVersion)
         proj = cls(doc, info)
         proj.install_patches()
+        proj.light_surfaces()  # [F8] rouvert : faces des surfaces de gros maillages (non enregistrées) reconstruites
         proj.light_surface_clones()  # [C1] rouvert : forme des clones de surface (non enregistrée) remise
         indexing.light_rotated(doc, proj.machine)  # copies tournées des index (non enregistrées) remises
         return proj
+
+    def light_surfaces(self):
+        """[F8] Surfaces de gros maillages dont les faces ne sont pas enregistrées : reconstruites si elles manquent
+        (``importers.restore_light_surface``)."""
+        for o in self.doc.Objects:
+            if importers.is_mesh_surface(o):
+                importers.restore_light_surface(o)
 
     def light_surface_clones(self):
         """Clones de surfaces de maillage de tous les jobs (face B d'un projet double face comprise) : forme non

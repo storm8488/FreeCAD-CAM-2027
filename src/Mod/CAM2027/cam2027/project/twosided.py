@@ -141,6 +141,8 @@ def _flipped_copy(doc, source, axis, center):
             copy.addProperty("App::PropertyBool", importers.MESH_SURFACE_PROPERTY, "CAM2027",
                              "3D surface from a mesh: not a solid")
         setattr(copy, importers.MESH_SURFACE_PROPERTY, True)
+        if importers.is_light_surface(source):  # [F8] mêmes faces : pas enregistrées une deuxième fois
+            importers.make_light_surface(copy, source=source)
         _mesh_flip(doc, source, axis, center)
     return copy
 
