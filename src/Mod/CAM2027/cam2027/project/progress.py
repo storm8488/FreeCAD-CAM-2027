@@ -9,8 +9,16 @@ main à l'interface (``operations.keep_gui_alive`` le fait).
 
 Temps restant : durée totale = (1 - f) x estimation + f x durée mesurée (temps passé / f), ``f`` la part faite ;
 l'estimation d'avant le lancement compte seule au début, la vitesse mesurée seule à la fin.
+
+Part affichée (``shown``, N6 FZ8, constats C041/C044) : le calcul a plusieurs étapes (passes radiales,
+subdivisions, passe inclinée) dont le travail dépasse parfois le plan ; ``done / total`` reculait alors (82 % ->
+73 %, 99 % -> 79 %). La part affichée part de sa valeur au moment où le travail grandit et va jusqu'à 1 sur le
+travail restant : elle ne recule jamais, et n'atteint 100 % qu'à ``finish``. ``phase(nom)`` nomme l'étape en cours
+dans le texte ; ``phase(nom, busy=True)`` : étape sans unités (maillage allégé, carte de la matière restante),
+affichée avec son temps écoulé au lieu d'un « 0 % » figé (C038, C043).
 """
 
+import math
 import time
 
 _clock = time.monotonic
@@ -21,8 +29,17 @@ _LISTENERS = []
 def begin(label, total, estimate=None):
     """Nouveau calcul ``label`` de ``total`` unités, ``estimate`` secondes prévues (None : inconnue)."""
     _STATE.clear()
-    _STATE.update(label=label, done=0, total=max(0, int(total)), estimate=estimate, t0=_clock())
+    _STATE.update(label=label, done=0, total=max(0, int(total)), estimate=estimate, t0=_clock(), f0=0.0, d0=0,
+                  phase=None, busy=False, finished=False)
+    _STATE["phase_t0"] = _STATE["t0"]
     _notify()
+
+
+def phase(name, busy=False):
+    """Étape ``name`` (texte anglais, traduit à l'affichage) ; ``busy`` : sans unités, temps écoulé affiché."""
+    if _STATE:
+        _STATE.update(phase=name, busy=bool(busy), phase_t0=_clock())
+        _notify()
 
 
 def active():
@@ -36,8 +53,11 @@ def advance(done):
     done = max(int(done), _STATE["done"])
     if done == _STATE["done"]:
         return
+    if done > _STATE["total"]:
+        _rebase()
+        _STATE["total"] = done
     _STATE["done"] = done
-    _STATE["total"] = max(_STATE["total"], done)
+    _STATE["busy"] = False
     _notify()
 
 
@@ -50,6 +70,7 @@ def step(n=1):
 def add_work(n):
     """``n`` unités de plus à faire que prévu."""
     if _STATE and n > 0:
+        _rebase()
         _STATE["total"] += int(n)
         _notify()
 
@@ -66,6 +87,23 @@ def finish():
     """Tout le travail fait (100 %), avant ``end``."""
     if _STATE:
         advance(max(_STATE["done"], _STATE["total"]))
+        _STATE["finished"] = True
+        _notify()
+
+
+def _shown():
+    """Part affichée : de ``f0`` (au dernier agrandissement du travail, ``d0`` unités faites) à 1 sur le reste ;
+    au plus 99 % avant ``finish``."""
+    f0, d0, done, total = _STATE["f0"], _STATE["d0"], _STATE["done"], _STATE["total"]
+    if _STATE["finished"]:
+        return 1.0
+    f = f0 + (1.0 - f0) * (done - d0) / float(total - d0) if total > d0 else f0
+    return min(f, 0.99)
+
+
+def _rebase():
+    """Avant que le travail grandisse : la part affichée repart d'ici."""
+    _STATE["f0"], _STATE["d0"] = _shown(), _STATE["done"]
 
 
 def end():
@@ -91,7 +129,8 @@ def current():
     else:
         remaining = None
     return {"label": _STATE["label"], "done": done, "total": total, "fraction": f, "elapsed": elapsed,
-            "remaining": remaining, "estimate": est}
+            "remaining": remaining, "estimate": est, "shown": _shown(), "phase": _STATE["phase"],
+            "busy": _STATE["busy"], "phase_elapsed": max(0.0, _clock() - _STATE["phase_t0"])}
 
 
 def text(state=None):
@@ -101,10 +140,15 @@ def text(state=None):
     state = state if state is not None else current()
     if not state:
         return ""
-    pct = int(round(100.0 * state["fraction"]))
+    name = state.get("phase")
+    if state.get("busy") and name:
+        return tr("{phase}... ({t} so far)", phase=tr(name), t=duration(state.get("phase_elapsed", 0.0)))
+    pct = int(math.floor(100.0 * state.get("shown", state["fraction"]) + 1e-9))
     if state["remaining"] is None:
-        return tr("{p} % done", p=pct)
-    return tr("{p} % done, about {t} left", p=pct, t=duration(state["remaining"]))
+        out = tr("{p} % done", p=pct)
+    else:
+        out = tr("{p} % done, about {t} left", p=pct, t=duration(state["remaining"]))
+    return tr("{phase}: {rest}", phase=tr(name), rest=out) if name else out
 
 
 def duration(seconds):

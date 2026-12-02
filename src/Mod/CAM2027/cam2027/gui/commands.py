@@ -93,6 +93,15 @@ class busy(object):
         self.progress_timer = QtCore.QTimer()
         self.progress_timer.timeout.connect(self.show_progress)
         self.progress_timer.start(500)
+        # étape nouvelle (maillage allégé, carte de la matière restante : longues, sans rendre la main) : texte
+        # affiché tout de suite, repeint sans traiter les événements [N6 FZ8 C038]
+        self.phase_seen = None
+        try:
+            from ..project import progress
+
+            progress.add_listener(self.on_phase)
+        except ImportError:
+            pass
         QtWidgets.QApplication.processEvents()
         return self
 
@@ -113,6 +122,22 @@ class busy(object):
         except Exception:
             pass
 
+    def on_phase(self, state):
+        """Écouteur de l'avancement : à chaque nouvelle étape, texte de la fenêtre et de la barre d'état repeints
+        (fil de l'interface seulement ; ``repaint`` ne traite aucun événement, pas de calcul relancé dedans)."""
+        import threading
+
+        key = (state or {}).get("phase"), (state or {}).get("busy")
+        if not state or key == self.phase_seen or threading.current_thread() is not threading.main_thread():
+            return
+        self.phase_seen = key
+        self.show_progress()
+        try:
+            self.dialog.repaint()
+            FreeCADGui.getMainWindow().statusBar().repaint()
+        except Exception:
+            pass
+
     def stop(self):
         self.stopped = True
         opsmod.GuiTicker.stop()
@@ -127,6 +152,12 @@ class busy(object):
     def __exit__(self, exc_type, *_exc):
         if getattr(self, "progress_timer", None) is not None:
             self.progress_timer.stop()
+            try:
+                from ..project import progress
+
+                progress.remove_listener(self.on_phase)
+            except ImportError:
+                pass
         if self.ticker is not None:
             self.ticker.__exit__()
         if self.dialog is not None:
