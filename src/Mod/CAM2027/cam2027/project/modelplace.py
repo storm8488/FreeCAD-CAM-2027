@@ -278,6 +278,60 @@ SHAPE_EXTENSIONS = (".step", ".stp", ".iges", ".igs", ".brep", ".brp")
 MODEL_EXTENSIONS = SHAPE_EXTENSIONS + MESH_EXTENSIONS
 
 
+def mesh_arrays(mesh):
+    """[N6 FZ1] ``(sommets (n, 3) float, triangles (m, 3) int64)`` de ``mesh``, identiques à ``mesh.Topology``
+    (placement compris), sans ses listes Python : ``Topology`` puis numpy prenait 0,75 s pour la carpe koï
+    (1,15 M triangles), dont un appel C++ de 0,34 s, interface figée. Ici le PLY binaire écrit par FreeCAD
+    (sommets float32 : ceux du maillage) est relu par numpy (~0,2 s en tout). En-tête inattendu : ``Topology``."""
+    import os
+    import tempfile
+
+    import numpy
+
+    def topology():  # lent mais exact
+        points, facets = mesh.Topology
+        return (numpy.array([(p.x, p.y, p.z) for p in points], dtype=float).reshape(-1, 3),
+                numpy.array(facets, dtype=numpy.int64).reshape(-1, 3))
+
+    if not hasattr(mesh, "write"):  # objet qui n'a que ``Topology``
+        return topology()
+    if not mesh.CountFacets:
+        return numpy.zeros((0, 3)), numpy.zeros((0, 3), dtype=numpy.int64)
+    if not mesh.Placement.isIdentity():  # le PLY porterait le placement en float32 : sommets du noyau, puis placés
+        local = mesh.copy()
+        local.Placement = FreeCAD.Placement()
+        pts, fac = mesh_arrays(local)
+        a = mesh.Placement.toMatrix().A
+        x, y, z = pts[:, 0], pts[:, 1], pts[:, 2]
+        return numpy.stack([x * a[4 * r] + y * a[4 * r + 1] + z * a[4 * r + 2] + a[4 * r + 3] for r in range(3)],
+                           axis=1), fac
+    fd, path = tempfile.mkstemp(suffix=".ply", prefix="cam2027-mesh-")
+    os.close(fd)
+    try:
+        mesh.write(path)
+        with open(path, "rb") as fp:
+            data = fp.read()
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    end = data.find(b"end_header\n")
+    header = data[:end].decode("ascii", "replace").split("\n") if end >= 0 else []
+    expected = ["ply", "format binary_little_endian 1.0", "element vertex %d" % mesh.CountPoints,
+                "property float32 x", "property float32 y", "property float32 z",
+                "element face %d" % mesh.CountFacets, "property list uchar int vertex_index"]
+    if [h for h in header if h and not h.startswith("comment")] == expected:
+        start = end + len(b"end_header\n")
+        nv, nf = mesh.CountPoints, mesh.CountFacets
+        pts = numpy.frombuffer(data, dtype="<f4", count=3 * nv, offset=start).reshape(-1, 3).astype(float)
+        face = numpy.dtype([("n", "u1"), ("i", "<i4", (3,))])
+        rec = numpy.frombuffer(data, dtype=face, count=nf, offset=start + 12 * nv)
+        if (rec["n"] == 3).all():
+            return pts, rec["i"].astype(numpy.int64)
+    return topology()  # format du PLY changé (autre version de FreeCAD)
+
+
 def is_model_file(path):
     import os
 
@@ -602,12 +656,11 @@ def overflow_mesh_round(mesh, cyl, tol=1e-6, levels=6, cap=200000):
     import Mesh
     import numpy
 
-    points, facets = mesh.Topology
     out = Mesh.Mesh()
-    if not facets:
+    if not mesh.CountFacets:
         return out
-    pts = numpy.array([(v.x, v.y, v.z) for v in points], dtype=float)
-    tris = pts[numpy.array(facets, dtype=int)]  # (n, 3, 3)
+    pts, facets = mesh_arrays(mesh)  # [N6 FZ1] pas de ``Topology`` (0,34 s d'interface figée, carpe koï)
+    tris = pts[facets]  # (n, 3, 3)
 
     def where(p):
         dist, along = _radial(p.reshape(-1, 3), cyl)
