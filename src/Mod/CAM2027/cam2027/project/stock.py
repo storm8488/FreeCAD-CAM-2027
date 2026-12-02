@@ -96,7 +96,9 @@ def set_stock(job, spec):
             doc.removeObject(old.Name)
         stock.Label = tr("Stock")  # « Brut » : le nom interne (Name) ne change pas
         if stock.ViewObject:
-            stock.ViewObject.Transparency = 80
+            from .jobsetup import style_stock_view
+
+            style_stock_view(stock.ViewObject)  # arêtes discrètes + semi-transparent (C111)
         doc.recompute()
         return stock
     finally:
