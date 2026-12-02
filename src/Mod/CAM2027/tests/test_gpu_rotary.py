@@ -406,6 +406,24 @@ class TestGpuFallback(unittest.TestCase):
             self.assertIsNone(runner.rotary_heights(self.model, _jobs(), ocl_module().ConeCutter(6.0, 0.5, 50.0)))
             self.assertEqual(runner.status(), (False, "not started"))  # ni processus lancé, ni GPU coupé
 
+    def test_time_given_to_the_gui_is_not_a_stall(self):
+        """Un calcul relancé par l'interface pendant l'attente (``tick``) peut durer : ce temps ne compte pas dans le
+        délai de blocage du processus GPU (sinon le GPU serait coupé à tort au retour)."""
+        import queue
+
+        from cam2027.gpu import runner
+
+        q = queue.Queue()
+
+        def tick():
+            if q.empty():
+                time.sleep(0.4)  # calcul imbriqué plus long que le délai
+                q.put("D done")
+
+        self.assertEqual(runner._next(q, 0.2, tick), "D done")
+        with self.assertRaises(RuntimeError):  # sans réponse ni interface : délai dépassé
+            runner._next(queue.Queue(), 0.2)
+
     def _falls_back(self, **env):
         """Le calcul par ``rotary._heights`` donne les hauteurs du CPU, le GPU est coupé avec une raison."""
         import numpy as np
@@ -498,6 +516,51 @@ class TestGpuMatchesCpu(unittest.TestCase):
 
     def test_ball(self):
         self._compare(None)
+
+    def test_nested_call_during_the_wait(self):
+        """Dans Fraiz, l'attente du GPU garde l'interface vivante et le recalcul automatique peut y relancer un calcul
+        de hauteurs : chacun doit recevoir ses propres hauteurs (avant : le second prenait la réponse du premier,
+        tailles décalées, IndexError dans ``_refine``)."""
+        import numpy as np
+
+        from cam2027.gpu import runner
+
+        jobs = _jobs()
+        inner_jobs = [(j[0] + 0.3, j[1][::2], j[2]) for j in jobs[:5]]
+        cpu = [self.model.heights(j[0], j[1], self.cutter, 3.5, j[2]) for j in jobs]
+        cpu_in = [self.model.heights(j[0], j[1], self.cutter, 3.5, j[2]) for j in inner_jobs]
+        inner, started, armed, at_start = [], [], [], []
+        real = runner._keep_alive
+
+        def keep_alive(gui):
+            if not armed:  # démarrage du processus GPU : un calcul relancé ici passe sur le CPU
+                if not at_start:
+                    at_start.append(runner.rotary_heights(self.model, inner_jobs, self.cutter))
+                return
+            if not started:  # une fois, pendant l'attente de la requête (pas dans celle du calcul imbriqué)
+                started.append(1)
+                inner.append(runner.rotary_heights(self.model, inner_jobs, self.cutter))
+
+        runner._keep_alive = keep_alive
+        try:
+            with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0"):
+                runner.reset()
+                runner.rotary_heights(self.model, jobs[:1], self.cutter)  # processus GPU démarré, pièce envoyée
+                self.assertEqual(at_start, [None])
+                self.assertTrue(runner.status()[0], runner.status())
+                armed.append(1)
+                outer = runner.rotary_heights(self.model, jobs, self.cutter)
+                self.assertIsNotNone(outer, runner.status())
+                self.assertTrue(inner and inner[0] is not None, runner.status())
+        finally:
+            runner._keep_alive = real
+        for ref, got in ((cpu, outer), (cpu_in, inner[0])):
+            self.assertEqual([len(a) for a in ref], [len(b) for b in got])
+            for a, b in zip(ref, got):
+                np.testing.assert_array_equal(np.isnan(a), np.isnan(b))
+                ok = np.isfinite(a)
+                if ok.any():
+                    self.assertLessEqual(float(np.abs(a[ok] - b[ok]).max()), TOL)
 
     def test_ball_with_bodies(self):
         self._compare([(4.0, 6.0), (8.0, 30.0), (20.0, 500.0)])

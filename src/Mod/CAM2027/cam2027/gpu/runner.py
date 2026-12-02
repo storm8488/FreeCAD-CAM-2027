@@ -33,7 +33,11 @@ PREF_KEY = "UseGpu"
 #: ``code`` de l'échec : no_site, no_gpu, failed
 _DETECT = {"state": "idle", "site": None, "name": "", "code": "", "text": "", "thread": None}
 
-_STATE = {"proc": None, "lines": None, "device": None, "disabled": None, "tmp": None, "models": {}}
+#: ``sent`` / ``recv`` / ``answers`` : requêtes numérotées au processus GPU, qui répond dans l'ordre ; un calcul
+#: lancé pendant l'attente d'un autre (interface rafraîchie, recalcul automatique) attend son tour sans prendre
+#: la réponse du premier. ``files`` : numéro des fichiers d'échange (jamais réutilisé).
+_STATE = {"proc": None, "lines": None, "device": None, "disabled": None, "tmp": None, "models": {},
+          "sent": 0, "recv": 0, "answers": {}, "files": 0}
 
 
 def _log(text):
@@ -285,15 +289,20 @@ def _stop():
                 pass
 
 
-def _next(q, stall, tick=None):
-    """Ligne suivante du processus GPU ; ``RuntimeError`` si rien pendant ``stall`` secondes ou s'il est mort."""
+def _next(q, stall, tick=None, done=None):
+    """Ligne suivante du processus GPU ; ``RuntimeError`` si rien pendant ``stall`` secondes ou s'il est mort.
+    ``done()`` vrai après ``tick`` (réponse déjà lue par un calcul imbriqué) : None."""
     end = time.monotonic() + stall
     while True:
         try:
             line = q.get(timeout=0.05)
         except queue.Empty:
             if tick is not None:
+                t = time.monotonic()
                 tick()
+                end += time.monotonic() - t  # temps rendu à l'interface (calcul imbriqué compris) : pas une attente
+                if done is not None and done():
+                    return None
             if time.monotonic() > end:
                 raise RuntimeError("no answer from the GPU process for %.0f s (driver hang?)" % stall)
             continue
@@ -327,7 +336,12 @@ def _ensure(tick=None):
     threading.Thread(target=_reader, args=(p.stdout, q), daemon=True).start()
     _STATE["proc"], _STATE["lines"] = p, q
     _STATE["models"] = {}
-    line = _next(q, _stall_s(), tick)
+    _STATE["sent"], _STATE["recv"], _STATE["answers"] = 0, 0, {}
+    _STATE["starting"] = True  # un calcul relancé pendant ce démarrage (tick) passe sur le CPU
+    try:
+        line = _next(q, _stall_s(), tick)
+    finally:
+        _STATE["starting"] = False
     if not line.startswith("R "):
         raise RuntimeError(line[2:] if line.startswith("E ") else line)
     _STATE["device"] = line[2:]
@@ -352,16 +366,28 @@ def _model_path(model):
     hit = _STATE["models"].get(key)
     if hit is not None and hit[0] is model:
         return hit[1]
-    path = os.path.join(_tmp(), "model%d.npy.npz" % len(os.listdir(_tmp())))
+    _STATE["files"] += 1
+    path = os.path.join(_tmp(), "model%d.npy.npz" % _STATE["files"])
     np.savez(path, v=model.v, f=model.f, y=model.y, z=model.z, r_all=np.array(model._r_all()))
     _STATE["models"] = {key: (model, path)}
     return path
+
+
+def _keep_alive(gui):
+    """Interface vivante pendant l'attente du GPU (Fraiz) : elle peut y relancer un calcul (recalcul automatique)."""
+    if gui:
+        from ..project.operations import keep_gui_alive
+
+        keep_gui_alive()
 
 
 def rotary_heights(model, jobs, cutter, bodies=None):
     """Hauteurs ``model.heights(theta, xs, cutter, reach, dy, bodies)`` de chaque job par la carte graphique ;
     None : calcul CPU (GPU indisponible ou en échec, coupé pour la session)."""
     if not wanted(model, jobs, cutter):
+        return None
+    if _STATE.get("starting"):  # relancé par l'interface pendant le démarrage du processus GPU (moins d'une seconde)
+        _log("nested call while the GPU process starts: computing on the processor")
         return None
     import numpy as np
 
@@ -376,16 +402,14 @@ def rotary_heights(model, jobs, cutter, bodies=None):
         pass
 
     def tick():
-        if gui:
-            from ..project.operations import keep_gui_alive
-
-            keep_gui_alive()
+        _keep_alive(gui)
 
     t0 = time.time()
     try:
         _ensure(tick)
-        q = _STATE["lines"]
-        task = os.path.join(_tmp(), "task.npz")
+        q, proc = _STATE["lines"], _STATE["proc"]
+        _STATE["files"] += 1
+        task = os.path.join(_tmp(), "task%d.npz" % _STATE["files"])
         xs = [np.asarray(j[1], dtype=float) for j in jobs]
         kind, radius, params = cutter_shape(cutter)
         np.savez(task, model=np.array(_model_path(model)), R=np.array(radius), kind=np.array(kind),
@@ -395,21 +419,36 @@ def rotary_heights(model, jobs, cutter, bodies=None):
                  dys=np.array([j[2] if len(j) > 2 else 0.0 for j in jobs], dtype=float),
                  sizes=np.array([len(x) for x in xs], dtype=np.int64),
                  xs=np.concatenate(xs) if xs else np.zeros(0))
-        _STATE["proc"].stdin.write(task + "\n")
-        _STATE["proc"].stdin.flush()
+        proc.stdin.write(task + "\n")
+        proc.stdin.flush()
+        ticket = _STATE["sent"]
+        _STATE["sent"] += 1
         base = progress.current()["done"] if progress.active() else 0
         progress.ensure_work(len(jobs))
-        while True:
-            line = _next(q, _stall_s(), tick)
-            if line.startswith("P "):
-                done, total = (int(v) for v in line.split()[1:3])
-                if total:
-                    progress.advance(base + int(len(jobs) * done / total))
+        answers = _STATE["answers"]
+        while ticket not in answers:
+            if _STATE["proc"] is not proc:  # arrêté par un calcul imbriqué (échec, arrêt) pendant l'attente
+                raise RuntimeError("the GPU process was stopped during another computation")
+            line = _next(q, _stall_s(), tick, lambda: ticket in answers or _STATE["proc"] is not proc)
+            if line is None:  # réponse lue par un calcul imbriqué, ou processus arrêté par lui : vu en haut
                 continue
-            if line.startswith("D "):
-                z = np.load(line[2:])
-                break
+            if line.startswith("P "):
+                if _STATE["recv"] == ticket:  # avancement de la requête en cours de calcul : la nôtre
+                    done, total = (int(v) for v in line.split()[1:3])
+                    if total:
+                        progress.advance(base + int(len(jobs) * done / total))
+                continue
+            answers[_STATE["recv"]] = line  # réponse de la plus ancienne requête : la nôtre ou une autre en attente
+            _STATE["recv"] += 1
+        line = answers.pop(ticket)
+        if not line.startswith("D "):
             raise RuntimeError(line[2:] if line.startswith("E ") else line)
+        z = np.load(line[2:])
+        for f in (task, line[2:]):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
         progress.advance(base + len(jobs))
         sizes = np.array([len(x) for x in xs], dtype=np.int64)
         out = np.split(z, np.cumsum(sizes)[:-1])
