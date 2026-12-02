@@ -1072,6 +1072,24 @@ def _tessellation(shape, deflection):
     return pts, tri
 
 
+_FACE_COUNT_MEMO = {}
+
+
+def _face_count(doc, obj, shape):
+    """[N6 FZ3] ``shape.countElement("Face")`` gardé pour la même forme (``isSame``, forme gardée comme
+    ``wrap.shape_bound_box``) : 0,3-0,5 s d'interface figée par appel pour la carpe koï (1,15 M faces), deux fois
+    par calcul 4 axes (pièce et empreinte)."""
+    key = (getattr(doc, "Uid", doc.Name), obj.Name)
+    held = _FACE_COUNT_MEMO.get(key)
+    if held is not None and held[0].isSame(shape):
+        return held[1]
+    n = shape.countElement("Face")
+    if len(_FACE_COUNT_MEMO) >= 64:
+        _FACE_COUNT_MEMO.clear()
+    _FACE_COUNT_MEMO[key] = (shape, n)
+    return n
+
+
 def _mesh_source(shape):
     """Triangles ``(points, triangles)`` du maillage d'origine quand ``shape`` est une surface 3D issue d'un maillage
     (``importers.mesh_to_surface`` : une face plane par facette), ou la forme d'un clone ou d'une copie retournée de
@@ -1101,7 +1119,7 @@ def _mesh_source(shape):
                 from .modelplace import mesh_arrays
 
                 pts, tri = mesh_arrays(mesh.Mesh)
-                if not len(tri) or len(tri) != shape.countElement("Face"):
+                if not len(tri) or len(tri) != _face_count(doc, obj, shape):
                     return None
                 m = shape.Placement.multiply(src.Placement.inverse()).toMatrix()
                 R = np.array([[m.A11, m.A12, m.A13], [m.A21, m.A22, m.A23], [m.A31, m.A32, m.A33]])

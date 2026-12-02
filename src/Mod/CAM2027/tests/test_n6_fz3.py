@@ -108,6 +108,11 @@ class TestMeshSourceArrays(unittest.TestCase):
         pts, tri = got
         self.assertTrue(np.array_equal(tri, ref_tri))
         self.assertLess(np.abs(pts - ref_pts).max(), 1e-12)
+        # nombre de faces gardé pour la même forme (0,3-0,5 s par appel pour la carpe)
+        held = sim._FACE_COUNT_MEMO[(proj.doc.Uid, surf.Name)]
+        self.assertEqual(held[1], surf.Shape.countElement("Face"))
+        self.assertIsNotNone(sim._mesh_source(surf.Shape))
+        self.assertIs(sim._FACE_COUNT_MEMO[(proj.doc.Uid, surf.Name)], held)
 
 
 if __name__ == "__main__":
