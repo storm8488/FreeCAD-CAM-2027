@@ -1356,6 +1356,9 @@ def ensure_project_panel():
 
     autorecompute.install()
     recovery.install_fast_save()  # Enregistrer / Enregistrer sous rapides (C023)
+    from . import rawpath
+
+    rawpath.install()  # parcours brut 4 axes remasqué à la réouverture (C062)
     if _undo_observer is None:
         _undo_observer = _UndoObserver()
         FreeCAD.addDocumentObserver(_undo_observer)
