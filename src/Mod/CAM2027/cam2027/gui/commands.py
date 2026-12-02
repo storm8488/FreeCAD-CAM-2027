@@ -1055,6 +1055,16 @@ class MaterialCheck(_Base):
         shell.inspector().show_page(VerificationPage(rep, material_report_text(rep)))
 
 
+def smooth_mesh_view(vo):
+    """Affichage lissé (normales par sommet, mode « Shaded ») du brut simulé : les facettes de la grille ne se
+    voient plus comme des marches (C113). Sans effet si le mode n'existe pas."""
+    try:
+        if "Shaded" in vo.listDisplayModes():
+            vo.DisplayMode = "Shaded"
+    except Exception:
+        pass
+
+
 def show_material_result(proj, rep):
     """Brut simulé (gris) et entailles (rouge) dans la vue 3D ; objets hors job, remplacés à chaque contrôle."""
     import Mesh  # noqa: F401
@@ -1079,6 +1089,7 @@ def show_material_result(proj, rep):
         if FreeCAD.GuiUp and obj.ViewObject is not None:
             obj.ViewObject.ShapeColor = colour
             obj.ViewObject.Visibility = mesh.CountFacets > 0
+            smooth_mesh_view(obj.ViewObject)
         objs.append(obj)
     import Part
 

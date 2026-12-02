@@ -1997,7 +1997,7 @@ def generate(project, op):
     avant le calcul, fermé à la fin."""
     rec = project.registry.get(op.Name) or {}
     started = False
-    if rec.get("kind") in EST_CALLS and not progress.active():
+    if rec.get("kind") in EST_CALLS and not progress.active() and not memo_hit(project, op):
         plan = None
         try:
             plan = estimate_plan(project, rec["kind"], rec.get("params"), project.library.tool(rec["tool_id"]))
@@ -2052,6 +2052,9 @@ def batch_progress(project, ops):
                 rec = reg.get(op.Name) or {}
                 if rec.get("kind") not in EST_CALLS:
                     continue
+                if memo_hit(project, op):  # déjà en mémoire : rendue tout de suite, ni travail ni durée (C112)
+                    plans[op.Name] = 0
+                    continue
                 try:
                     plan = estimate_plan(project, rec["kind"], rec.get("params"), project.library.tool(rec["tool_id"]))
                 except Exception:  # estimation impossible : chaque opération garde son propre avancement
@@ -2059,7 +2062,7 @@ def batch_progress(project, ops):
                     break
                 plans[op.Name] = plan[1]
                 secs += plan[0]
-        if not plans or len(plans) < 2:
+        if not plans or len(plans) < 2 or not sum(plans.values()):
             yield _Batch()
             return
         progress.begin("", sum(plans.values()), secs)
@@ -2309,9 +2312,9 @@ def _rough_problem(project, op, p):
     return None
 
 
-def _compute4(project, op, rec, center, radius, zones):
-    """Parcours 4 axes (mémoire des calculs) : ``(moves, info, memo trouvé, brut laissé ou None)``. Contrôles
-    (mandrin, contre-pointe, corps contre la matière restante) faits avant toute mise en mémoire."""
+def _key4(project, op, rec, center, radius, zones):
+    """Clé de la mémoire des calculs d'une opération 4 axes et ce qui sert à la calculer, sans rien calculer :
+    ``(clé ou None, p, tool, flute, shapes, spec, tool_r, bodies, start_key, stock_x)``."""
     kind = rec["kind"]
     p = dict(defaults(kind), **rec["params"])
     p["stepover_mode"] = rec["params"].get("stepover_mode", "manual")
@@ -2324,7 +2327,7 @@ def _compute4(project, op, rec, center, radius, zones):
     spec, tool_r = cutter_spec(tool)
     asm, _tool, holder = project.library.resolve_assembly(rec["assembly_id"])
     bodies = tool_bodies(tool, asm, holder)
-    start, start_key = None, None
+    start_key = None
     if kind == "rotary4_rest":
         prior = _previous_ops(project, op)
         if not prior:
@@ -2332,13 +2335,45 @@ def _compute4(project, op, rec, center, radius, zones):
         start_key = ("rest", _paths_digest(prior))  # mémoire : mêmes parcours d'avant, même matière laissée
     if kind == "rotary4_finish" and p.get("from_rough"):
         rough, rrec = _rough_of(project, op, p)
-        _m, _i, _h, start = _compute4(project, rough, rrec, center, radius, zones)
         rasm, rtool, rholder = project.library.resolve_assembly(rrec["assembly_id"])
         start_key = (rough.Name, json_key(rrec["params"]), rrec["tool_id"], rrec["assembly_id"],
                      tool_bodies(rtool, rasm, rholder), cutter_spec(rtool)[0], rtool.geometry.flute_length)
     stock_x = wrapmod.stock_x_range(project.job)
     key = _memo_key(project, op, shapes, center, radius, spec,
                     dict(p, _kind=kind, _bodies=bodies, _zones=zones, _start=start_key, _stock_x=stock_x, _flute=flute))
+    return key, p, tool, flute, shapes, spec, tool_r, bodies, start_key, stock_x
+
+
+def memo_hit(project, op):
+    """Vrai si le calcul 4 axes de ``op`` est déjà dans la mémoire des calculs (même clé que ``_compute4``) : il
+    sera rendu tout de suite, sans durée à estimer. Sans rien calculer ; faux au moindre doute (estimation
+    complète). Une reprise dont les parcours précédents changent en route peut manquer la mémoire malgré tout."""
+    from .indexing import check_machine
+
+    try:
+        rec = project.registry[op.Name]
+        if rec.get("kind") not in ("rotary4_rough", "rotary4_finish", "rotary4_rest"):
+            return False
+        cy, cz, _sign = check_machine(project.machine)
+        radius = wrapmod.radius_of_stock(project.job)
+        zones, _notes = keepout_zones(project.machine, wrapmod.stock_x_range(project.job), radius)
+        key = _key4(project, op, rec, (cy, cz), radius, zones)[0]
+    except Exception:
+        return False
+    return key is not None and key in _MEMO
+
+
+def _compute4(project, op, rec, center, radius, zones):
+    """Parcours 4 axes (mémoire des calculs) : ``(moves, info, memo trouvé, brut laissé ou None)``. Contrôles
+    (mandrin, contre-pointe, corps contre la matière restante) faits avant toute mise en mémoire."""
+    kind = rec["kind"]
+    key, p, tool, flute, shapes, spec, tool_r, bodies, start_key, stock_x = _key4(project, op, rec, center, radius,
+                                                                                  zones)
+    safe = p["safe_margin"]
+    start = None
+    if kind == "rotary4_finish" and p.get("from_rough"):
+        rough, rrec = _rough_of(project, op, p)
+        _m, _i, _h, start = _compute4(project, rough, rrec, center, radius, zones)
     hit = _MEMO.get(key) if key is not None else None
     if hit is not None:
         return list(hit[1]), dict(hit[2]), hit, hit[3]
