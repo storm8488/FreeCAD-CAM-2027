@@ -146,6 +146,11 @@ class Page(QtWidgets.QWidget):
                     isinstance(w, (QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox, QtWidgets.QLineEdit,
                                    QtWidgets.QAbstractButton, QtWidgets.QAbstractItemView, QtWidgets.QPlainTextEdit)) and \
                     not isinstance(w.parent(), (QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox)):
+                # boutons radio d'un groupe : le focus va au bouton coché, comme la touche Tab (C127 : le cadre de
+                # focus sur « Simple face » se lisait comme le choix, « Rotatif (axe A) » étant coché)
+                group = w.group() if isinstance(w, QtWidgets.QRadioButton) and not w.isChecked() else None
+                if group is not None and group.checkedButton() is not None:
+                    return group.checkedButton()
                 return w
         return None
 
