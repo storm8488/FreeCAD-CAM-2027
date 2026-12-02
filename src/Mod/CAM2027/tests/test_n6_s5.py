@@ -191,6 +191,30 @@ class TestNoNestedRotaryComputation(unittest.TestCase):
                 self.assertEqual(self.depth["max_generate"], 1, "E7 did not recompute it (%r)" % (runs,))
                 self.assertFalse(rotary.is_stale4(self.proj, self.proj.registry[op.Name]))
 
+    def test_relief_changed_during_the_automatic_recompute_is_recomputed_after(self):
+        """Même cas pendant le recalcul automatique lui-même (E7, vu dans la vraie interface) : sa garde ``running``
+        ignorait le changement ; l'opération restait « à recalculer » sans être refaite."""
+        self.edit()
+        self.observer.timer.stop()
+        heights, edited = parallel_rotary.heights, []
+
+        def edit_mid_run(*args, **kw):
+            out = heights(*args, **kw)
+            if not edited:
+                edited.append(True)
+                self.source.Shape = self.source.Shape.cut(Part.makeBox(1.5, 10., 4., FreeCAD.Vector(0., -5., 5.)))
+                self.proj.doc.recompute()
+            return out
+
+        with unittest.mock.patch.object(parallel_rotary, "heights", edit_mid_run):
+            self.observer.drain()
+        self.assertTrue(edited, "the parallel heights were never computed")
+        self.assertTrue(rotary.is_stale4(self.proj, self.proj.registry[self.op.Name]))
+        self.depth["generate"] = self.depth["max_generate"] = 0
+        self.settle()
+        self.assertEqual(self.depth["max_generate"], 1, "E7 did not recompute the relief changed during its run")
+        self.assertFalse(rotary.is_stale4(self.proj, self.proj.registry[self.op.Name]))
+
     def test_navigator_action_during_a_computation_is_refused_with_a_visible_message(self):
         """Action du navigateur (activer, déplacer, dupliquer, supprimer, puis ``_compute``) livrée pendant un rendu de
         main d'un calcul : refusée AVANT de toucher au projet, message clair dans une fenêtre (avant : ``UserError``
