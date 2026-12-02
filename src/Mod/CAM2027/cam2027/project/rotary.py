@@ -922,6 +922,9 @@ def _pre_mids(pre, level, where, asks):
 #: finition depuis une ébauche : matière laissée au-dessus de l'axe (mm) à partir de laquelle un point sans pièce
 #: sous la fraise est usiné, pointe sur l'axe (C136)
 AIR_LEFT_MIN = 0.1
+#: finition sans ébauche : avertissement des zones où le brut reste (aucune pièce sous la fraise, point sauté)
+AIR_WARNING = ("Zones not machined (no part under the tool, the stock stays there): {zones}; {n} points: run a "
+               "roughing before the finishing")
 
 
 def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, step_down=0.0, leave=0.0,
@@ -1017,6 +1020,7 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
         info["step_down_capped"] = float(flute)
         step_down = float(flute)
     clamped = []  # points de finition bornés à la goujure : (X, angle, matière laissée)
+    air_left = []  # finition sans ébauche : points sans pièce sous la fraise, brut laissé (X, angle, épaisseur)
     floors = []
     if step_down > 0:
         z = 0.0
@@ -1054,6 +1058,12 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
                 if air.any():
                     left = given.at(yr / stock_radius, xr)
                     zz = np.where(air & (left > -stock_radius + AIR_LEFT_MIN), -stock_radius, zz)
+            elif floor is None and len(floors) == 1:
+                # finition depuis le brut entier, sans ébauche : point sans pièce sous la fraise toujours sauté (pas de
+                # plongée sur toute la hauteur), le brut y reste : zone notée pour l'avertissement (C136, décision)
+                air = ~np.isfinite(zz)
+                if air.any():
+                    air_left.append((xr[air], yr[air] / stock_radius, np.full(int(air.sum()), top + stock_radius)))
             if flute:  # jamais plus bas que la goujure sous la matière restante
                 lim = (given.at(yr / stock_radius, xr) if given is not None and floor is None else top) - flute
                 short = np.isfinite(zz) & (zz < lim - 1e-9)
@@ -1109,6 +1119,10 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
         moves.append(("rapid", last[0], last[1], safe_z))
     # profondeur de coupe la plus grande sous la matière restante (surface du brut, niveau précédent)
     info.update(levels=len(floors), r_max=model.r_max, engagement=engaged)
+    if air_left:
+        air = flutelimit.summarize(*(np.concatenate(c) for c in zip(*air_left)), flute=0.0)
+        if air:
+            info["air_left"] = air
     if clamped:
         limit = flutelimit.summarize(*(np.concatenate(c) for c in zip(*clamped)), flute=flute)
         if limit:
@@ -2228,6 +2242,10 @@ def _generate(project, op):
         generated.append(tr_msg(flutelimit.warning(rec["flute_limit"], tool, project.library)))
     else:
         rec.pop("flute_limit", None)
+    air = info.get("air_left") if kind in ("rotary3d", "rotary4_finish") else None
+    if air:  # finition sans ébauche : brut laissé là où la fraise ne trouve pas la pièce (C136, décision)
+        air = flutelimit.mirrored(air) if sign < 0 else air
+        generated.append(tr_msg(Msg(AIR_WARNING, zones=flutelimit.describe(air), n=air["points"])))
     if not moves:
         raise UserError("{op}: no toolpath (nothing to cut)", op=op.Label)
     if kind not in KINDS4:
