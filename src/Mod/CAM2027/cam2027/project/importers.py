@@ -400,25 +400,37 @@ def _surface_from_topology(points, facets, tolerance):
     import numpy
 
     tri = numpy.asarray(facets, dtype=numpy.int64).reshape(-1, 3)
-    parts = []
-    for start in range(0, len(tri), MESH_SURFACE_CHUNK):
-        block = tri[start:start + MESH_SURFACE_CHUNK]
-        used, local = numpy.unique(block, return_inverse=True)
-        shape = Part.Shape()
-        shape.makeShapeFromMesh(([points[i] for i in used.tolist()], [tuple(f) for f in local.reshape(-1, 3).tolist()]),
-                                tolerance, False)
-        parts.append(shape)
+    parts = [_surface_chunk(points, tri[start:start + MESH_SURFACE_CHUNK], tolerance)
+             for start in range(0, len(tri), MESH_SURFACE_CHUNK)]
     # ``Part.Compound`` : sans carte des éléments (``Part.makeCompound`` en construisait une (208 000 entrées
     # pour 60 000 faces), recopiée à chaque affectation de la forme : secondes d'interface figée)
     return Part.Compound(parts)
+
+
+def _surface_chunk(points, block, tolerance):
+    """Faces d'un bloc ``block`` (tableau (n, 3) d'indices dans ``points``) ; aussi appelée par les processus de
+    ``parallel_surface`` (mêmes faces qu'en série)."""
+    import numpy
+    import Part
+
+    used, local = numpy.unique(block, return_inverse=True)
+    shape = Part.Shape()
+    shape.makeShapeFromMesh(([points[i] for i in used.tolist()], [tuple(f) for f in local.reshape(-1, 3).tolist()]),
+                            tolerance, False)
+    return shape
 
 
 def mesh_to_surface(doc, mesh_obj, tolerance=0.05):
     """Faces du maillage dans un ``Part::Feature`` sans couture (14 s pour 215 000 triangles, contre 10 min
     cousu et converti en solide) ; le maillage est masqué. ``TypeError`` sur FreeCAD 1.0 (pas de paramètre
     ``sewShape``)."""
-    points, facets = mesh_obj.Mesh.Topology
-    shape = _surface_from_topology(points, facets, tolerance)
+    from . import parallel_surface
+
+    mesh = mesh_obj.Mesh
+    shape = parallel_surface.surface(mesh, tolerance)  # [F5] gros maillage : blocs construits par des processus
+    if shape is None:
+        points, facets = mesh.Topology
+        shape = _surface_from_topology(points, facets, tolerance)
     obj = doc.addObject("Part::Feature", mesh_obj.Name + "_surface")
     if FreeCAD.GuiUp and obj.ViewObject is not None:
         # affichage : le maillage d'origine (léger) ; la surface, utilisée pour les calculs, reste masquée
