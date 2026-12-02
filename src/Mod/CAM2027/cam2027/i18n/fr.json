@@ -2347,6 +2347,7 @@
   "Preparing the part mesh": "Préparation du maillage de la pièce",
   "Mapping the part around the A axis": "Carte de la pièce autour de l'axe A",
   "Material removal": "Enlèvement de la matière",
+  "Zones not machined (no part under the tool, the stock stays there): {zones}; {n} points: run a roughing before the finishing": "Zones non usinées (aucune pièce sous la fraise, le brut y reste) : {zones} ; {n} points : lancez une ébauche avant la finition",
   "Comparing the stock left with the part": "Comparaison du brut restant avec la pièce",
   "Mapping the stock left by the previous operations": "Carte de la matière laissée par les opérations précédentes",
   "Radial passes": "Passes radiales",

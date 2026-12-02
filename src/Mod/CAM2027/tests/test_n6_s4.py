@@ -147,5 +147,54 @@ class TestFinishFromRoughingInFreeAir(unittest.TestCase):
         self.assertTrue(math.isfinite(finfo["engagement"]))
 
 
+class TestFinishWithoutRoughingWarns(unittest.TestCase):
+    """Décision de l'utilisateur (C136, finition sans ébauche) : les rayons sans pièce sous la fraise restent sautés
+    (pas de plongée sur toute la hauteur dans le brut entier), mais un avertissement clair dit où le brut reste
+    (plage X, plage A, nombre de points) et propose de lancer une ébauche avant la finition."""
+
+    def test_zones_left_reported_by_the_finishing(self):
+        import math
+
+        from cam2027.project import rotary
+        from cam2027.tools.library import starter_library
+        from cam2027.tools.model import ToolDefinition
+
+        lib = starter_library()
+        flat = lib.add_tool(ToolDefinition("flat 0.5", "endmill", dict(diameter=0.5, shank_diameter=0.5,
+                                                                         overall_length=50., flute_length=18.),
+                                           flute_count=2))
+        model = rotary.RotaryModel([_ears()], (0., 0.))
+        spec, r = rotary.cutter_spec(flat)
+        _m, info = rotary.finish_moves(model, 22., rotary.cutter_from_spec(spec), r, 0.5, 0.25, 5., spec=spec,
+                                       tilt=False, stock_x=(-1., 21.), flute=18.)
+        air = info.get("air_left")
+        self.assertTrue(air, "finishing from the whole stock: no record of the zones left")
+        self.assertGreater(air["points"], 100)
+        z = air["zones"][0]
+        self.assertGreater(z["x0"], 9.)  # oreilles seulement : la tête (X 0..10) est sous la fraise partout
+        self.assertLess(z["x1"], 20.5)
+        self.assertTrue(math.isfinite(z["a0"]) and math.isfinite(z["a1"]))
+
+    def test_operation_warning_names_the_zones_and_the_roughing(self):
+        import FreeCAD
+
+        from cam2027.project import rotary
+        from tests.test_n6_post4 import project
+
+        proj, source = project("N6 S4 air")
+        self.addCleanup(proj.close)
+        m = FreeCAD.Matrix()
+        m.scale(0.45, 0.45, 0.45)
+        source.Shape = _ears().transformGeometry(m)  # rayon 9 dans le brut R10, X 0..9
+        proj.doc.recompute()
+        tool = proj.library.search("6 mm ball end mill")[0]
+        op, rec = rotary.add_operation(proj, "rotary4_finish", "Finish", proj.library.assemblies_for_tool(tool.id)[0].id,
+                                       tool.presets[0].id, params={"stepover": 1., "sample": 0.5, "tilt": False})
+        text = [w for w in rec["generated_warnings"] if "roughing before the finishing" in w]
+        self.assertTrue(text, rec["generated_warnings"])
+        self.assertIn("X ", text[0])
+        self.assertIn("A ", text[0])
+
+
 if __name__ == "__main__":
     unittest.main()
