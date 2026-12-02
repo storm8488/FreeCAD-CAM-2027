@@ -262,8 +262,8 @@ class TestGpuCuttersMatchCpu(unittest.TestCase):
     def test_t11_isolated_facet_never_below_cpu(self):
         """Facette seule, peu inclinée, sous le cône : OpenCamLib (``dropCutter``) prend le contact du corps posé sur
         le plan dès qu'il soulève la fraise et ne regarde plus les arêtes, plus hautes ici (fraise composée, non
-        convexe pour ce test) ; sur un maillage, les facettes voisines rendent ces arêtes. Le GPU prend toujours le
-        plus haut des contacts valides : jamais plus bas que le CPU (pas d'entaille), égal sur les maillages."""
+        convexe pour ce test) ; le CPU (``rotary._drop``) refait une passe au-dessus de ce contact pour les voir. Le
+        GPU prend toujours le plus haut des contacts valides : jamais plus bas que le CPU (pas d'entaille)."""
         import numpy as np
 
         from cam2027.gpu import runner

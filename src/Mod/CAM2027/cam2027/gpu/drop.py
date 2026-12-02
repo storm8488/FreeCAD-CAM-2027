@@ -179,8 +179,8 @@ inline real cutter_height(real q, real R, int kind, const real *P) {
 /* contacts du triangle (repère tourné) avec la fraise au point (x, 0) ; normale unitaire (nx, ny, nz >= 0).
    Fraise composée (kind 3) : chaque sous-fraise (boule, cône, corps cylindrique) comme CompositeCutter, contact
    gardé si son rayon est dans la plage de la sous-fraise (± 1e-6) ; arêtes : la plus haute des trois par
-   sous-fraise, gardée si son rayon l'est. Le maximum de tous les contacts est pris (CPU : ordre des triangles ;
-   identique sur un maillage, jamais plus bas). */
+   sous-fraise, gardée si son rayon l'est. Le maximum de tous les contacts est pris (CPU : deuxième passe de
+   rotary._drop pour les fraises composées, même maximum). */
 inline real contact(real x, real R, int kind, const real *P, real ax, real ay, real az, real bx, real by, real bz,
                     real cx, real cy, real cz, real nx, real ny, real nz, int face) {
     real best = -INFINITY, q, rho = 0.0;

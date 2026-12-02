@@ -84,6 +84,32 @@ class TestTaperedBallCutter(unittest.TestCase):
         mid = cuts[(cuts[:, 0] > 10.0) & (cuts[:, 0] < 50.0)]
         self.assertTrue(np.allclose(mid[:, 1], -5.0, atol=0.02), (mid[:, 1].min(), mid[:, 1].max()))
 
+    def test_rotary_heights_keep_edge_behind_lower_facet_contact(self):
+        """Fraise composée (boule-cône) : OpenCamLib (``dropCutter``) ne regarde plus les sommets ni les arêtes d'une
+        facette dès que son plan relève la fraise ; ici le bord du cône se pose sur la facette (-0,036) mais
+        l'arête au bout ouvert de la pièce (x = 60) touche le cône bien plus haut (0,783) : la pointe restait à
+        0,133 (sommet d'une voisine) et le cône entaillait l'arête de 0,65 mm (pièce bosselée, bout ouvert)."""
+        import math
+
+        import numpy as np
+        from cam2027.project import rotary
+
+        cutter = rotary.cutter_from_spec(("ballcone", 0.5, 3.175, math.radians(5.4)))
+        pts = [(59.49579831932773, -0.3710533851715452, 14.634351281637903),
+               (60.0, -0.4070047868907971, 14.168319110659876), (60.0, 0.5179299928626593, 14.337861015756205),
+               (59.49579831932773, -1.2956578917661794, 14.430724126031395),
+               (59.49579831932773, -0.3710533851715452, 14.634351281637903),
+               (60.0, -0.4070047868907971, 14.168319110659876)]
+        v = np.array(pts, dtype=float)
+        m = rotary.RotaryModel.__new__(rotary.RotaryModel)
+        m.v, m.f = v, np.arange(len(v), dtype=np.int64).reshape(-1, 3)
+        m.y, m.z = v[:, 1], v[:, 2]
+        m.r = np.hypot(m.y, m.z)
+        # arête x = 60 sous le cône (distance 1,5, rayon de contact 1,5 entre le raccord et le haut du cône) :
+        # contact donné par OpenCamLib lui-même dès que la fraise part au-dessus du contact de la facette
+        z = m.heights(0.0, np.array([61.5]), cutter, 3.175 / 2.0 + 0.5)
+        self.assertAlmostEqual(float(z[0]), 0.7831449985363896, delta=1e-6)
+
     def test_rotary_dialog_offers_it_for_finishing_only(self):
         if _app() is None:
             self.skipTest("Qt offscreen unavailable")
