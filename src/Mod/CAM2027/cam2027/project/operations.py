@@ -1236,7 +1236,12 @@ TICK_S = 0.1
 GUI_STATS = {"calls": 0, "seconds": 0.0, "stops": []}
 
 
-def keep_gui_alive(_state={"t": 0.0, "inside": False}):
+#: dernier rendu de main et garde de réentrance de ``keep_gui_alive`` (levée par ``GuiTicker`` pour une action lancée
+#: d'un événement traité pendant un rendu de main, S1 C133)
+_PUMP = {"t": 0.0, "inside": False}
+
+
+def keep_gui_alive(_state=_PUMP):
     """Rend la main à l'interface (au plus toutes les ``TICK_S``) pendant un calcul long en Python : sans cela
     Windows marque CAM2027 « Ne répond pas » et « Arrêter le calcul » reste sans effet. La fenêtre de
     progression est modale : seuls son bouton et le rafraîchissement passent."""
@@ -1295,6 +1300,7 @@ class GuiTicker(object):
     _stopped_at = 0.0
     _old = None
     _signum = None
+    _bound = None  # [S1] rendu de main qui a livré l'action en cours (``__enter__``)
 
     def __enter__(self):
         import signal
@@ -1302,6 +1308,21 @@ class GuiTicker(object):
 
         cls = GuiTicker
         cls._depth += 1
+        # [S1 C133] bloc ouvert par un événement traité PENDANT un rendu de main (« Importer » cliqué pendant le rouge
+        # des dépassements de la page d'import, qui rend la main sans fenêtre modale) : la garde de ``keep_gui_alive``
+        # faisait taire tous les rendus de main de l'action (import de la carpe : « Ne répond pas » jusqu'à la fin).
+        # Levée pour la durée du bloc ; arrêt propre à lui (ni hérité du calcul extérieur, ni transmis à lui), et pas
+        # protégé par le rendu de main qui l'a livré (``_bound``).
+        self._pumped = None
+        if _PUMP["inside"] and threading.current_thread() is threading.main_thread():
+            import sys
+
+            f = sys._getframe(1)
+            while f is not None and f.f_code.co_name != "keep_gui_alive":
+                f = f.f_back
+            self._pumped = (cls._stop, cls._stopped_at, cls._bound)
+            _PUMP["inside"] = False
+            cls._stop, cls._bound = False, f
         if cls._depth > 1 or not _gui_up() or threading.current_thread() is not threading.main_thread():
             return self
         signum = getattr(signal, cls.SIGNAL, None) or getattr(signal, "SIGUSR1", None)
@@ -1324,6 +1345,15 @@ class GuiTicker(object):
         return self
 
     def __exit__(self, *_exc):
+        try:
+            return self._leave()
+        finally:
+            if getattr(self, "_pumped", None) is not None:  # [S1] retour dans le rendu de main qui a livré l'action
+                GuiTicker._stop, GuiTicker._stopped_at, GuiTicker._bound = self._pumped
+                _PUMP["inside"] = True
+                self._pumped = None
+
+    def _leave(self):
         import signal
 
         cls = GuiTicker
@@ -1383,7 +1413,7 @@ class GuiTicker(object):
             return
         if cls._stop:
             f, protected = frame, False
-            while f is not None:
+            while f is not None and f is not cls._bound:  # [S1] pas au-delà du rendu de main qui a livré l'action
                 if f.f_code.co_name in cls.PROTECTED:
                     protected = True
                     break
