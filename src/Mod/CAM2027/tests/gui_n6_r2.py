@@ -76,7 +76,11 @@ def snapshot():
                           for i in range(nav.tree.topLevelItemCount()))
         button = nav.recompute_button.text()
         problems = "|".join(nav.problems.item(i).text() for i in range(nav.problems.count()))
+    mdi = mw.findChild(QtWidgets.QMdiArea)
+    star = mw.isWindowModified() or any(w.isWindowModified() or (w.widget() is not None and w.widget().isWindowModified())
+                                        for w in (mdi.subWindowList() if mdi is not None else []))
     return {"restoring": bool(doc is not None and doc.Restoring), "modified": gdoc.Modified if gdoc else None,
+            "star": star,
             "title": mw.windowTitle(), "states": states, "button": button, "problems": problems}
 
 
@@ -90,8 +94,8 @@ def _bad(snap):
         out.append("pending")
     if "calculer" in snap["states"] or "compute" in snap["states"].lower():
         out.append("todo_or_stale")
-    if snap["modified"]:
-        out.append("modified")
+    if snap["star"]:
+        out.append("star")
     if "recalculer" in snap["problems"] or "recompute" in snap["problems"]:
         out.append("problem_recompute")
     return out
