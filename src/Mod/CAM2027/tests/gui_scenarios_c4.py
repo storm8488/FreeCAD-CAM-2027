@@ -83,7 +83,10 @@ def scenario_rotary_radial(h, scenario, tmp):
         seen["radial_checked"] = dlg.radial.isChecked()
         return True
 
-    h["driver"].handlers[tr("Rotary machining (continuous A axis)")] = pocket
+    from cam2027.project.rotary import KINDS
+
+    # le titre de la fenêtre suit la stratégie (G4, C049) : elle s'ouvre sur la stratégie par défaut (poche enroulée)
+    h["driver"].handlers[tr(KINDS["wrap_pocket"])] = pocket
     h["run_command"](scenario, "CAM2027_RotaryMachining")
     proj = h["project"]()
     ops = proj.wrapped_operations()

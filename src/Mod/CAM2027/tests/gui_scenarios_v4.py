@@ -69,7 +69,10 @@ def _rotary(scenario, proj, kind, tool_name, fill_more):
         seen["t0"] = time.time()
         return True
 
-    G.driver.handlers[G.tr("Rotary machining (continuous A axis)")] = fill
+    from cam2027.project.rotary import KINDS
+
+    # le titre de la fenêtre suit la stratégie (G4, C049) : elle s'ouvre sur la stratégie par défaut (poche enroulée)
+    G.driver.handlers[G.tr(KINDS["wrap_pocket"])] = fill
     before = set(o.Name for o in proj.wrapped_operations())
     msgs = G.run_command(scenario, "CAM2027_RotaryMachining")
     new = [o for o in proj.wrapped_operations() if o.Name not in before]
@@ -137,7 +140,9 @@ def scenario_figurine(scenario, tmp):
         _grab(dlg, "v4-dialog-edit")
         return False
 
-    G.driver.handlers[G.tr("Rotary machining (continuous A axis)")] = check_edit
+    from cam2027.project.rotary import KINDS4
+
+    G.driver.handlers[G.tr(KINDS4["rotary4_finish"])] = check_edit  # opération rouverte : titre de sa stratégie (G4, C049)
     open_wrap_dialog(proj, finish)
     G.pump(0.3)
 

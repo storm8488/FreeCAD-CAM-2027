@@ -205,7 +205,10 @@ def scenario_jaws_refused(scenario, tmp):
             dlg.sample.setValue(float(os.environ["FC_SAMPLE"]))
         return True
 
-    G.driver.handlers[G.tr("Rotary machining (continuous A axis)")] = fill
+    from cam2027.project.rotary import KINDS
+
+    # le titre de la fenêtre suit la stratégie (G4, C049) : elle s'ouvre sur la stratégie par défaut (poche enroulée)
+    G.driver.handlers[G.tr(KINDS["wrap_pocket"])] = fill
     before = set(o.Name for o in proj.wrapped_operations())
     msgs = G.run_command(scenario, "CAM2027_RotaryMachining") or []
     new = [o for o in proj.wrapped_operations() if o.Name not in before]
