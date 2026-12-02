@@ -236,7 +236,14 @@ def cutter_shape(cutter):
 def wanted(model, jobs, cutter):
     if _STATE["disabled"] or not jobs or not enabled():
         return False
-    if cutter_shape(cutter) is None:  # boule, plate, torique, boule-cône (T11) ; autres fraises : CPU
+    shape = cutter_shape(cutter)
+    if shape is None:  # boule, plate, torique, boule-cône (T11) ; autres fraises : CPU
+        return False
+    from . import drop
+
+    # torique : pas plus rapide que le CPU (solveur d'ellipse par arête, banc du 02/12 : x0,8 à x2,1) ; noyau
+    # gardé et testé, activé seulement par ``CAM2027_GPU_BULL=1`` tant qu'il n'est pas optimisé
+    if shape[0] == drop.KINDS["bull"] and os.environ.get("CAM2027_GPU_BULL") != "1":
         return False
     try:
         mini = int(os.environ.get("CAM2027_GPU_MIN", MIN_TRIANGLE_ANGLES))

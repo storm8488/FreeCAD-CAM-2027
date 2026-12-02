@@ -126,9 +126,24 @@ class TestCutterShape(unittest.TestCase):
         others.append(stale)
         for c in others:
             self.assertIsNone(runner.cutter_shape(c), str(c))
-            with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0"):
+            with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0", CAM2027_GPU_BULL="1"):
                 self.assertIsNone(runner.rotary_heights(model, _jobs()[:2], c))
                 self.assertEqual(runner.status(), (False, "not started"))
+
+    def test_bull_stays_on_cpu_by_default(self):
+        """Torique : pas plus rapide que le CPU, donc CPU sauf ``CAM2027_GPU_BULL=1`` (aucun processus lancé)."""
+        from cam2027.gpu import runner
+        from cam2027.project import rotary
+
+        model = _bumpy_model(40, 40)
+        bull = rotary.cutter_from_spec(SPECS["bull_r1"])
+        self.assertIsNotNone(runner.cutter_shape(bull))  # forme reconnue : seul le choix par défaut l'écarte
+        with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0", CAM2027_GPU_BULL=None):
+            self.assertFalse(runner.wanted(model, _jobs()[:2], bull))
+            self.assertIsNone(runner.rotary_heights(model, _jobs()[:2], bull))
+            self.assertEqual(runner.status(), (False, "not started"))
+        with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0", CAM2027_GPU_BULL="1"):
+            self.assertTrue(runner.wanted(model, _jobs()[:2], bull))
 
 
 @unittest.skipUnless(_gpu_available(), "pyopencl (CAM2027_GPU_SITE) or an OpenCL GPU with double precision missing")
@@ -163,7 +178,7 @@ class TestGpuCuttersMatchCpu(unittest.TestCase):
         cutter = rotary.cutter_from_spec(spec)
         reach = _radius(spec) + 0.5
         cpu = [model.heights(j[0], j[1], cutter, reach, j[2], bodies) for j in jobs]
-        with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0"):
+        with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0", CAM2027_GPU_BULL="1"):
             gpu = runner.rotary_heights(model, jobs, cutter, bodies)
             self.assertIsNotNone(gpu, runner.status())
             self.assertTrue(runner.status()[0])
@@ -276,7 +291,7 @@ class TestGpuCuttersMatchCpu(unittest.TestCase):
                     (-0.7572604447591131, 1.404326205325349, 5.0)])
         xs = np.linspace(-3.0, 3.0, 61)
         cpu = m.heights(0.0, xs, cutter, 3.5, 0.0)
-        with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0"):
+        with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0", CAM2027_GPU_BULL="1"):
             gpu = runner.rotary_heights(m, [(0.0, xs, 0.0)], cutter)
             self.assertIsNotNone(gpu, runner.status())
         np.testing.assert_array_equal(np.isnan(cpu), np.isnan(gpu[0]))
