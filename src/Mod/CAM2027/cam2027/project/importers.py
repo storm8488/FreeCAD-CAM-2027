@@ -561,15 +561,50 @@ def _rebuild_shape(mesh, keep=None):
 #: [P2] version du format du cache des surfaces rouvertes (changée : anciens caches ignorés et remplacés)
 SURFACE_CACHE_VERSION = 1
 SURFACE_CACHE_MANIFEST = "manifest.json"
+#: [P2] dossier du cache (None : ``cache`` du dossier des données de l'utilisateur, jamais à côté du projet)
+SURFACE_CACHE_ROOT = None
+#: [P2] taille totale du cache au plus : au-delà, les entrées utilisées le moins récemment sont retirées
+SURFACE_CACHE_MAX_BYTES = 2 * 1024 ** 3
+#: [P2] ``0`` : pas de cache (``scripts\cam2027-tests.cmd`` : chaque test reconstruit, rien dans le dossier de
+#: l'utilisateur) ; un ``SURFACE_CACHE_ROOT`` donné l'emporte
+SURFACE_CACHE_ENV = "CAM2027_SURFACE_CACHE"
 
 
-def _surface_cache_dir(obj):
-    """[P2] ``<projet>.fraiz-cache`` à côté du fichier du projet (None : projet jamais enregistré)."""
-    path = getattr(obj.Document, "FileName", "") or ""
-    if not path:
-        return None
-    return os.path.join(os.path.dirname(os.path.abspath(path)),
-                        os.path.splitext(os.path.basename(path))[0] + ".fraiz-cache")
+def _surface_cache_root():
+    """[P2] Dossier du cache des surfaces : ``<données de l'utilisateur>\\cache`` (Fraiz de l'utilisateur :
+    ``%APPDATA%\\Fraiz\\v1-1\\cache``) ; suit le dossier des données, un profil de test isolé a le sien."""
+    if SURFACE_CACHE_ROOT:
+        return SURFACE_CACHE_ROOT
+    return os.path.join(FreeCAD.getUserAppDataDir(), "cache")
+
+
+def _dir_size(folder):
+    return sum(os.path.getsize(os.path.join(r, f)) for r, _d, files in os.walk(folder) for f in files)
+
+
+def _evict_surface_cache(root, keep):
+    """[P2] Entrées retirées, de la moins récemment utilisée (date du manifeste, remise à chaque lecture) à la plus
+    récente, tant que le cache dépasse ``SURFACE_CACHE_MAX_BYTES`` ; ``keep`` (la nouvelle) en dernier."""
+    import shutil
+
+    entries = []
+    for name in os.listdir(root):
+        path = os.path.join(root, name)
+        if not name.startswith("surface-") or not os.path.isdir(path) or path == keep:  # seulement les siennes
+            continue
+        try:
+            used = os.path.getmtime(os.path.join(path, SURFACE_CACHE_MANIFEST))
+        except OSError:
+            used = 0.0  # incomplète : retirée d'abord
+        entries.append((used, path, _dir_size(path)))
+    total = sum(e[2] for e in entries) + _dir_size(keep)
+    for _used, path, size in sorted(entries):
+        if total <= SURFACE_CACHE_MAX_BYTES:
+            break
+        shutil.rmtree(path, ignore_errors=True)
+        total -= size
+    if total > SURFACE_CACHE_MAX_BYTES:  # la nouvelle seule dépasse : pas gardée
+        shutil.rmtree(keep, ignore_errors=True)
 
 
 def _surface_cache_key(mesh):
@@ -611,6 +646,7 @@ def _load_surface_cache(entry, key):
         keep_gui_alive()
     if len(kids) != info.get("blocks"):
         return None
+    os.utime(os.path.join(entry, SURFACE_CACHE_MANIFEST), None)  # dernière utilisation (retrait LRU)
     return Part.Compound(kids)
 
 
@@ -633,35 +669,35 @@ def _write_surface_cache(entry, key, shape):
 
 
 def _cached_surface(obj, mesh):
-    """[P2] Faces de la surface allégée ``obj`` : relues du cache à côté du projet s'il correspond (maillage,
-    tolérance, format), sinon reconstruites (``_rebuild_shape``, en parallèle) et gardées dans le cache. Le cache
-    ne fait jamais échouer l'ouverture : illisible, absent ou dossier non inscriptible, la reconstruction normale."""
+    """[P2] Faces de la surface allégée ``obj`` : relues du cache de Fraiz (``_surface_cache_root``, jamais à côté
+    du projet) s'il a ce maillage, cette tolérance et ce format, sinon reconstruites (``_rebuild_shape``, en
+    parallèle) et gardées dans le cache (``SURFACE_CACHE_MAX_BYTES`` au plus, retrait LRU). Le cache ne fait jamais
+    échouer l'ouverture ni n'affiche d'erreur : illisible, absent ou dossier non inscriptible, la reconstruction."""
     import shutil
 
-    folder = _surface_cache_dir(obj)
-    key = None
-    if folder is not None:
-        try:
-            key = _surface_cache_key(mesh)
-        except Exception as exc:
-            FreeCAD.Console.PrintWarning("Fraiz: surface cache key of %s: %s\n" % (obj.Label, exc))
-    if key is None:
+    if SURFACE_CACHE_ROOT is None and os.environ.get(SURFACE_CACHE_ENV) == "0":  # tests : reconstruction seule
         return _rebuild_shape(mesh)
-    entry = os.path.join(folder, "%s-%s" % (obj.Name, key[:24]))
+    try:
+        root = _surface_cache_root()
+        key = _surface_cache_key(mesh)
+    except Exception as exc:
+        FreeCAD.Console.PrintLog("Fraiz: surface cache key of %s: %s\n" % (obj.Label, exc))
+        return _rebuild_shape(mesh)
+    entry = os.path.join(root, "surface-%s" % key[:32])
     if os.path.isdir(entry):
         try:
             shape = _load_surface_cache(entry, key)
         except Exception as exc:
             shape = None
-            FreeCAD.Console.PrintWarning("Fraiz: surface cache of %s unreadable (%s): rebuilt\n" % (obj.Label, exc))
+            FreeCAD.Console.PrintLog("Fraiz: surface cache of %s unreadable (%s): rebuilt\n" % (obj.Label, exc))
         if shape is not None:
             return shape
         shutil.rmtree(entry, ignore_errors=True)
-    staging = "%s.tmp%d" % (entry, os.getpid())
+    staging = os.path.join(root, ".%s.tmp%d" % (os.path.basename(entry), os.getpid()))
     try:
         shutil.rmtree(staging, ignore_errors=True)
         os.makedirs(staging)
-    except OSError:  # dossier du projet en lecture seule : sans cache
+    except OSError:  # dossier du cache impossible : sans cache
         staging = None
     try:
         shape = _rebuild_shape(mesh, keep=staging)
@@ -672,12 +708,10 @@ def _cached_surface(obj, mesh):
     if staging is not None:
         try:
             if _write_surface_cache(staging, key, shape):
-                for name in os.listdir(folder):  # anciens caches de cette surface : remplacés
-                    if name.startswith(obj.Name + "-") and os.path.join(folder, name) != staging:
-                        shutil.rmtree(os.path.join(folder, name), ignore_errors=True)
                 os.replace(staging, entry)
+                _evict_surface_cache(root, entry)
         except Exception as exc:
-            FreeCAD.Console.PrintWarning("Fraiz: surface cache of %s not written (%s)\n" % (obj.Label, exc))
+            FreeCAD.Console.PrintLog("Fraiz: surface cache of %s not written (%s)\n" % (obj.Label, exc))
         finally:
             shutil.rmtree(staging, ignore_errors=True)
     return shape
