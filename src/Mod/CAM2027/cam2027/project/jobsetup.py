@@ -281,6 +281,40 @@ def create_job(proj, setup, axis_center=None):
     return job
 
 
+def _spec_bounds(spec):
+    """Boîte (xmin, ymin, zmin, xmax, ymax, zmax) d'un brut posé ``box`` ou ``cylinder`` (d'axe Z), sans le créer."""
+    x, y, z = (float(v) for v in spec["origin"])
+    if spec["kind"] == "box":
+        return x, y, z, x + float(spec["length"]), y + float(spec["width"]), z + float(spec["height"])
+    r = float(spec["radius"])
+    return x - r, y - r, z, x + r, y + r, z + float(spec["height"])
+
+
+def apply_stock(proj, spec):
+    """« Brut et montage » appliqué à un job qui existe : brut remplacé par ``spec``. Brut posé autour de l'origine
+    (boîte ou cylindre donnés) et pièce déjà dans le job : la pièce suit le brut, même place relative (centre en XY,
+    dessus en Z). Avant, elle restait au centre de l'ancien brut, à côté du nouveau (C126). Retourne le brut."""
+    move = None
+    parts = list(proj.job.Model.Group)
+    if spec.get("kind") in ("box", "cylinder") and spec.get("origin") and parts and proj.has_stock():
+        old = proj.stock_bounds()
+        x0, y0, z0, x1, y1, z1 = _spec_bounds(spec)
+        move = FreeCAD.Vector((x0 + x1 - old["xmin"] - old["xmax"]) / 2.0, (y0 + y1 - old["ymin"] - old["ymax"]) / 2.0,
+                              z1 - old["zmax"])
+    if move is not None and move.Length > EPS:  # avant le brut : un recto-verso refait la face B avec la pièce posée
+        from .modelplace import _moved_objects
+
+        shift = FreeCAD.Placement(move, FreeCAD.Rotation())
+        done = set()
+        for clone in parts:
+            for o in _moved_objects(clone) + list(getattr(clone, "Objects", None) or []):
+                if o.Name not in done and hasattr(o, "Placement"):
+                    done.add(o.Name)
+                    o.Placement = shift.multiply(o.Placement)
+        proj.doc.recompute()
+    return proj.set_stock(spec)
+
+
 def stock_is_positioned(proj):
     """Le brut du job a été posé par « Dimensions du brut » (et ne suit pas la pièce)."""
     s = read(proj) if proj.has_job else None

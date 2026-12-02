@@ -547,7 +547,7 @@ class StockPage(Page):
                     if b.stopped:
                         return False
                 else:
-                    proj.set_stock(spec)
+                    jobsetup.apply_stock(proj, spec)  # la pièce suit le brut posé (C126)
                     from ..project.stock import set_fixtures
 
                     set_fixtures(proj.job, [setup["fixture"]])
