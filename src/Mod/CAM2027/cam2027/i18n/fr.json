@@ -1989,6 +1989,7 @@
   "the new operation": "la nouvelle opération",
   "This tool could not be added to the project.": "Cet outil n'a pas pu être ajouté au projet.",
   "{tool} chosen for {target}.": "{tool} choisi pour {target}.",
+  "{usage} preset: this tool has no preset for {strategy}. Its feeds and speeds are used as they are; add a suitable preset in the tool library (Cutting data tab) if needed.": "Préréglage « {usage} » : cet outil n'a pas de préréglage pour « {strategy} ». Ses avances et vitesses sont utilisées telles quelles ; ajoutez un préréglage adapté dans la bibliothèque d'outils (onglet Données de coupe) si besoin.",
   "Only in this project (not in your library)": "Seulement dans ce projet (pas dans votre bibliothèque)",
   "D {v} mm": "Ø {v} mm",
   "cutting length {v} mm": "longueur de coupe {v} mm",

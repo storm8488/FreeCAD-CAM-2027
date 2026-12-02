@@ -16,6 +16,10 @@ from .wrapdlg import drawing_candidates
 #: stratégie -> genre d'outil proposé par défaut (stratégie CAM2027 la plus proche)
 TOOL_KIND = {"wrap_contour": "pocket", "wrap_pocket": "pocket", "rotary3d": "surface3d",
              "rotary4_rough": "rough3d", "rotary4_finish": "surface3d", "rotary4_rest": "surface3d"}
+#: stratégie -> usages de préréglage qui lui conviennent, le meilleur d'abord (C051 : une ébauche 4 axes ne prend
+#: jamais en silence un préréglage de finition)
+PRESET_USAGES = {"rotary4_rough": ("roughing", "adaptive", "general", "slotting"),
+                 "rotary4_finish": ("finishing", "general"), "rotary4_rest": ("finishing", "general")}
 #: stratégies sur la pièce 3D (pas de dessin déroulé)
 SURFACE_KINDS = ("rotary3d",) + tuple(rotary.KINDS4)
 #: 4 axes : pourquoi la bibliothèque refuse un outil
@@ -62,7 +66,14 @@ class RotaryDialog(QtWidgets.QDialog):
 
         self.asm = ToolField(proj, TOOL_KIND[kind], accept=self._tool_fits)
         self.asm.reject_reason = self._tool_reason
+        self.asm.preset_usages = PRESET_USAGES.get(kind, ())
+        self.asm.on_chosen = self._tool_chosen
         self.preset = QtWidgets.QComboBox()
+        self.preset_note = QtWidgets.QLabel()
+        self.preset_note.setWordWrap(True)
+        theme.set_role(self.preset_note, "warning")
+        self.preset_note.setVisible(False)
+        self._preset_user = bool(rec)  # préréglage choisi par l'utilisateur (gardé quand la stratégie change)
         self.asm.changed.connect(self._fill_presets)
         if rec:
             self.asm.set_assembly(rec["assembly_id"])
@@ -71,6 +82,7 @@ class RotaryDialog(QtWidgets.QDialog):
         self._fill_presets()
         if rec:
             self.preset.setCurrentIndex(max(0, self.preset.findData(rec["preset_id"])))
+            self._preset_changed()
             # outil, préréglage et dessin : modifiables, « OK » recalcule ; la stratégie non (autres réglages)
             self.kind.setEnabled(False)
             self.kind.setToolTip(tr("The strategy of an existing operation cannot be changed: its settings and checks are those of this strategy. Create a new operation for another one."))  # noqa: E501
@@ -80,6 +92,9 @@ class RotaryDialog(QtWidgets.QDialog):
         theme.set_role(self.tool_note, "muted")
         form.addRow(self.tool_note)
         form.addRow(tr("Cutting preset"), self.preset)
+        form.addRow(self.preset_note)
+        self.preset.currentIndexChanged.connect(lambda _i: self._preset_changed())
+        self.preset.activated.connect(self._preset_picked)
         p = dict(rotary.defaults(kind), **(rec["params"] if rec else {}))
         self.depth = self._spin(0.01, 100.0, -p.get("depth", -1.0))
         self.step_down = self._spin(0.0, 50.0, p.get("step_down", 0.5))
@@ -235,9 +250,14 @@ class RotaryDialog(QtWidgets.QDialog):
                                           else tr("Step down (mm)"))
         self.drawing.setVisible(kind not in SURFACE_KINDS)
         self.tool_note.setVisible(kind not in SURFACE_KINDS)
+        self.asm.preset_usages = PRESET_USAGES.get(kind, ())
         if self.op is None:  # outil choisi gardé s'il convient à la nouvelle stratégie (fraise V : finition 3D)
+            if not self._preset_user:  # préréglage proposé (pas choisi) : celui qui convient à la stratégie
+                self.asm.preset_id = None
             self.asm.set_kind(TOOL_KIND[kind])
             self._fill_presets()
+        else:
+            self._preset_changed()
         labels = dict(rotary.KINDS, **rotary.KINDS4)
         if not self.name.text().strip() or self.name.text() in [tr(l) for l in labels.values()]:
             self.name.setText(tr(labels[kind]))
@@ -353,13 +373,46 @@ class RotaryDialog(QtWidgets.QDialog):
         return lib.tool(lib.assembly(self.asm.currentData()).tool_id).tool_type == "endmill"
 
     def _fill_presets(self):
+        self.preset.blockSignals(True)  # vidée sans effacer le préréglage retenu par le champ Outil
         self.preset.clear()
+        self.preset.blockSignals(False)
         if self.asm.currentData() is None:
+            self._preset_changed()
             return
         lib = self.proj.library
         tool = lib.tool(lib.assembly(self.asm.currentData()).tool_id)
+        self.preset.blockSignals(True)
         for p in tool.presets:
             self.preset.addItem(preset_label(p), p.id)
+        # préréglage choisi dans la bibliothèque, sinon celui de l'usage de la stratégie [C051]
+        self.preset.setCurrentIndex(max(0, self.preset.findData(self.asm.preferred_preset_id(tool))))
+        self.preset.blockSignals(False)
+        self._preset_changed()
+
+    def _tool_chosen(self, preset_id):
+        """« Choisir » dans la bibliothèque : l'outil est déjà dans le champ ; son préréglage est repris ici."""
+        idx = self.preset.findData(preset_id)
+        if idx >= 0:
+            self._preset_user = True
+            self.preset.setCurrentIndex(idx)
+        return True, tr("{tool} chosen for {target}.", tool=tr(self.asm.tool().name), target=self.asm.target_text())
+
+    def _preset_picked(self, _index):
+        self._preset_user = True
+        self._preset_changed()
+
+    def _preset_changed(self):
+        """Préréglage affiché : retenu par le champ Outil (la bibliothèque le propose) ; un préréglage d'un autre
+        usage que la stratégie (finition pour une ébauche : l'outil n'en a pas d'autre) est signalé [C051]."""
+        self.asm.preset_id = self.preset.currentData()
+        usages = PRESET_USAGES.get(self.current_kind(), ())
+        tool = self.asm.tool()
+        p = next((p for p in tool.presets if p.id == self.preset.currentData()), None) if tool is not None else None
+        bad = p is not None and bool(usages) and p.usage not in usages
+        if bad:
+            labels = dict(rotary.KINDS, **rotary.KINDS4)
+            self.preset_note.setText(tr("{usage} preset: this tool has no preset for {strategy}. Its feeds and speeds are used as they are; add a suitable preset in the tool library (Cutting data tab) if needed.", usage=tr(p.usage), strategy=tr(labels[self.current_kind()])))  # noqa: E501
+        self.preset_note.setVisible(bad)
 
     def params(self):
         kind = self.current_kind()
