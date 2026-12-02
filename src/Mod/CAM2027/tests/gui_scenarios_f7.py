@@ -18,6 +18,7 @@ G = None
 
 def scenario_retool(scenario, tmp):
     from tests.gui_scenarios_c4 import _machine_with_a
+    from cam2027.project.rotary import KINDS, KINDS4
     from tests.test_jour4_c4 import ROT_R, rotary_part
 
     h = vars(G)
@@ -62,7 +63,8 @@ def scenario_retool(scenario, tmp):
         dlg.step_down.setValue(3.0)
         return True
 
-    G.driver.handlers[tr("Rotary machining (continuous A axis)")] = rough
+    # le titre de la fenêtre suit la stratégie (G4, C049) : elle s'ouvre sur la stratégie par défaut (poche enroulée)
+    G.driver.handlers[tr(KINDS["wrap_pocket"])] = rough
     G.run_command(scenario, "CAM2027_RotaryMachining")
     proj = G.project()
     ops = [o for o in proj.wrapped_operations() if proj.registry[o.Name]["kind"] == "rotary4_rough"]
@@ -88,7 +90,7 @@ def scenario_retool(scenario, tmp):
         seen["preset_after"] = dlg.preset.currentData()
         return True
 
-    G.driver.handlers[tr("Rotary machining (continuous A axis)")] = retool
+    G.driver.handlers[tr(KINDS4["rotary4_rough"])] = retool  # opération rouverte : titre de sa stratégie (G4, C049)
     from cam2027.gui.commands import open_wrap_dialog
 
     open_wrap_dialog(G.project(), op)
