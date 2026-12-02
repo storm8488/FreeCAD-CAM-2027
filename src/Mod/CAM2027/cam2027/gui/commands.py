@@ -1370,6 +1370,28 @@ class AdvancedMode(_Base):
         standalone.apply_advanced_mode(on)
 
 
+class UseGpu(_Base):
+    atelier = "cmd-gpu"
+    text = "Use the graphics card"
+    tooltip = "Compute the 3D rotary finishing on the graphics card when it is usable (the processor is used otherwise)"
+
+    def GetResources(self):
+        from ..gpu import runner
+
+        if os.environ.get(runner.ENV_SWITCH) != "0":  # « 0 » imposé (tests) : aucune sonde
+            runner.start_detection()  # sans attendre : sonde dans un processus à part, résultat gardé pour la session
+        res = _Base.GetResources(self)
+        res["Checkable"] = runner.enabled()
+        return res
+
+    def Activated(self, checked=None):
+        from ..gpu import runner
+
+        on = not runner.enabled() if checked is None else bool(checked)
+        runner.set_preference(on)
+        _info(runner.status_text())
+
+
 class ResetLayout(_Base):
     atelier = "cmd-reset-layout"
     text = "Default layout"
@@ -1407,6 +1429,7 @@ COMMANDS = [
     ("CAM2027_Theme", Theme),
     ("CAM2027_Language", Language),
     ("CAM2027_AdvancedMode", AdvancedMode),
+    ("CAM2027_UseGpu", UseGpu),
     ("CAM2027_ResetLayout", ResetLayout),
     ("CAM2027_About", About),
     ("CAM2027_ReportBug", ReportBug),
@@ -1422,7 +1445,7 @@ TOOLBAR = ["CAM2027_NewProject", "CAM2027_ImportModel", "CAM2027_ImportRelief", 
            "CAM2027_Export"]
 MENU = [name for name, _cls in COMMANDS]
 #: menu « CAM2027 » en atelier dans FreeCAD complet (dans le logiciel, ces commandes vont dans Affichage / Aide)
-WORKBENCH_MENU = ["CAM2027_Theme", "CAM2027_Language", "CAM2027_AdvancedMode", "CAM2027_ResetLayout", "Separator", "CAM2027_ReportBug",
+WORKBENCH_MENU = ["CAM2027_Theme", "CAM2027_Language", "CAM2027_AdvancedMode", "CAM2027_UseGpu", "CAM2027_ResetLayout", "Separator", "CAM2027_ReportBug",
                   "CAM2027_SuggestFeature", "CAM2027_SupportProject", "CAM2027_About"]
 #: menus par étape du métier (titres anglais traduits par tr())
 #: un menu par espace : Préparer / Dessiner / Usiner / Vérifier et exporter (mêmes noms que la barre)

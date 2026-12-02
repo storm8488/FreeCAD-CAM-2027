@@ -45,13 +45,17 @@ EXPECTED_RATIO = 0.27
 #: triangles allégés les plus proches essayés pour chaque triangle d'origine
 CANDIDATES = 8
 CHUNK = 60000
+#: fils des mesures de distance (``distance_to``) ; un morceau de ``CHUNK`` / 2 points garde ~100 Mo
+WORKERS = 8
 
 _CACHE = {}
 CACHE_MAX = 2
 
 
 def _closest(p, a, b, c):
-    """Point le plus proche de ``p`` sur chaque triangle ``(a, b, c)`` (tableaux (n, 3), Ericson 5.1.5)."""
+    """Point le plus proche de ``p`` sur chaque triangle ``(a, b, c)`` (tableaux (n, 3), Ericson 5.1.5). Région de
+    chaque point d'abord (sommet, côté, intérieur ; même priorité que les ``np.where`` successifs d'avant), puis le
+    point de sa seule région : mêmes opérations élément par élément, résultat identique au bit près."""
     import numpy as np
 
     ab, ac, ap = b - a, c - a, p - a
@@ -63,22 +67,29 @@ def _closest(p, a, b, c):
     vc = d1 * d4 - d3 * d2
     vb = d5 * d2 - d1 * d6
     va = d3 * d6 - d5 * d4
+    region = np.zeros(len(p), dtype=np.int8)  # 0 : intérieur ; la dernière région vraie l'emporte
+    with np.errstate(invalid="ignore"):
+        region[(va <= 0) & ((d4 - d3) >= 0) & ((d5 - d6) >= 0)] = 1  # côté bc
+        region[(vb <= 0) & (d2 >= 0) & (d6 <= 0)] = 2  # côté ac
+        region[(d6 >= 0) & (d5 <= d6)] = 3  # sommet c
+        region[(vc <= 0) & (d1 >= 0) & (d3 <= 0)] = 4  # côté ab
+        region[(d3 >= 0) & (d4 <= d3)] = 5  # sommet b
+        region[(d1 <= 0) & (d2 <= 0)] = 6  # sommet a
+    q = np.empty_like(p)
     with np.errstate(divide="ignore", invalid="ignore"):
-        den = va + vb + vc
-        q = a + ab * (vb / den)[:, None] + ac * (vc / den)[:, None]  # intérieur
-        m = (va <= 0) & ((d4 - d3) >= 0) & ((d5 - d6) >= 0)
-        w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
-        q = np.where(m[:, None], b + (c - b) * w[:, None], q)
-        m = (vb <= 0) & (d2 >= 0) & (d6 <= 0)
-        q = np.where(m[:, None], a + ac * (d2 / (d2 - d6))[:, None], q)
-        m = (d6 >= 0) & (d5 <= d6)
-        q = np.where(m[:, None], c, q)
-        m = (vc <= 0) & (d1 >= 0) & (d3 <= 0)
-        q = np.where(m[:, None], a + ab * (d1 / (d1 - d3))[:, None], q)
-        m = (d3 >= 0) & (d4 <= d3)
-        q = np.where(m[:, None], b, q)
-        m = (d1 <= 0) & (d2 <= 0)
-        q = np.where(m[:, None], a, q)
+        i = np.flatnonzero(region == 0)
+        den = va[i] + vb[i] + vc[i]
+        q[i] = a[i] + ab[i] * (vb[i] / den)[:, None] + ac[i] * (vc[i] / den)[:, None]
+        i = np.flatnonzero(region == 1)
+        w = (d4[i] - d3[i]) / ((d4[i] - d3[i]) + (d5[i] - d6[i]))
+        q[i] = b[i] + (c[i] - b[i]) * w[:, None]
+        i = np.flatnonzero(region == 2)
+        q[i] = a[i] + ac[i] * (d2[i] / (d2[i] - d6[i]))[:, None]
+        i = np.flatnonzero(region == 4)
+        q[i] = a[i] + ab[i] * (d1[i] / (d1[i] - d3[i]))[:, None]
+    for code, corner in ((3, c), (5, b), (6, a)):
+        i = region == code
+        q[i] = corner[i]
     return q
 
 
@@ -98,20 +109,34 @@ def _tree(v, f):
 
 def distance_to(points, v, f, tree=None, k=CANDIDATES):
     """Distance de chaque point à la surface ``(v, f)`` : la plus petite distance exacte aux ``k`` triangles dont
-    le centre est le plus proche (jamais sous la vraie distance)."""
+    le centre est le plus proche (jamais sous la vraie distance). Morceaux de points répartis sur ``WORKERS``
+    fils (numpy et l'arbre rendent le GIL) ; chaque point ne dépend que de lui : résultat identique au bit près."""
     import numpy as np
 
     tree = tree or _tree(v, f)
     k = min(k, len(f))
+    corners = v[f]  # (triangles, 3 sommets, 3)
     out = np.empty(len(points))
     step = max(1, CHUNK // 2)
-    for s in range(0, len(points), step):
+
+    def part(s):
         pts = points[s:s + step]
         _d, cand = tree.query(pts, k=k)
-        cand = cand.reshape(len(pts), k)
+        tri = corners[cand.ravel()]
         p = np.repeat(pts, k, axis=0)
-        d = point_triangle_distance(p, *(v[f[cand.ravel(), j]] for j in range(3)))
+        d = point_triangle_distance(p, tri[:, 0], tri[:, 1], tri[:, 2])
         out[s:s + step] = d.reshape(len(pts), k).min(axis=1)
+
+    starts = range(0, len(points), step)
+    workers = max(1, min(WORKERS, (os.cpu_count() or 2) - 1, len(starts)))
+    if workers == 1:
+        for s in starts:
+            part(s)
+        return out
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(workers) as pool:
+        list(pool.map(part, starts))
     return out
 
 

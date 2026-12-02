@@ -2391,5 +2391,16 @@
   "Cautious roughing preset for this very small tip (reduced feeds, small step down), derived from the finishing preset: to check on the machine before real cutting.": "Préréglage d'ébauche prudent pour cette pointe très fine (avances réduites, petite passe), dérivé du préréglage de finition : à vérifier sur la machine avant de couper pour de vrai.",
   "Renumber": "Renuméroter",
   "Renumber: the newest tool of each shared number takes the next free number. Check the tool numbers on the setup sheet, then export again.": "Renuméroter : pour chaque numéro partagé, l'outil le plus récent prend le premier numéro libre. Vérifiez les numéros d'outil sur la fiche de réglage, puis relancez l'export.",
-  "Tools renumbered: {changes}. Export again.": "Outils renumérotés : {changes}. Relancez l'export."
+  "Tools renumbered: {changes}. Export again.": "Outils renumérotés : {changes}. Relancez l'export.",
+  "Use the graphics card": "Utiliser la carte graphique",
+  "Compute the 3D rotary finishing on the graphics card when it is usable (the processor is used otherwise)": "Calculer la finition 3D rotative sur la carte graphique quand elle est utilisable (sinon le processeur est utilisé)",
+  "Graphics card: {name}": "Carte graphique : {name}",
+  "Graphics card: checking...": "Carte graphique : détection en cours...",
+  "Graphics card: not usable, pyopencl is not installed (run scripts/install-gpu.ps1)": "Carte graphique : inutilisable, pyopencl n'est pas installé (lancez scripts/install-gpu.ps1)",
+  "Graphics card: not usable, no OpenCL card with double precision": "Carte graphique : inutilisable, aucune carte OpenCL en double précision",
+  "Graphics card: not usable ({reason})": "Carte graphique : inutilisable ({reason})",
+  "Graphics card: not checked yet": "Carte graphique : pas encore détectée",
+  "Use of the graphics card: on": "Utilisation de la carte graphique : activée",
+  "Use of the graphics card: off": "Utilisation de la carte graphique : désactivée",
+  "Use of the graphics card: automatic (on only if the card is usable)": "Utilisation de la carte graphique : automatique (activée seulement si la carte est utilisable)"
 }

@@ -1,0 +1,18 @@
+{
+  "_comment": "Paquets Python du calcul GPU (seuls ajouts de dependances acceptes) : Windows x64, Python 3.11. Installes par install.py dans un dossier propre a Fraiz, jamais dans le Python de FreeCAD.",
+  "python": "3.11",
+  "platform": "win_amd64",
+  "packages": [
+    {"name": "pyopencl", "version": "2026.1.5", "file": "pyopencl-2026.1.5-cp311-cp311-win_amd64.whl",
+     "sha256": "8bfe7455a2b22c5853996b2cfffc9371d1d4188a5506ebffb71bbbdb1b14ebbc", "license": "MIT"},
+    {"name": "pytools", "version": "2026.1.1", "file": "pytools-2026.1.1-py3-none-any.whl",
+     "sha256": "1f6d9a39c871b6dc761893373792f10b67886c83e38f2aa09b66e11f8c021436", "license": "MIT"},
+    {"name": "platformdirs", "version": "4.14.9", "file": "platformdirs-4.14.9-py3-none-any.whl",
+     "sha256": "d0d3a23e7ff282cfa94b77f5a22b81030dcb68ba0430f90c74f4bd8d090782ea", "license": "MIT"},
+    {"name": "typing_extensions", "version": "4.16.0", "file": "typing_extensions-4.16.0-py3-none-any.whl",
+     "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8", "license": "PSF-2.0"},
+    {"name": "siphash24", "version": "1.9", "file": "siphash24-1.9-cp311-cp311-win_amd64.whl",
+     "sha256": "9ce2d2c076c984696d656fb0ea81aaadfc145de90bf304e64a98bf08c034f47c",
+     "license": "Apache-2.0 OR LGPL-2.1-or-later"}
+  ]
+}

@@ -181,6 +181,7 @@ class CamOnlyManipulator(object):
             {"append": "CAM2027_Theme", "menuItem": "Std_DrawStyle"},
             {"append": "CAM2027_Language", "menuItem": "CAM2027_Theme"},
             {"append": "CAM2027_AdvancedMode", "menuItem": "Std_DrawStyle"},
+            {"append": "CAM2027_UseGpu", "menuItem": "Std_DrawStyle"},
             {"append": "CAM2027_ResetLayout", "menuItem": "Std_DrawStyle"},
             {"append": "CAM2027_ReportBug", "menuItem": "Std_WhatsThis"},
             {"append": "CAM2027_SuggestFeature", "menuItem": "CAM2027_ReportBug"},

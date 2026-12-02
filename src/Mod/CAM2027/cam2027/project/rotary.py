@@ -797,7 +797,13 @@ def _edge_rise(cutter, d):
 def _heights(model, jobs, cutter, reach, spec, bodies=None):
     """Hauteurs ``model.heights`` de chaque ``(theta, xs)`` ou ``(theta, xs, dy)`` : dans des processus à part quand
     ``spec`` (description de ``cutter``) est donnée et que le calcul est assez gros (``parallel_rotary``), sinon
-    ici, angle par angle. ``bodies`` : corps au-dessus de la pointe (``RotaryModel.heights``)."""
+    ici, angle par angle. ``bodies`` : corps au-dessus de la pointe (``RotaryModel.heights``). Carte graphique
+    d'abord quand elle est activée (``gpu.runner``, prototype : ``CAM2027_GPU=1``) ; repli ici sinon."""
+    from ..gpu import runner as gpu_runner
+
+    out = gpu_runner.rotary_heights(model, jobs, cutter, bodies)
+    if out is not None:
+        return out
     if spec is not None:
         from . import parallel_rotary
 
@@ -1073,11 +1079,14 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
                         clamped.append((xr[short], yr[short] / stock_radius, (lim - zz)[short]))
                     zz = np.where(short, lim, zz)
             run, start = [], None
+            # points usinés et leurs coordonnées tirés du tableau d'un coup (mêmes valeurs qu'élément par élément)
+            cut = (np.isfinite(zz) & (zz < top + 1e-9 + (0 if floor is not None else 1e9))).tolist()
+            pts = list(zip(xr.tolist(), yr.tolist(), zz.tolist()))
             for i in list(range(len(zz))) + [None]:
-                if i is not None and np.isfinite(zz[i]) and zz[i] < top + 1e-9 + (0 if floor is not None else 1e9):
+                if i is not None and cut[i]:
                     if not run:
                         start = i
-                    run.append((float(xr[i]), float(yr[i]), float(zz[i])))
+                    run.append(pts[i])
                     continue
                 # ébauche : un point seul est usiné aussi (plongée), sinon le niveau suivant le croirait enlevé
                 if len(run) >= (2 if floor is None else 1):
@@ -1635,10 +1644,16 @@ def cutter_from_spec(spec):
 
     kind, args = spec[0], spec[1:]
     if kind == "drop":  # boule ou torique, comme la finition à crête constante
-        return ball_or_bull(*args)
-    ocl = ocl_module()
-    return {"cyl": ocl.CylCutter, "cylcone": ocl.CylConeCutter, "cone": ocl.ConeCutter,
-            "ballcone": ocl.BallConeCutter, "bullcone": ocl.BullConeCutter}[kind](*args)
+        cutter = ball_or_bull(*args)
+    else:
+        ocl = ocl_module()
+        cutter = {"cyl": ocl.CylCutter, "cylcone": ocl.CylConeCutter, "cone": ocl.ConeCutter,
+                  "ballcone": ocl.BallConeCutter, "bullcone": ocl.BullConeCutter}[kind](*args)
+    try:  # forme exacte pour le calcul GPU (``gpu.runner.cutter_shape`` : OpenCamLib ne rend pas ses paramètres)
+        cutter.cam2027_shape = tuple(spec)
+    except AttributeError:
+        pass
+    return cutter
 
 
 def make_cutter(tool):

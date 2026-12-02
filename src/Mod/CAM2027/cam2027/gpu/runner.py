@@ -1,0 +1,467 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+"""Côté Fraiz du calcul GPU (``drop.py``) : un processus à part garde le contexte OpenCL et la pièce d'un appel à
+l'autre ; ``rotary_heights`` lui confie les hauteurs de la finition 3D rotative et rend None (calcul CPU actuel)
+dès que la carte n'est pas utilisable : interrupteur, pyopencl absent, pas de GPU double précision, auto-test
+faux, pilote planté (processus mort), délai dépassé, erreur du noyau. Après un échec, le GPU est coupé pour la
+session (pas de boucle d'essais) et la raison est écrite dans le journal.
+
+Activation : ``CAM2027_GPU=1`` / ``0`` impose (tests, essais) ; sinon la préférence « Utiliser la carte graphique »
+(``CAM2027/UseGpu`` : ``1`` / ``0`` ; absente = automatique : active seulement si la carte a été reconnue et son
+auto-test réussi par la détection ci-dessous). ``CAM2027_GPU_SITE`` : dossier de pyopencl ; sinon celui installé par
+``install.py`` (``install.default_site``)."""
+
+import os
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+ENV_SWITCH = "CAM2027_GPU"
+ENV_SITE = "CAM2027_GPU_SITE"
+#: secondes sans nouvelle du processus GPU au-delà desquelles il est arrêté (démarrage compris : import de
+#: pyopencl, compilation du noyau, grille de la pièce)
+STALL_S = 60.0
+#: en dessous (facettes × angles), le CPU suffit (démarrage du processus GPU : 2 à 5 s)
+MIN_TRIANGLE_ANGLES = 200000
+
+PARAM = "User parameter:BaseApp/Preferences/CAM2027"
+PREF_KEY = "UseGpu"
+
+#: détection (sonde dans un processus à part, une fois par dossier de pyopencl) : état idle / checking / ok / none ;
+#: ``code`` de l'échec : no_site, no_gpu, failed
+_DETECT = {"state": "idle", "site": None, "name": "", "code": "", "text": "", "thread": None}
+
+#: ``sent`` / ``recv`` / ``answers`` : requêtes numérotées au processus GPU, qui répond dans l'ordre ; un calcul
+#: lancé pendant l'attente d'un autre (interface rafraîchie, recalcul automatique) attend son tour sans prendre
+#: la réponse du premier. ``files`` : numéro des fichiers d'échange (jamais réutilisé).
+_STATE = {"proc": None, "lines": None, "device": None, "disabled": None, "tmp": None, "models": {},
+          "sent": 0, "recv": 0, "answers": {}, "files": 0}
+
+
+def _log(text):
+    try:
+        import FreeCAD
+
+        FreeCAD.Console.PrintLog("CAM2027 GPU: %s\n" % text)
+    except Exception:
+        pass
+
+
+def _warn(text):
+    try:
+        import FreeCAD
+
+        FreeCAD.Console.PrintWarning("CAM2027 GPU: %s\n" % text)
+    except Exception:
+        pass
+
+
+def status():
+    """``(actif, texte)`` : état du calcul GPU pour la session (journal, essais)."""
+    if _STATE["disabled"]:
+        return False, _STATE["disabled"]
+    return bool(_STATE["device"]), _STATE["device"] or "not started"
+
+
+def reset():
+    """Oublie un échec et arrête le processus GPU (essais)."""
+    _stop()
+    _STATE["disabled"] = None
+    _STATE["device"] = None
+
+
+def _stall_s():
+    """Délai fini et positif (``CAM2027_GPU_STALL_S`` ; sinon ``STALL_S``) : un processus figé est toujours arrêté."""
+    import math
+
+    try:
+        v = float(os.environ.get("CAM2027_GPU_STALL_S", STALL_S))
+    except ValueError:
+        return STALL_S
+    return v if math.isfinite(v) and v > 0.0 else STALL_S
+
+
+def site_dir():
+    """Dossier de pyopencl : ``CAM2027_GPU_SITE`` s'il est posé (même vide : rien), sinon celui livré avec Fraiz
+    (``<dossier de Fraiz>/gpu/site``, copie autonome), sinon celui installé par ``install.py`` pour l'utilisateur,
+    sinon ``""``."""
+    if ENV_SITE in os.environ:
+        return os.environ[ENV_SITE]
+    from . import install
+
+    for site in (install.bundled_site(), install.default_site()):
+        if site and install.installed(site):
+            return site
+    return ""
+
+
+def preference():
+    """Préférence « Utiliser la carte graphique » : True, False, ou None (automatique, pas encore choisie)."""
+    try:
+        import FreeCAD
+
+        value = FreeCAD.ParamGet(PARAM).GetString(PREF_KEY, "")
+    except Exception:
+        return None
+    return {"1": True, "0": False}.get(value)
+
+
+def set_preference(on):
+    """Enregistre le choix de l'utilisateur (True / False) ; None : retour à l'automatique."""
+    import FreeCAD
+
+    FreeCAD.ParamGet(PARAM).SetString(PREF_KEY, "" if on is None else ("1" if on else "0"))
+
+
+def _probe(site):
+    """Sonde (bloquante, dans le fil de ``start_detection``) : ``(ok, nom de la carte ou code, texte)``. Lance le
+    processus GPU (``drop.py``, qui fait son auto-test) puis l'arrête : aucun calcul."""
+    if not site or not os.path.isdir(os.path.join(site, "pyopencl")):
+        return False, "no_site", "pyopencl is not installed (scripts\\install-gpu.ps1)"
+    exe = _python()
+    if exe is None:
+        return False, "failed", "no Python to start the GPU process"
+    from ..project import workers
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    p = None
+    try:
+        p = workers.start([exe, "-I", os.path.join(here, "drop.py"), site], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        q = queue.Queue()
+        threading.Thread(target=_reader, args=(p.stdout, q), daemon=True).start()
+        line = q.get(timeout=_stall_s())
+    except Exception as e:  # délai, processus mort
+        return False, "failed", "%s: %s" % (type(e).__name__, e)
+    finally:
+        if p is not None:
+            workers.kill_workers([p])
+    if line and line.startswith("R "):
+        return True, line[2:], ""
+    text = line[2:] if line and line.startswith("E ") else "the GPU process stopped"
+    return False, ("no_gpu" if "double precision" in text else "failed"), text
+
+
+def start_detection(force=False):
+    """Lance la détection sans bloquer (fil + processus à part) ; ne fait rien si elle est faite ou en cours pour le
+    même dossier de pyopencl (résultat gardé en mémoire pour la session). Retourne l'état."""
+    site = site_dir()
+    d = _DETECT
+    if d["state"] in ("checking", "ok", "none") and d["site"] == site and not force:
+        return d["state"]
+    d.update(state="checking", site=site, name="", code="", text="")
+
+    def run():
+        try:
+            ok, name_or_code, text = _probe(site)
+        except Exception as e:
+            ok, name_or_code, text = False, "failed", "%s: %s" % (type(e).__name__, e)
+        if d["site"] != site:  # dossier changé entre-temps : résultat périmé
+            return
+        if ok:
+            d.update(state="ok", name=name_or_code)
+        else:
+            d.update(state="none", code=name_or_code, text=text)
+
+    t = threading.Thread(target=run, name="fraiz-gpu-detect", daemon=True)
+    d["thread"] = t
+    t.start()
+    return "checking"
+
+
+def detection():
+    """Copie du résultat de détection (état idle / checking / ok / none, name, code, text)."""
+    return {k: v for k, v in _DETECT.items() if k != "thread"}
+
+
+def reset_detection():
+    _DETECT.update(state="idle", site=None, name="", code="", text="", thread=None)
+
+
+def status_text():
+    """Texte (traduit) de l'état : carte détectée ou raison de l'absence, et réglage de l'utilisateur."""
+    from ..i18n import tr
+
+    d = _DETECT
+    if d["state"] == "ok":
+        card = tr("Graphics card: {name}", name=d["name"])
+    elif d["state"] == "checking":
+        card = tr("Graphics card: checking...")
+    elif d["state"] == "none":
+        if d["code"] == "no_site":
+            card = tr("Graphics card: not usable, pyopencl is not installed (run scripts/install-gpu.ps1)")
+        elif d["code"] == "no_gpu":
+            card = tr("Graphics card: not usable, no OpenCL card with double precision")
+        else:
+            card = tr("Graphics card: not usable ({reason})", reason=d["text"])
+    else:
+        card = tr("Graphics card: not checked yet")
+    pref = preference()
+    if pref is None:
+        mode = tr("Use of the graphics card: automatic (on only if the card is usable)")
+    else:
+        mode = tr("Use of the graphics card: on") if pref else tr("Use of the graphics card: off")
+    return card + "\n" + mode
+
+
+def enabled():
+    """Le calcul GPU est-il voulu ? Variable d'environnement (``1`` / ``0``) d'abord, puis préférence ; en
+    automatique : seulement si la détection a réussi (lancée au besoin, sans attendre : CPU d'ici là)."""
+    env = os.environ.get(ENV_SWITCH)
+    if env in ("0", "1"):
+        return env == "1"
+    pref = preference()
+    if pref is not None:
+        return pref
+    start_detection()
+    return _DETECT["state"] == "ok"
+
+
+def cutter_shape(cutter):
+    """``(kind, R, params)`` du noyau GPU (``drop.cutter_params``) pour une fraise OpenCamLib ; None : fraise non
+    prise en charge (calcul CPU). Boule et plate : rayon lu sur la fraise ; torique et boule-cône : paramètres
+    exacts posés par ``rotary.cutter_from_spec`` (``cam2027_shape``), OpenCamLib ne les rend pas."""
+    from . import drop
+
+    name = type(cutter).__name__
+    if name == "BallCutter":
+        return drop.KINDS["ball"], float(cutter.getRadius()), []
+    if name == "CylCutter":
+        return drop.cutter_params("cyl", float(cutter.getDiameter()))
+    spec = getattr(cutter, "cam2027_shape", None)
+    if not spec or abs(float(cutter.getDiameter()) - float(spec[2 if spec[0] == "ballcone" else 1])) > 1e-12:
+        return None
+    if name == "BullCutter" and spec[0] == "drop":
+        return drop.cutter_params("bull", float(spec[1]), float(spec[2]))
+    if name == "BallConeCutter" and spec[0] == "ballcone":
+        return drop.cutter_params("ballcone", float(spec[1]), float(spec[2]), float(spec[3]))
+    return None
+
+
+def wanted(model, jobs, cutter):
+    if _STATE["disabled"] or not jobs or not enabled():
+        return False
+    shape = cutter_shape(cutter)
+    if shape is None:  # boule, plate, torique, boule-cône (T11) ; autres fraises : CPU
+        return False
+    from . import drop
+
+    # torique : pas plus rapide que le CPU (solveur d'ellipse par arête, banc du 02/12 : x0,8 à x2,1) ; noyau
+    # gardé et testé, activé seulement par ``CAM2027_GPU_BULL=1`` tant qu'il n'est pas optimisé
+    if shape[0] == drop.KINDS["bull"] and os.environ.get("CAM2027_GPU_BULL") != "1":
+        return False
+    try:
+        mini = int(os.environ.get("CAM2027_GPU_MIN", MIN_TRIANGLE_ANGLES))
+    except ValueError:
+        mini = MIN_TRIANGLE_ANGLES
+    return len(model.f) * len(jobs) >= mini
+
+
+def _python():
+    try:
+        import FreeCAD
+
+        exe = os.path.join(FreeCAD.getHomePath(), "bin", "python.exe")
+        if os.path.isfile(exe):
+            return exe
+    except Exception:
+        pass
+    return sys.executable if os.path.basename(sys.executable).lower().startswith("python") else None
+
+
+def _reader(stream, q):
+    for line in iter(stream.readline, ""):
+        q.put(line.rstrip("\n"))
+    q.put(None)  # fin : processus mort
+
+
+def _stop():
+    p = _STATE["proc"]
+    _STATE["proc"] = None
+    if p is not None:
+        try:
+            from ..project import workers
+
+            workers.kill_workers([p])
+        except Exception:
+            try:
+                p.kill()
+            except OSError:
+                pass
+
+
+def _next(q, stall, tick=None, done=None):
+    """Ligne suivante du processus GPU ; ``RuntimeError`` si rien pendant ``stall`` secondes ou s'il est mort.
+    ``done()`` vrai après ``tick`` (réponse déjà lue par un calcul imbriqué) : None."""
+    end = time.monotonic() + stall
+    while True:
+        try:
+            line = q.get(timeout=0.05)
+        except queue.Empty:
+            if tick is not None:
+                t = time.monotonic()
+                tick()
+                end += time.monotonic() - t  # temps rendu à l'interface (calcul imbriqué compris) : pas une attente
+                if done is not None and done():
+                    return None
+            if time.monotonic() > end:
+                raise RuntimeError("no answer from the GPU process for %.0f s (driver hang?)" % stall)
+            continue
+        if line is None:
+            code = "?"
+            if _STATE["proc"] is not None:
+                try:
+                    code = _STATE["proc"].wait(2.0)
+                except Exception:
+                    pass
+            raise RuntimeError("the GPU process stopped (exit code %s)" % code)
+        return line
+
+
+def _ensure(tick=None):
+    p = _STATE["proc"]
+    if p is not None and p.poll() is None:
+        return
+    site = site_dir()
+    exe = _python()
+    if exe is None:
+        raise RuntimeError("no Python to start the GPU process")
+    if site and not os.path.isdir(os.path.join(site, "pyopencl")):
+        raise RuntimeError("pyopencl not found in %s" % site)
+    from ..project import workers
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    p = workers.start([exe, "-I", os.path.join(here, "drop.py"), site], stdin=subprocess.PIPE,
+                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+    q = queue.Queue()
+    threading.Thread(target=_reader, args=(p.stdout, q), daemon=True).start()
+    _STATE["proc"], _STATE["lines"] = p, q
+    _STATE["models"] = {}
+    _STATE["sent"], _STATE["recv"], _STATE["answers"] = 0, 0, {}
+    _STATE["starting"] = True  # un calcul relancé pendant ce démarrage (tick) passe sur le CPU
+    try:
+        line = _next(q, _stall_s(), tick)
+    finally:
+        _STATE["starting"] = False
+    if not line.startswith("R "):
+        raise RuntimeError(line[2:] if line.startswith("E ") else line)
+    _STATE["device"] = line[2:]
+    _log("device %s" % _STATE["device"])
+
+
+def _tmp():
+    if _STATE["tmp"] is None or not os.path.isdir(_STATE["tmp"]):
+        _STATE["tmp"] = tempfile.mkdtemp(prefix="cam2027-gpu-")
+        import atexit
+        import shutil
+
+        atexit.register(shutil.rmtree, _STATE["tmp"], True)
+    return _STATE["tmp"]
+
+
+def _model_path(model):
+    """Pièce écrite une fois par modèle (le processus la garde en mémoire)."""
+    import numpy as np
+
+    key = id(model)
+    hit = _STATE["models"].get(key)
+    if hit is not None and hit[0] is model:
+        return hit[1]
+    _STATE["files"] += 1
+    path = os.path.join(_tmp(), "model%d.npy.npz" % _STATE["files"])
+    np.savez(path, v=model.v, f=model.f, y=model.y, z=model.z, r_all=np.array(model._r_all()))
+    _STATE["models"] = {key: (model, path)}
+    return path
+
+
+def _keep_alive(gui):
+    """Interface vivante pendant l'attente du GPU (Fraiz) : elle peut y relancer un calcul (recalcul automatique)."""
+    if gui:
+        from ..project.operations import keep_gui_alive
+
+        keep_gui_alive()
+
+
+def rotary_heights(model, jobs, cutter, bodies=None):
+    """Hauteurs ``model.heights(theta, xs, cutter, reach, dy, bodies)`` de chaque job par la carte graphique ;
+    None : calcul CPU (GPU indisponible ou en échec, coupé pour la session)."""
+    if not wanted(model, jobs, cutter):
+        return None
+    if _STATE.get("starting"):  # relancé par l'interface pendant le démarrage du processus GPU (moins d'une seconde)
+        _log("nested call while the GPU process starts: computing on the processor")
+        return None
+    import numpy as np
+
+    from ..project import progress
+
+    gui = False
+    try:
+        import FreeCAD
+
+        gui = bool(FreeCAD.GuiUp)
+    except Exception:
+        pass
+
+    def tick():
+        _keep_alive(gui)
+
+    t0 = time.time()
+    try:
+        _ensure(tick)
+        q, proc = _STATE["lines"], _STATE["proc"]
+        _STATE["files"] += 1
+        task = os.path.join(_tmp(), "task%d.npz" % _STATE["files"])
+        xs = [np.asarray(j[1], dtype=float) for j in jobs]
+        kind, radius, params = cutter_shape(cutter)
+        np.savez(task, model=np.array(_model_path(model)), R=np.array(radius), kind=np.array(kind),
+                 params=np.array(params, dtype=float),
+                 bodies=np.array([tuple(map(float, b)) for b in bodies or ()], dtype=float).reshape(-1, 2),
+                 thetas=np.array([j[0] for j in jobs], dtype=float),
+                 dys=np.array([j[2] if len(j) > 2 else 0.0 for j in jobs], dtype=float),
+                 sizes=np.array([len(x) for x in xs], dtype=np.int64),
+                 xs=np.concatenate(xs) if xs else np.zeros(0))
+        proc.stdin.write(task + "\n")
+        proc.stdin.flush()
+        ticket = _STATE["sent"]
+        _STATE["sent"] += 1
+        base = progress.current()["done"] if progress.active() else 0
+        progress.ensure_work(len(jobs))
+        answers = _STATE["answers"]
+        while ticket not in answers:
+            if _STATE["proc"] is not proc:  # arrêté par un calcul imbriqué (échec, arrêt) pendant l'attente
+                raise RuntimeError("the GPU process was stopped during another computation")
+            line = _next(q, _stall_s(), tick, lambda: ticket in answers or _STATE["proc"] is not proc)
+            if line is None:  # réponse lue par un calcul imbriqué, ou processus arrêté par lui : vu en haut
+                continue
+            if line.startswith("P "):
+                if _STATE["recv"] == ticket:  # avancement de la requête en cours de calcul : la nôtre
+                    done, total = (int(v) for v in line.split()[1:3])
+                    if total:
+                        progress.advance(base + int(len(jobs) * done / total))
+                continue
+            answers[_STATE["recv"]] = line  # réponse de la plus ancienne requête : la nôtre ou une autre en attente
+            _STATE["recv"] += 1
+        line = answers.pop(ticket)
+        if not line.startswith("D "):
+            raise RuntimeError(line[2:] if line.startswith("E ") else line)
+        z = np.load(line[2:])
+        for f in (task, line[2:]):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+        progress.advance(base + len(jobs))
+        sizes = np.array([len(x) for x in xs], dtype=np.int64)
+        out = np.split(z, np.cumsum(sizes)[:-1])
+        _log("%d lines, %d points in %.2f s" % (len(jobs), int(sizes.sum()), time.time() - t0))
+        return out
+    except Exception as e:  # tout échec du GPU (y compris mémoire, fichier tronqué) : calcul CPU
+        _stop()
+        _STATE["disabled"] = "%s: %s" % (type(e).__name__, e)
+        _warn("disabled for this session, computing on the processor: %s" % _STATE["disabled"])
+        return None
+    except BaseException:  # « Arrêter le calcul » : le processus GPU est arrêté, l'arrêt remonte
+        _stop()
+        raise

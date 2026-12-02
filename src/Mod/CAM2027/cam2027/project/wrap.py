@@ -142,7 +142,8 @@ def wrap_moves(moves, radius, center, sign, feed, plunge_feed, max_a_deg_min=Non
     if radius <= 0:
         raise UserError("wrapping radius must be positive")
     stats = {} if stats is None else stats
-    cy, _cz = center
+    cy, cz = center
+    z0 = cz + radius  # Z machine de la surface du brut (``to_machine``)
     lines = ["G94"]
     prev = None  # (x, y, z) déroulés
     inverse = False
@@ -178,25 +179,28 @@ def wrap_moves(moves, radius, center, sign, feed, plunge_feed, max_a_deg_min=Non
             lines.append("G93")
             inverse = True
         px, py, pz = prev
+        dx, dy, dz = x - px, y - py, z - pz
         r_mid = radius + (z + pz) / 2.0
-        arc = abs(y - py) * r_mid / radius  # longueur d'arc au rayon de coupe
-        n = max(1, int(math.ceil(max(math.hypot(x - px, arc) / MAX_SEGMENT_MM,
-                                     math.degrees(abs(y - py) / radius) / MAX_SEGMENT_DEG, 1e-9))))
+        arc = abs(dy) * r_mid / radius  # longueur d'arc au rayon de coupe
+        n = max(1, int(math.ceil(max(math.hypot(dx, arc) / MAX_SEGMENT_MM,
+                                     math.degrees(abs(dy) / radius) / MAX_SEGMENT_DEG, 1e-9))))
+        prev = (x, y, z)
+        # même longueur pour chaque segment (calculée une fois, mêmes opérations : ``to_machine`` déroulé ici, A
+        # écrit une fois ; le parcours de la figurine a 120 000 coupes)
+        length = math.sqrt((dx / n) ** 2 + (arc / n) ** 2 + (dz / n) ** 2)
+        # pointe près de l'axe : elle bouge à peine mais le corps de la fraise tourne ; comme pour les parois
+        # radiales, un quart du déplacement à la surface du brut (et la rotation n'est jamais sautée)
+        length = max(length, 0.25 * abs(dy) / n)
+        if length < 1e-9:
+            continue
+        inv = rate / length
         for k in range(1, n + 1):
             t = float(k) / n
-            qx, qy, qz = px + (x - px) * t, py + (y - py) * t, pz + (z - pz) * t
-            length = math.sqrt(((x - px) / n) ** 2 + (arc / n) ** 2 + ((z - pz) / n) ** 2)
-            # pointe près de l'axe : elle bouge à peine mais le corps de la fraise tourne ; comme pour les parois
-            # radiales, un quart du déplacement à la surface du brut (et la rotation n'est jamais sautée)
-            length = max(length, 0.25 * abs(y - py) / n)
-            if length < 1e-9:
-                continue
-            X, A, Z = to_machine(qx, qy, qz, radius, center, sign)
-            a = float("%.4f" % A)
-            f = bounded_inverse_feed(rate / length, a, last_a, max_a_deg_min, stats, length, precision)
-            lines.append("G1 X%.4f A%.4f Z%.4f F%.4f" % (X, A, Z, f))
+            a_txt = "%.4f" % (sign * math.degrees((py + dy * t) / radius))
+            a = float(a_txt)
+            f = bounded_inverse_feed(inv, a, last_a, max_a_deg_min, stats, length, precision)
+            lines.append("G1 X%.4f A%s Z%.4f F%.4f" % (px + dx * t, a_txt, z0 + (pz + dz * t), f))
             last_a = a
-        prev = (x, y, z)
     if inverse:
         lines.append("G94")
     return lines
@@ -209,23 +213,21 @@ def preview_polylines(moves, radius, center):
     l'angle y / R autour de l'axe : (x, cy + r sin θ, cz + r cos θ) avec r = R + z.
     """
     cy, cz = center
-
-    def on_part(x, y, z):
-        theta, r = y / radius, radius + z
-        return FreeCAD.Vector(x, cy + r * math.sin(theta), cz + r * math.cos(theta))
-
+    vec, sin, cos = FreeCAD.Vector, math.sin, math.cos
     out, current, prev = [], [], None
-    for kind, x, y, z in moves:
+    for kind, x, y, z in moves:  # ``on_part`` déroulé : 120 000 points sur la figurine
         if kind == "rapid" or prev is None:
             if len(current) > 1:
                 out.append(current)
-            current = [on_part(x, y, z)]
+            theta, r = y / radius, radius + z
+            current = [vec(x, cy + r * sin(theta), cz + r * cos(theta))]
         else:
             px, py, pz = prev
             n = max(1, int(math.ceil(math.degrees(abs(y - py) / radius) / MAX_SEGMENT_DEG)))
             for k in range(1, n + 1):  # un segment déroulé devient une hélice sur la pièce
                 t = float(k) / n
-                current.append(on_part(px + (x - px) * t, py + (y - py) * t, pz + (z - pz) * t))
+                theta, r = (py + (y - py) * t) / radius, radius + (pz + (z - pz) * t)
+                current.append(vec(px + (x - px) * t, cy + r * sin(theta), cz + r * cos(theta)))
         prev = (x, y, z)
     if len(current) > 1:
         out.append(current)
@@ -237,7 +239,9 @@ def path_gcode(lines):
     out = []
     for line in lines:
         words = line.split()
-        out.append(" ".join("F%.6f" % (float(w[1:]) * _PATH_FEED_SCALE) if w.startswith("F") else w for w in words))
+        if "F" in line:  # sans F : mots seulement remis bout à bout
+            words = ["F%.6f" % (float(w[1:]) * _PATH_FEED_SCALE) if w[0] == "F" else w for w in words]
+        out.append(" ".join(words))
     return out
 
 
