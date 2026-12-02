@@ -486,6 +486,8 @@ def create_operation(proj, k, label, asm_id, preset_id, base, index_deg=None):
     a, tool, _h = lib.resolve_assembly(asm_id)
     values = tool.preset(preset_id).resolve(tool)
     params = default_params(k, tool, values)
+    if k in ("millface", "offsetpocket"):
+        base = opsmod.drawing_faces(proj.doc, base)  # dessin sélectionné entier : ses faces, pas la pièce (C116)
     if opsmod.whole_part_means_auto(k, base):
         base = []  # pièce sélectionnée en entier : comme sans sélection (fonds de poche, faces du dessus...)
     explicit = bool(base)

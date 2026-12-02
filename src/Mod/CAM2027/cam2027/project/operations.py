@@ -348,6 +348,28 @@ def whole_part_means_auto(kind, base):
     return kind in ("millface", "offsetpocket") and bool(base) and all(not subs for _o, subs in base)
 
 
+def drawing_faces(doc, base):
+    """Dessin 2D sélectionné entier (sans sous-élément) : ses faces. Une face de dessin (« Cercle_Face », plate, sans
+    solide) donne ses faces ; un vecteur fermé (« Cercle ») donne celles de sa face générée ``<nom>_Face``. Avant, la
+    poche les prenait pour « toute la pièce » et cherchait seule des fonds : « rien à usiner trouvé » (C116)."""
+    from . import sheet as sheetmod
+
+    out = []
+    for obj, subs in base or []:
+        shape = getattr(obj, "Shape", None)
+        flat = (not subs and shape is not None and not shape.isNull() and not shape.countElement("Solid")
+                and shape.BoundBox.ZLength <= 1e-6)
+        if flat and not shape.countElement("Face"):
+            gen = doc.getObject(obj.Name + sheetmod.FACE_SUFFIX)
+            if gen is not None and getattr(gen, "Shape", None) is not None and gen.Shape.countElement("Face"):
+                obj, shape = gen, gen.Shape
+        if flat and shape.countElement("Face"):
+            out.append((obj, ["Face%d" % (i + 1) for i in range(shape.countElement("Face"))]))
+        else:
+            out.append((obj, subs))
+    return out
+
+
 def floor_groups(base, tol=1e-3):
     """Fonds de poche de ``base`` regroupés par hauteur, du plus haut au plus bas : ``[(z, base)]`` ; None si
     ``base`` contient autre chose que des faces planes horizontales. FreeCAD usine des fonds sélectionnés
