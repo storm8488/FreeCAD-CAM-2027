@@ -17,6 +17,41 @@ from . import opblocks, state, theme
 from .inspector import Page
 from .labels import preset_label
 
+class ElidedButton(QtWidgets.QToolButton):
+    """Bouton dont le libellé est abrégé (« … », infobulle = libellé complet) au lieu d'élargir le panneau."""
+
+    def __init__(self, text):
+        super(ElidedButton, self).__init__()
+        self._full = text
+        self.setToolTip(text)
+        self.setText(text)
+
+    def sizeHint(self):
+        return QtCore.QSize(40, super(ElidedButton, self).sizeHint().height())
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def resizeEvent(self, ev):
+        room = self.width() - self.iconSize().width() - 24
+        text = self.fontMetrics().elidedText(self._full, QtCore.Qt.ElideRight, max(room, 20))
+        if text != self.text():
+            self.setText(text)
+        super(ElidedButton, self).resizeEvent(ev)
+
+
+#: (clé, libellé, icône) des opérations 4 axes proposées quand le job a un axe A ; la clé est la stratégie du
+#: dialogue rotatif (« rotary » : le dialogue sans stratégie imposée, « wrap_engrave » : celui de la gravure enroulée)
+FOUR_AXIS = (
+    ("rotary4_rough", "4-axis roughing", "cmd-rotary"),
+    ("rotary4_finish", "4-axis finishing", "cmd-rotary"),
+    ("rotary4_rest", "4-axis rest machining", "cmd-rotary"),
+    ("rotary", "Rotary machining (A axis)", "cmd-rotary"),
+    ("wrap_engrave", "Wrapped engraving (A axis)", "cmd-wrap-engrave"),
+    ("wrap_contour", "Wrapped contour (continuous A axis)", "cmd-rotary"),
+    ("wrap_pocket", "Wrapped pocket (continuous A axis)", "cmd-rotary"),
+)
+
 
 class AddOperationPage(Page):
     def __init__(self, proj, base, parent=None):
@@ -49,14 +84,14 @@ class AddOperationPage(Page):
 
         # 1. résultat : une famille par bouton
         b1 = block("result", "1. What result do you want?", "cmd-add-operation")
+        self._build_four_axis(b1)
         self.family_buttons = {}
         grid = QtWidgets.QGridLayout()
         grid.setSpacing(4)
         self.family_group = QtWidgets.QButtonGroup(self)
         self.family_group.setExclusive(True)
         for i, (key, label, icon, _kinds) in enumerate(families.FAMILIES):
-            b = QtWidgets.QToolButton()
-            b.setText(tr(label))
+            b = ElidedButton(tr(label))
             b.setIcon(theme.icon(icon))
             b.setCheckable(True)
             b.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
@@ -64,7 +99,7 @@ class AddOperationPage(Page):
             b.setProperty("family", key)
             b.clicked.connect(lambda _c=False, k=key: self._pick_family(k))
             self.family_group.addButton(b)
-            grid.addWidget(b, i // 2, i % 2)
+            grid.addWidget(b, i, 0)  # une colonne : deux colonnes dépassaient la largeur du panneau
             self.family_buttons[key] = b
         b1.body_layout.addLayout(grid)
 
@@ -101,6 +136,8 @@ class AddOperationPage(Page):
         theme.set_role(self.tool_note, "warning")
         b3.add_widget(self.tool_note)
         self.preset = QtWidgets.QComboBox()
+        self.preset.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.preset.setMinimumContentsLength(10)  # le libellé d'un préréglage long n'élargit pas le panneau
         b3.add_row(tr("Cutting preset"), self.preset)
         self.compatible = opblocks.muted("")
         b3.add_row(tr("Compatible tools"), self.compatible)
@@ -141,6 +178,35 @@ class AddOperationPage(Page):
             # faces / arêtes sélectionnées : le contour est le résultat le plus courant
             first = "contour"
         self._pick_family(first)
+
+    def _build_four_axis(self, b1):
+        """Groupe « 4 axes », en premier, quand le job a un axe A : chaque bouton ouvre le dialogue de l'opération."""
+        self.four_axis_buttons = {}
+        self.four_axis_group = None
+        if not self.proj.machine.rotary.present:
+            return
+        group = QtWidgets.QGroupBox(tr("4 axes"))
+        grid = QtWidgets.QGridLayout(group)
+        grid.setSpacing(4)
+        for i, (key, label, icon) in enumerate(FOUR_AXIS):
+            b = ElidedButton(tr(label))
+            b.setIcon(theme.icon(icon))
+            b.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+            b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+            b.clicked.connect(lambda _c=False, k=key: self._open_four_axis(k))
+            grid.addWidget(b, i, 0)  # une colonne : deux colonnes dépassaient la largeur du panneau
+            self.four_axis_buttons[key] = b
+        b1.body_layout.addWidget(group)
+        self.four_axis_group = group
+
+    def _open_four_axis(self, key):
+        from . import commands
+
+        with undo.transaction(self.proj.doc, tr("Add operation")):
+            if key == "wrap_engrave":
+                commands.open_wrap_dialog(self.proj)
+            else:
+                commands.open_wrap_dialog(self.proj, rotary=True, kind=None if key == "rotary" else key)
 
     # -- choix ---------------------------------------------------------------------------------------
 

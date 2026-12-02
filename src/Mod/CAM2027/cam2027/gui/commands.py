@@ -454,18 +454,18 @@ class ProjectOnPart(_Base):
         dialogpage.run(ProjectionDialog(proj, None), work, doc=proj.doc)
 
 
-def open_wrap_dialog(proj, op=None, rotary=False):
+def open_wrap_dialog(proj, op=None, rotary=False, kind=None):
     """Création ou modification d'une gravure enroulée (``rotary`` : contour, poche ou finition 3D rotatifs) ;
     retourne l'opération ou None."""
     from .wrapdlg import WrapDialog
     from ..project import rotary as rotarymod
 
     selected = [s.Object for s in FreeCADGui.Selection.getSelectionEx() if s.Object.Document.Name == proj.doc.Name]
-    kind = proj.registry.get(op.Name, {}).get("kind") if op is not None else None
-    if rotary or kind in rotarymod.KINDS or kind in rotarymod.KINDS4:
+    op_kind = proj.registry.get(op.Name, {}).get("kind") if op is not None else None
+    if rotary or op_kind in rotarymod.KINDS or op_kind in rotarymod.KINDS4:
         from .rotarydlg import RotaryDialog
 
-        dlg = RotaryDialog(proj, None, selected=selected, op=op)
+        dlg = RotaryDialog(proj, None, selected=selected, op=op, kind=kind)
     else:
         dlg = WrapDialog(proj, None, selected=selected, op=op)
     from . import dialogpage
