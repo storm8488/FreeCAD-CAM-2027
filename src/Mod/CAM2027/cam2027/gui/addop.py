@@ -53,6 +53,13 @@ FOUR_AXIS = (
 )
 
 
+#: stratégies qui n'usinent que ce qui est choisi (dessin, arêtes) : sans sélection, rien à faire sur la pièce (C099)
+SELECTION_REQUIRED = ("engrave", "vcarve")
+#: sans sélection, la gravure prend tous les dessins 2D du projet (C101 : « toutes les formes du SVG »)
+DRAWING_DEFAULT_KINDS = ("engrave",)
+SELECTION_NOTE = "Select first the drawing shapes or edges to machine (3D view or model tree): this strategy only machines the selection."
+
+
 class AddOperationPage(Page):
     def __init__(self, proj, base, parent=None):
         super(AddOperationPage, self).__init__(tr("Add operation"), parent)
@@ -152,10 +159,19 @@ class AddOperationPage(Page):
         self.name.setProperty("auto", True)
         self.name.textEdited.connect(lambda _t: self.name.setProperty("auto", False))  # nom tapé : ne plus le remplacer
         b4.add_row(tr("Name"), self.name)
-        self.sel_label = QtWidgets.QLabel(", ".join("%s: %s" % (o.Label, " ".join(subs) or tr("whole")) for o, subs in self.base)
-                                          or tr("(nothing selected: whole part, or pocket floors / top faces found automatically)"))
+        self.sel_label = QtWidgets.QLabel()
         self.sel_label.setWordWrap(True)
         b4.add_row(tr("Geometry (selection)"), self.sel_label)
+        # C099 : une stratégie qui ne peut rien faire sans sélection le dit avant la création, pas après
+        self.selection_note = QtWidgets.QLabel()
+        self.selection_note.setWordWrap(True)
+        theme.set_role(self.selection_note, "warning")
+        self.selection_note.hide()
+        b4.add_widget(self.selection_note)
+        # C100 : la page suit la sélection (arbre, vue 3D) faite après son ouverture ; regroupée en un appel
+        self._selection_timer = QtCore.QTimer(self)
+        self._selection_timer.setSingleShot(True)
+        self._selection_timer.timeout.connect(self.selection_changed)
         # [N4] enfant de la page dès sa création : sans axe A il n'est posé dans aucune mise en page ; sans parent
         # c'était une fenêtre cachée détruite côté C++ par le ramasse-miettes de Python à un moment quelconque, au
         # besoin pendant que PySide parcourait ``QApplication.allWidgets()`` : tas corrompu (T4-6)
@@ -177,6 +193,7 @@ class AddOperationPage(Page):
         self.preset.currentIndexChanged.connect(lambda _i: setattr(self.asm, "preset_id", self.preset.currentData()))
         self.add_buttons(tr("Create the operation"), tr("Cancel"))
         self._opsmod = opsmod
+        self._refresh_geometry()
         first = families.FAMILIES[0][0]
         if self.base and all(subs for _o, subs in self.base):
             # faces / arêtes sélectionnées : le contour est le résultat le plus courant
@@ -273,6 +290,7 @@ class AddOperationPage(Page):
         from ..tools.model import TOOL_TYPES
 
         self.compatible.setText(", ".join(tr(TOOL_TYPES[t][0]) for t in families.tool_types(kind) if t in TOOL_TYPES) or "-")
+        self._refresh_geometry()
         self.asm.blockSignals(True)
         self.asm.set_kind(kind)
         self.asm.blockSignals(False)
@@ -284,6 +302,47 @@ class AddOperationPage(Page):
             while ("%s %d" % (label, n)) in used:
                 n += 1
             self.name.setText("%s %d" % (label, n))
+
+    def schedule_selection(self):
+        """Sélection changée dans FreeCAD (``shell``) : relue une fois, après la rafale d'évènements."""
+        self._selection_timer.start(0)
+
+    def selection_changed(self):
+        """C100 : la sélection faite après l'ouverture de la page (Rectangle choisi dans l'arbre) est celle
+        que l'opération prendra."""
+        if self.is_done():
+            return
+        try:
+            self.base = current_selection(self.proj)
+        except UserError:
+            return  # recto-verso : faces de l'autre face, refus donné à la création
+        self._refresh_geometry()
+
+    def geometry(self):
+        """Géométrie que prendra l'opération : la sélection ; sans elle, pour une gravure, tous les dessins 2D."""
+        if self.base or self.kind not in DRAWING_DEFAULT_KINDS:
+            return list(self.base)
+        from ..project import sheet
+
+        return [(o, []) for o in sheet.vector_objects(self.proj.doc)]
+
+    def _missing_selection(self):
+        return self.kind in SELECTION_REQUIRED and not self.geometry()
+
+    def _refresh_geometry(self):
+        if getattr(self, "primary_button", None) is None:
+            return  # page en construction : refait à la fin
+        if self.base:
+            text = ", ".join("%s: %s" % (o.Label, " ".join(subs) or tr("whole")) for o, subs in self.base)
+        elif self.geometry():
+            text = tr("(nothing selected: every 2D drawing: {names})", names=", ".join(o.Label for o, _s in self.geometry()))
+        else:
+            text = tr("(nothing selected: whole part, or pocket floors / top faces found automatically)")
+        self.sel_label.setText(text)
+        missing = self._missing_selection()
+        self.selection_note.setText(tr(SELECTION_NOTE) if missing else "")
+        self.selection_note.setVisible(missing)
+        self.primary_button.setEnabled(not missing)
 
     def select_strategy(self, kind):
         """Choisit la stratégie ``kind`` (famille, liste, moteur) ; utilisé par les scénarios."""
@@ -328,10 +387,13 @@ class AddOperationPage(Page):
         if self.asm.currentData() is None or self.preset.currentData() is None:
             commands._warn(tr("No tool of the right type for this strategy: click Choose... to choose one or create a new one."))
             return False
+        if self._missing_selection():  # Entrée malgré le bouton grisé
+            commands._warn(tr(SELECTION_NOTE))
+            return False
         index_deg = self.index.value() if self.index.isEnabled() and self.index.value() > self.index.minimum() else None
         with undo.transaction(self.proj.doc, tr("Add operation")):
             return create_operation(self.proj, self.kind, self.name.text().strip(), self.asm.currentData(),
-                                    self.preset.currentData(), list(self.base), index_deg)
+                                    self.preset.currentData(), self.geometry(), index_deg)
 
 
 class _IndexView:
@@ -534,21 +596,26 @@ def create_operation(proj, k, label, asm_id, preset_id, base, index_deg=None):
     return True
 
 
+def current_selection(proj):
+    """Sélection FreeCAD du moment dans le document du projet : ``[(objet, [sous-éléments])]`` (ni le job ni
+    le brut) ; recto-verso : refus (UserError) des faces de l'autre face."""
+    from ..project import twosided
+
+    base = []
+    ignored = {proj.job.Name, getattr(proj.job.Stock, "Name", "")}
+    for s in FreeCADGui.Selection.getSelectionEx():
+        if s.Object.Document.Name == proj.doc.Name and getattr(s.Object, "Shape", None) \
+                and s.Object.Name not in ignored:
+            base.append((s.Object, list(s.SubElementNames)))
+    return twosided.guard_base(proj, base)  # recto-verso : faces de la pièce de la face courante seulement
+
+
 def open_page(proj):
     """Ouvre la page de création dans le panneau contextuel (sélection 3D du moment) ; retourne la page."""
     from . import shell
 
-    sel = FreeCADGui.Selection.getSelectionEx()
-    base = []
-    ignored = {proj.job.Name, getattr(proj.job.Stock, "Name", "")}
-    for s in sel:
-        if s.Object.Document.Name == proj.doc.Name and getattr(s.Object, "Shape", None) \
-                and s.Object.Name not in ignored:
-            base.append((s.Object, list(s.SubElementNames)))
-    from ..project import twosided
-
     try:
-        base = twosided.guard_base(proj, base)  # recto-verso : faces de la pièce de la face courante seulement
+        base = current_selection(proj)
     except UserError as exc:
         from .commands import _warn
 
