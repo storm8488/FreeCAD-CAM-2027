@@ -79,7 +79,7 @@ class _Stages(object):
         return False
 
 
-def _figurine_round(scenario, tmp, radius=40.0, length=124.0, fit=False):
+def _figurine_round(scenario, tmp, radius=40.0, length=144.0, fit=False):
     """Figurine importée dans un brut rond d'axe X (rayon 40 par défaut) ; profil machine avec l'axe A."""
     if not os.path.isfile(f5.FIGURINE):
         G.log("  R %s: %s not found, skipped" % (scenario, f5.FIGURINE))
