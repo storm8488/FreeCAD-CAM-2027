@@ -111,10 +111,13 @@ class TestSurfaceCacheSmall(_Base, unittest.TestCase):
         self.assertEqual(_signature(cached), _signature(fresh))
         self.assertEqual(os.listdir(self.projects), ["P2CacheA.FCStd"])  # rien à côté du projet
 
-    def test_default_folder_is_the_user_data_cache(self):
+    def test_default_folder_is_local_not_next_to_the_data(self):
+        # règle changée à la demande de l'utilisateur (relecture P2) : %LOCALAPPDATA%\Fraiz\cache\<profil>, pas le
+        # profil itinérant ; détail dans TestSurfaceCacheDefaultFolder
         self.importers.SURFACE_CACHE_ROOT = None
-        self.assertEqual(os.path.normcase(os.path.abspath(self.importers._surface_cache_root())),
-                         os.path.normcase(os.path.abspath(os.path.join(FreeCAD.getUserAppDataDir(), "cache"))))
+        root = os.path.normcase(os.path.abspath(self.importers._surface_cache_root()))
+        self.assertNotEqual(root, os.path.normcase(os.path.abspath(os.path.join(FreeCAD.getUserAppDataDir(), "cache"))))
+        self.assertIn(os.path.normcase(os.path.join("Fraiz", "cache")), root)
 
     def test_changed_mesh_rebuilt(self):
         path = self._save("P2CacheB", _grid_mesh(self.N))
