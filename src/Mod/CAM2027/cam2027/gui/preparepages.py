@@ -652,6 +652,15 @@ class MachinePage(Page):
             w.setCursorPosition(0)
             form.addRow(tr(label), w)
             self.widgets[key] = w
+        self.range_note = QtWidgets.QLabel()
+        self.range_note.setWordWrap(True)
+        theme.set_role(self.range_note, "warning")
+        bad_range = m.spindle_range_error()
+        if bad_range:  # C146 : profil existant incohérent, montré tel quel (rien n'est corrigé)
+            self.range_note.setText(tr("Inconsistent spindle range: min {lo:.0f} > max {hi:.0f} rpm, to correct",
+                                       lo=bad_range[0], hi=bad_range[1]))
+        self.range_note.setVisible(bool(bad_range))
+        outer.insertWidget(1, self.range_note)
         self.rot = QtWidgets.QCheckBox(tr("Rotary axis A present (about X)"))
         self.rot.setChecked(bool(m.rotary.present))
         outer.addWidget(self.rot)
@@ -843,6 +852,13 @@ class MachinePage(Page):
                 d["rotary"][key] = int(value) if key == "jaw_count" and value is not None else value
             d["rotary"]["tailstock"] = self.tailstock.isChecked()
             new = MachineProfile.from_dict(d)
+            for key in ("spindle_min_rpm", "spindle_max_rpm"):
+                self.widgets[key].setStyleSheet("")
+            if new.spindle_range_error():  # C146 : le maxi saisi est sous le mini
+                lo, hi = new.spindle_range_error()
+                self.widgets["spindle_max_rpm"].setStyleSheet("border: 2px solid #e08a00;")
+                raise UserError("Spindle max ({hi:.0f} rpm) is below spindle min ({lo:.0f} rpm): one of the two looks wrong (24000 typed as 2400?)",
+                                hi=hi, lo=lo)
         except ValueError as exc:
             _warn(tr_msg(exc))
             return False

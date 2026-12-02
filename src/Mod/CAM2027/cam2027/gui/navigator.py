@@ -695,7 +695,12 @@ class Navigator(QtWidgets.QWidget):
         missing = proj.machine.unknown_fields()
         from ..project.machine import FIELD_LABELS
 
-        self.rows["machine"].set_state(not missing, "%s, %s" % (proj.machine.name, proj.job.PostProcessor if proj.has_job else (proj.machine.post_processor or tr("post-processor to choose"))))
+        machine_detail = "%s, %s" % (proj.machine.name, proj.job.PostProcessor if proj.has_job else (proj.machine.post_processor or tr("post-processor to choose")))
+        bad_range = proj.machine.spindle_range_error()
+        if bad_range:  # C146 : plage de broche incohérente, signalée en orange sans rien modifier
+            machine_detail = tr("Inconsistent spindle range: min {lo:.0f} > max {hi:.0f} rpm, to correct", lo=bad_range[0], hi=bad_range[1])
+        self.rows["machine"].set_state(not missing and not bad_range, machine_detail)
+        theme.set_role(self.rows["machine"].detail, "warning" if bad_range else "muted")
         self.machine_note.setText(tr("Machine data to fill in: {fields}",
                                      fields=", ".join(tr(FIELD_LABELS.get(f, f)) for f in missing)) if missing else "")
         self.machine_note.setToolTip(tr("Fill them in with the Machine profile command: until then, the matching export checks stay 'not verifiable'."))
