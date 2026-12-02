@@ -63,6 +63,66 @@ class TestMeshReduction(unittest.TestCase):
         for got, (_q, want) in zip(d, cases):
             self.assertAlmostEqual(float(got), want, places=9)
 
+    def test_closest_and_distances_bit_identical(self):
+        """Point le plus proche et distances (calcul par région, morceaux sur plusieurs fils) : identiques au bit
+        près au calcul d'origine (``np.where`` successifs, un seul fil), triangles dégénérés et NaN compris."""
+        import numpy as np
+        from cam2027.project import meshlod
+
+        def closest_ref(p, a, b, c):  # calcul d'origine (avant l'étape 4 du plan GPU)
+            ab, ac, ap = b - a, c - a, p - a
+            d1, d2 = (ab * ap).sum(1), (ac * ap).sum(1)
+            bp = p - b
+            d3, d4 = (ab * bp).sum(1), (ac * bp).sum(1)
+            cp = p - c
+            d5, d6 = (ab * cp).sum(1), (ac * cp).sum(1)
+            vc, vb, va = d1 * d4 - d3 * d2, d5 * d2 - d1 * d6, d3 * d6 - d5 * d4
+            with np.errstate(divide="ignore", invalid="ignore"):
+                den = va + vb + vc
+                q = a + ab * (vb / den)[:, None] + ac * (vc / den)[:, None]
+                w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+                q = np.where(((va <= 0) & ((d4 - d3) >= 0) & ((d5 - d6) >= 0))[:, None], b + (c - b) * w[:, None], q)
+                q = np.where(((vb <= 0) & (d2 >= 0) & (d6 <= 0))[:, None], a + ac * (d2 / (d2 - d6))[:, None], q)
+                q = np.where(((d6 >= 0) & (d5 <= d6))[:, None], c, q)
+                q = np.where(((vc <= 0) & (d1 >= 0) & (d3 <= 0))[:, None], a + ab * (d1 / (d1 - d3))[:, None], q)
+                q = np.where(((d3 >= 0) & (d4 <= d3))[:, None], b, q)
+                q = np.where(((d1 <= 0) & (d2 <= 0))[:, None], a, q)
+            return q
+
+        rng = np.random.default_rng(7)
+        n = 20000
+        p, a, b, c = (rng.normal(size=(n, 3)) for _ in range(4))
+        b[:500] = a[:500]  # côté nul
+        c[500:1000] = a[500:1000] + 2.0 * (b[500:1000] - a[500:1000])  # alignés
+        a[1000:1100] = b[1000:1100] = c[1000:1100]  # point
+        p[1100:1150] = a[1100:1150]  # sur un sommet
+        p[1150:1160, 0] = np.nan
+        got, want = meshlod._closest(p, a, b, c), closest_ref(p, a, b, c)
+        self.assertTrue(np.array_equal(got, want, equal_nan=True))
+        # signe des zéros compris
+        self.assertTrue(np.array_equal(np.signbit(got), np.signbit(want)))
+        d_ref = np.linalg.norm(p - want, axis=1)
+        d_ref = np.where(np.isfinite(d_ref), d_ref, np.inf)
+        self.assertTrue(np.array_equal(meshlod.point_triangle_distance(p, a, b, c), d_ref))
+        # distances à une surface, morceaux répartis sur des fils : comme un seul morceau du calcul d'origine
+        v, f = _fine_sphere(deflection=0.02)
+        pts = _samples(v, f, 2)
+        from scipy.spatial import cKDTree
+
+        k = meshlod.CANDIDATES
+        _d, cand = cKDTree(v[f].mean(axis=1)).query(pts, k=k)
+        q = np.repeat(pts, k, axis=0)
+        d = np.linalg.norm(q - closest_ref(q, *(v[f[cand.ravel(), j]] for j in range(3))), axis=1)
+        want = np.where(np.isfinite(d), d, np.inf).reshape(len(pts), k).min(axis=1)
+        old = meshlod.CHUNK
+        meshlod.CHUNK = 2000  # plusieurs morceaux
+        try:
+            got = meshlod.distance_to(pts, v, f)
+        finally:
+            meshlod.CHUNK = old
+        self.assertGreater(len(pts), 4 * 1000)
+        self.assertTrue(np.array_equal(got, want))
+
     def test_small_mesh_and_zero_tolerance_untouched(self):
         """Petit maillage, ou tolérance nulle : triangles rendus tels quels, sans calcul."""
         from cam2027.project import meshlod

@@ -15,7 +15,8 @@ entièrement sur le CPU (temps de l'opération complète, parcours comparés).
 
 Variables : ``BENCH_CASES`` (``carp_r3d,fig_r3d,fig_finish4`` par défaut), ``BENCH_OUT`` (JSON du résultat),
 ``BENCH_CARP``, ``BENCH_FIGURINE`` (fichiers STL, copiés : jamais modifiés), ``BENCH_CPU_FRACTION`` (1 par défaut),
-``BENCH_FULL_CPU``."""
+``BENCH_FULL_CPU``, ``BENCH_NO_COMPARE=1`` (pas de rejeu CPU des hauteurs), ``BENCH_PROFILE`` (fichier cProfile
+de l'opération GPU chaude ; ``<fichier>.cold`` : la première), ``BENCH_DUMP`` (G-code de l'opération GPU chaude, pour comparer avant / après)."""
 
 import json
 import os
@@ -108,6 +109,19 @@ def _gen(proj, kind, tool, params):
     t0 = time.perf_counter()
     op, _rec = rotary.add_operation(proj, kind, kind, tool[0], tool[1], params=params)
     return op, time.perf_counter() - t0
+
+
+def _profiled(path, fn, *args):
+    """``fn(*args)``, profilé (cProfile) dans le fichier ``path`` s'il est donné."""
+    if not path:
+        return fn(*args)
+    import cProfile
+
+    prof = cProfile.Profile()
+    try:
+        return prof.runcall(fn, *args)
+    finally:
+        prof.dump_stats(path)
 
 
 def _moves_diff(a, b):
@@ -233,19 +247,25 @@ def run_case(tmp, name, src, kind, fraction, radius, length):
     os.environ["CAM2027_GPU"] = "1"
     runner.reset()
     print("  GPU operation (GPU process start)", flush=True)
+    prof = os.environ.get("BENCH_PROFILE")
     with Recorder() as rec0:
-        _op, out["op_gpu_first_s"] = _gen(proj, kind, ball, params)
+        _op, out["op_gpu_first_s"] = _profiled(prof and prof + ".cold", _gen, proj, kind, ball, params)
     out["gpu_heights_first_s"] = round(sum(c["s"] for c in rec0.calls), 2)
     print("  GPU operation", flush=True)
     with Recorder() as rec:
-        op_gpu, out["op_gpu_s"] = _gen(proj, kind, ball, params)
+        op_gpu, out["op_gpu_s"] = _profiled(prof, _gen, proj, kind, ball, params)
+    dump = os.environ.get("BENCH_DUMP")
+    if dump:  # G-code de l'opération GPU (comparaison avant / après une optimisation)
+        with open(dump, "w", encoding="utf-8") as f:
+            f.write("\n".join(c.toGCode() for c in op_gpu.Path.Commands))
     out["gpu"] = runner.status()
     out["gpu_heights_s"] = round(sum(c["s"] for c in rec.calls), 2)
     out["op_gpu_rest_s"] = round(out["op_gpu_s"] - out["gpu_heights_s"], 2)
     out["op_gpu_s"] = round(out["op_gpu_s"], 2)
     print("  GPU op %.1f s (heights %.1f s), %s" % (out["op_gpu_s"], out["gpu_heights_s"], out["gpu"]), flush=True)
-    out["compare"] = _compare(rec.calls, fraction)
-    print("  compare %s" % out["compare"], flush=True)
+    if os.environ.get("BENCH_NO_COMPARE") != "1":
+        out["compare"] = _compare(rec.calls, fraction)
+        print("  compare %s" % out["compare"], flush=True)
     cutters = [c for c in os.environ.get("BENCH_CUTTERS", "").split(",") if c]
     if cutters:
         out["cutters"] = _cutters_compare(rec.calls, cutters)
