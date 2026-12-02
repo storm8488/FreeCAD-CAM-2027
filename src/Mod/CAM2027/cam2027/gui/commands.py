@@ -63,6 +63,7 @@ class busy(object):
             from ..project import workers
 
             workers.stop_all()
+            workers.full_speed()  # Fraiz en arrière-plan : jamais bridé par Windows pendant le calcul
             if self.project is not None:  # calcul du projet : copie de secours d'abord (``recovery``)
                 from ..project import recovery
 

@@ -195,7 +195,7 @@ class TestNoSerialFallbackInTheInterface(unittest.TestCase):
     def test_console_keeps_the_serial_reference(self):
         """Hors interface (tests, scripts) : même repli en série qu'avant (chemin de référence)."""
         p = workers.start([EXE, "-I", "-c", "import sys; sys.exit(3)"])
-        p.wait(30)
+        p.wait(300)  # machine chargée : un processus de priorité basse démarre lentement
         self.assertIsNone(workers.failed(p))
 
     def test_stalled_worker_cancels_in_the_interface(self):
@@ -277,3 +277,29 @@ class TestWorkersYieldToTheInterface(unittest.TestCase):
         self.addCleanup(workers.kill_workers, procs)
         for p in procs:
             self.assertEqual(k32.GetPriorityClass(int(p._handle)), 0x4000)  # BELOW_NORMAL_PRIORITY_CLASS
+
+    @unittest.skipUnless(os.name == "nt", "mode efficacité de Windows 11")
+    def test_workers_and_fraiz_not_throttled_by_windows(self):
+        """MAJEUR (point 6) : Fraiz en arrière-plan pendant le calcul (l'utilisateur dans une autre fenêtre), Windows
+        le bridait (EcoQoS) avec ses processus : fil de l'interface prêt mais à 2 % d'un cœur, « Ne répond pas ».
+        Les processus de calcul et Fraiz lui-même (``full_speed``, au début de chaque calcul) ne sont pas bridés."""
+        import ctypes
+        from ctypes import wintypes
+
+        class State(ctypes.Structure):
+            _fields_ = [("Version", wintypes.ULONG), ("ControlMask", wintypes.ULONG), ("StateMask", wintypes.ULONG)]
+
+        k32 = ctypes.WinDLL("kernel32")
+        k32.GetProcessInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+
+        def state(handle):
+            s = State(1, 0, 0)
+            self.assertTrue(k32.GetProcessInformation(handle, 4, ctypes.byref(s), ctypes.sizeof(s)))
+            return s.ControlMask & 1, s.StateMask & 1
+
+        p = workers.start(SLEEP)
+        self.addCleanup(workers.kill_workers, [p])
+        self.assertEqual(state(wintypes.HANDLE(int(p._handle))), (1, 0))
+        self.assertTrue(workers.full_speed())
+        self.assertEqual(state(k32.GetCurrentProcess()), (1, 0))

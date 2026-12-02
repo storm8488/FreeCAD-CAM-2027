@@ -62,6 +62,30 @@ def _job():
     return _JOB[0]
 
 
+def full_speed(handle=None):
+    """Retire le processus ``handle`` (Fraiz lui-même si None) du « mode efficacité » de Windows 11
+    (``ProcessPowerThrottling``, EcoQoS) : Fraiz en arrière-plan (l'utilisateur dans un jeu ou une autre fenêtre
+    pendant un long calcul), Windows le cantonnait aux cœurs lents avec ses propres processus de calcul ; son fil
+    d'interface, prêt mais sans processeur, faisait « Ne répond pas » (mesuré nuit 6 : 2 % d'un cœur). Vrai si fait."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class State(ctypes.Structure):
+            _fields_ = [("Version", wintypes.ULONG), ("ControlMask", wintypes.ULONG), ("StateMask", wintypes.ULONG)]
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.SetProcessInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        state = State(1, 0x1, 0x0)  # EXECUTION_SPEED géré, non bridé
+        h = k32.GetCurrentProcess() if handle is None else wintypes.HANDLE(handle)
+        return bool(k32.SetProcessInformation(h, 4, ctypes.byref(state), ctypes.sizeof(state)))  # ProcessPowerThrottling
+    except Exception:
+        return False
+
+
 def start(args, **kw):
     """``subprocess.Popen(args, **kw)`` sans fenêtre, rattaché au job de FreeCAD (arrêté avec lui)."""
     kw.setdefault("creationflags", getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -75,6 +99,7 @@ def start(args, **kw):
     kw["env"] = env
     proc = subprocess.Popen(args, **kw)
     _LIVE[:] = [p for p in _LIVE if p.poll() is None] + [proc]
+    full_speed(int(proc._handle) if os.name == "nt" else None)  # priorité basse, mais pas bridés par Windows
     job = _job()
     if job is not None:
         try:
