@@ -1398,6 +1398,10 @@ def operation_states(project, center, sign, skipped, approximations, index=False
         if getattr(base, "Active", True) is False:
             continue
         rec = project.registry.get(base.Name) or {}
+        if rec.get("failure_warning"):  # calcul en échec : aucun parcours valide, rien à contrôler [C158]
+            skipped.append((obj.Label, Msg("no valid toolpath, skipped")))
+            pos = None
+            continue
         commands = obj.Path.Commands
         opsmod.path_digest(obj, commands)  # empreinte du contrôle enregistré, sans relire le G-code d'un bloc
         numbers = [] if index else None
@@ -1522,7 +1526,7 @@ def rotary_stock(project, resolution):
         raise UserError("material check on round stock: {error}", error=str(exc))
     radius = wrapmod.radius_of_stock(project.job)
     wrapmod.check_stock_axis(project.job, (cy, cz))
-    project.compute()
+    project.compute(skip_failed=True)  # une opération en échec n'a pas de parcours : ni recalculée ni contrôlée
     bb = project.job.Stock.Shape.BoundBox
     return RadialStock(bb.XMin, bb.XMax, radius, resolution), (cy, cz), sign
 

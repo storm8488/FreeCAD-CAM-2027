@@ -1112,6 +1112,7 @@
   "back-left": "arrière gauche",
   "back-right": "arrière droit",
   "probing (no cut)": "palpage (aucune coupe)",
+  "no valid toolpath, skipped": "pas de parcours valide : ignorée",
   "{n} probing move(s) (G38.2) but the machine profile has no probe": "{n} mouvement(s) de palpage (G38.2) mais le profil machine n'a pas de palpeur",
   "probe tip diameter unknown: probed X / Y origins not checked": "diamètre de la bille du palpeur inconnu : origines X / Y palpées non vérifiées",
   "probing move of {d:.1f} mm longer than the probe travel {t:.1f} mm": "mouvement de palpage de {d:.1f} mm plus long que la course du palpeur {t:.1f} mm",
