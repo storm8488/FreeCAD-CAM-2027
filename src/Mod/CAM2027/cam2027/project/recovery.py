@@ -10,7 +10,7 @@ nom de fichier et son état « modifié » ne changent pas) :
 - jamais enregistré : ``<dossier utilisateur de FreeCAD>/Fraiz-recovery/<nom du document>.FCStd``.
 
 Chaque copie remplace la copie précédente du même projet (et seulement elle). Rien n'est écrit si le projet est
-enregistré et inchangé depuis (le fichier est déjà la copie).
+enregistré et inchangé depuis (le fichier est déjà la copie), ni si la dernière copie a moins de ``MIN_INTERVAL_S``.
 """
 
 import os
@@ -23,6 +23,10 @@ SUFFIX = ".recovery.FCStd"
 FOLDER = "Fraiz-recovery"
 #: dernière copie écrite : chemin et durée (cité par les messages d'erreur du calcul)
 LAST = {}
+#: au plus une copie par projet dans cet intervalle (s) : la copie de la carpe fige Fraiz ~25 s (C++ d'un bloc),
+#: pas avant chaque calcul d'une série de réglages ; au pire 10 min de modifications perdues
+MIN_INTERVAL_S = 600.0
+_DONE = {}  # nom du document -> (chemin, instant de la copie)
 
 
 def path_for(doc):
@@ -84,6 +88,10 @@ def save_before_computation(doc):
         return None
     path = path_for(doc)
     t0 = time.time()
+    done = _DONE.get(doc.Name)
+    if done and done[0] == path and t0 - done[1] < MIN_INTERVAL_S and os.path.isfile(path):
+        LAST.update(path=path, seconds=0.0)
+        return path
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         part = path[:-len(".FCStd")] + ".part.FCStd"  # saveCopy ajoute « .FCStd » à tout autre nom
@@ -97,6 +105,7 @@ def save_before_computation(doc):
         LAST.pop("path", None)
         return None
     LAST.update(path=path, seconds=time.time() - t0)
+    _DONE[doc.Name] = (path, t0)
     FreeCAD.Console.PrintMessage("Fraiz: recovery copy of the project before the computation: %s (%.1f s)\n"
                                  % (path, LAST["seconds"]))
     return path

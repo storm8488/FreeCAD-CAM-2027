@@ -10,7 +10,8 @@ temporaires ``tmpXXXX`` ne doivent pas être visibles dans l'arbre) et le dialog
 
 - ``f1-carp-stop`` : « Ébauche 4 axes » fraise plate de 6 mm ; « Arrêter le calcul » cliqué après ``F1_STOP_S``
   secondes (20 par défaut) : tous les processus de calcul arrêtés en 5 s, l'interface jamais figée ;
-- ``f1-carp-again`` : un calcul lancé, arrêté, puis un second : aucun processus du premier ne survit.
+- ``f1-carp-kill`` : « Finition 4 axes », un processus de calcul tué par PID (point 9) ;
+- ``f1-carp`` : les trois sur le même projet (un seul import) : arrêt, processus tué, nouveau calcul arrêté.
 """
 
 import os
@@ -218,9 +219,15 @@ def _loop_until(cond, seconds):
         rs._loop(0.2)
 
 
-def scenario_stop(scenario, tmp, again=False, kill=False, kind="rotary4_rough", tool="6 mm flat end mill"):
-    """``kill`` (point 9) : un processus de calcul tué (par PID, comme l'utilisateur) au lieu de « Arrêter » : le
-    calcul est annulé avec un message clair, jamais refait en série dans le fil de l'interface."""
+ROUGH = ("stop", "rotary4_rough", "6 mm flat end mill")
+KILL_FINISH = ("kill", "rotary4_finish", "6 mm ball end mill")
+
+
+def scenario_stop(scenario, tmp, rounds=(ROUGH,)):
+    """Calculs successifs sur le même projet : ``("stop", ...)`` « Arrêter le calcul » cliqué ``STOP_S`` secondes
+    après le départ des processus ; ``("kill", ...)`` (point 9) un processus de calcul tué par PID, comme
+    l'utilisateur : calcul annulé avec un message clair, jamais refait en série dans le fil de l'interface. Ensuite :
+    aucun processus vivant, aucun relancé par le recalcul automatique dans les 10 s."""
     from PySide import QtCore
 
     from cam2027.project import recovery, workers
@@ -240,15 +247,30 @@ def scenario_stop(scenario, tmp, again=False, kill=False, kind="rotary4_rough", 
 
     workers.start = start
     try:
-        rounds = 2 if again else 1
-        for r in range(rounds):
+        for r, (action, kind, tool) in enumerate(rounds):
+            kill = action == "kill"
+            if [p for p in procs if p.poll() is None]:
+                G.problem(scenario, "round %d starts with %d live workers" % (r, len([p for p in procs if p.poll() is None])))
+            n0 = len(procs)
             watch = Watch(scenario, procs)
             stopped = {}
             watch.start()
             recovery.LAST.clear()
             page = _launch(scenario, proj, kind, tool, watch)
+            first = {}
 
-            def stop_later(stopped=stopped):
+            def poll(stopped=stopped, first=first, n0=n0):
+                if "at" in stopped or len(procs) <= n0:
+                    return
+                first.setdefault("t", time.time())
+                if time.time() - first["t"] >= STOP_S:
+                    stop_later(stopped)
+
+            poller = QtCore.QTimer()
+            poller.timeout.connect(poll)
+            poller.start(500)
+
+            def stop_later(stopped=stopped, kill=kill):
                 stopped["at"] = time.time()
                 if kill:
                     victims = watch.alive()
@@ -258,14 +280,18 @@ def scenario_stop(scenario, tmp, again=False, kill=False, kind="rotary4_rough", 
                 else:
                     stopped["clicked"] = _click_stop()
 
-            QtCore.QTimer.singleShot(int(STOP_S * 1000), stop_later)
             # boucle d'événements réelle ; le calcul tourne dans le clic (comme pour l'utilisateur)
-            _loop_until(lambda: "at" in stopped and not watch.alive() or watch.hung * 0.5 > 120, STOP_S + 600)
+            _loop_until(lambda: "at" in stopped and not watch.alive() or watch.hung * 0.5 > 120, STOP_S + 1800)
+            poller.stop()
             t_stop = stopped.get("at")
             dead_after = None
             if t_stop:
                 _loop_until(lambda: not watch.alive(), 30)
                 dead_after = time.time() - t_stop
+                n1 = len(procs)
+                _loop_until(lambda: False, 10)  # le recalcul automatique ne relance rien
+                if len(procs) > n1:
+                    G.problem(scenario, "%d workers started again by themselves after the stop" % (len(procs) - n1))
             watch.stop()
             alive = watch.alive()
             G.log("  F1 %s round %d: %d workers started, stop clicked %s, %d alive %s s after, hung %.1f s, "
@@ -334,7 +360,7 @@ def scenarios(h, files, tmp):
     G = types.SimpleNamespace(**h)
     return (
         ("f1-carp-stop", lambda: _run("f1-carp-stop", lambda: scenario_stop("f1-carp-stop", tmp))),
-        ("f1-carp-again", lambda: _run("f1-carp-again", lambda: scenario_stop("f1-carp-again", tmp, again=True))),
-        ("f1-carp-kill", lambda: _run("f1-carp-kill", lambda: scenario_stop(
-            "f1-carp-kill", tmp, kill=True, kind="rotary4_finish", tool="6 mm ball end mill"))),
+        ("f1-carp-kill", lambda: _run("f1-carp-kill", lambda: scenario_stop("f1-carp-kill", tmp, (KILL_FINISH,)))),
+        # le tout sur le même projet (un seul import de la carpe) : arrêt, processus tué, nouveau calcul arrêté
+        ("f1-carp", lambda: _run("f1-carp", lambda: scenario_stop("f1-carp", tmp, (ROUGH, KILL_FINISH, ROUGH)))),
     )

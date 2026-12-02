@@ -257,7 +257,10 @@ class TestRecoveryCopy(unittest.TestCase):
         self.assertEqual(os.path.normcase(doc.FileName), os.path.normcase(project))
         first = os.path.getmtime(path)
         time.sleep(1.1)
-        self.assertEqual(recovery.save_before_computation(doc), path)  # remplace sa propre copie
+        self.assertEqual(recovery.save_before_computation(doc), path)  # copie récente : pas réécrite (~25 s figé)
+        self.assertEqual(os.path.getmtime(path), first)
+        with unittest.mock.patch.object(recovery, "MIN_INTERVAL_S", 0.0):
+            self.assertEqual(recovery.save_before_computation(doc), path)  # remplace sa propre copie
         self.assertGreater(os.path.getmtime(path), first)
         self.assertEqual(sorted(os.listdir(tmp)), ["Carpe.FCStd", "Carpe.recovery.FCStd"])  # aucun reste
 
