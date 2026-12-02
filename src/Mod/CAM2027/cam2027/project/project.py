@@ -1705,6 +1705,9 @@ class Project(object):
     # -- sauvegarde -----------------------------------------------------------
 
     def save(self, path=None):
+        from . import recovery
+
+        recovery.install_fast_save()  # compression rapide (C023), comme dans l'interface
         if path:
             self.doc.saveAs(path)
         else:
