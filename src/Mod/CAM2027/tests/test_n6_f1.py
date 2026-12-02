@@ -267,18 +267,32 @@ class TestRecoveryCopy(unittest.TestCase):
 
 class TestWorkersYieldToTheInterface(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "classes de priorité Windows")
-    def test_workers_run_below_normal_priority(self):
-        """MAJEUR (point 6) : Fraiz « Ne répond pas » pendant chaque calcul 4 axes, 8 processus à 100 %. Les
-        processus de calcul tournent en priorité « inférieure à la normale » : le fil de l'interface passe avant
-        eux ; les drapeaux donnés par l'appelant (sans fenêtre) restent."""
+    def test_workers_normal_priority_unless_the_setting_lowers_it(self):
+        """MAJEUR (point 6, mesure de l'utilisateur) : en priorité « inférieure à la normale », toute charge normale
+        (un jeu, d'autres calculs) affamait les processus de calcul (3 s de processeur en 2,5 min). Priorité de Fraiz
+        (normale) par défaut ; le réglage « Processus de calcul en priorité basse » la baisse. Les drapeaux donnés par
+        l'appelant (sans fenêtre) restent."""
         import ctypes
 
         k32 = ctypes.WinDLL("kernel32")
         k32.GetPriorityClass.restype = ctypes.c_uint32
         k32.GetPriorityClass.argtypes = (ctypes.c_void_p,)
-        procs = [workers.start(SLEEP), workers.start(SLEEP, creationflags=subprocess.CREATE_NO_WINDOW)]
-        self.addCleanup(workers.kill_workers, procs)
-        for p in procs:
+        g = FreeCAD.ParamGet(workers.PARAMS)
+        saved = g.GetBool("LowPriorityWorkers", False) if g.GetBool("LowPriorityWorkers", False) ==             g.GetBool("LowPriorityWorkers", True) else None
+        self.addCleanup(lambda: g.RemBool("LowPriorityWorkers") if saved is None else g.SetBool("LowPriorityWorkers",
+                                                                                                 saved))
+        g.RemBool("LowPriorityWorkers")
+        self.assertFalse(workers.low_priority())
+        normal = [workers.start(SLEEP), workers.start(SLEEP, creationflags=subprocess.CREATE_NO_WINDOW)]
+        self.addCleanup(workers.kill_workers, normal)
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        mine = k32.GetPriorityClass(k32.GetCurrentProcess())  # Fraiz : normale (la suite peut tourner plus bas)
+        for p in normal:
+            self.assertEqual(k32.GetPriorityClass(int(p._handle)), mine)  # celle de Fraiz, jamais baissée
+        workers.set_low_priority(True)
+        low = [workers.start(SLEEP), workers.start(SLEEP, creationflags=subprocess.CREATE_NO_WINDOW)]
+        self.addCleanup(workers.kill_workers, low)
+        for p in low:
             self.assertEqual(k32.GetPriorityClass(int(p._handle)), 0x4000)  # BELOW_NORMAL_PRIORITY_CLASS
 
     @unittest.skipUnless(os.name == "nt", "mode efficacité de Windows 11")
@@ -413,3 +427,39 @@ class TestNoAutomaticRestartAfterStop(unittest.TestCase):
         calls = self._count()
         self.settle()
         self.assertEqual(calls, [])
+
+
+class TestProgressShown(unittest.TestCase):
+    def test_busy_window_shows_percentage_and_time_left(self):
+        """Point 8 (interface du lot F6, ``project.progress``) : la fenêtre « Calcul des parcours » montre le
+        pourcentage et le temps restant, lus par une minuterie du fil de l'interface (jamais d'appel Qt depuis le
+        calcul) ; sans le module d'avancement, rien ne change."""
+        import sys
+        import types
+
+        from PySide import QtWidgets
+
+        from cam2027.gui import commands
+        from tests.test_nuit5_c4 import _app
+
+        _app()
+        fake = types.ModuleType("cam2027.project.progress")
+        fake.current = lambda: {"label": "rotary", "done": 42, "total": 100, "fraction": 0.42, "elapsed": 60.0,
+                                "remaining": 180.0, "estimate": None}
+        fake.text = lambda state=None: "42 % fait, environ 3 min restantes"
+        b = commands.busy("Calcul des parcours...")
+        b.dialog = QtWidgets.QProgressDialog()
+        self.addCleanup(b.dialog.deleteLater)
+        with unittest.mock.patch.dict(sys.modules, {"cam2027.project.progress": fake}):
+            import cam2027.project as pkg
+
+            with unittest.mock.patch.object(pkg, "progress", fake, create=True):
+                b.show_progress()
+        self.assertIn("42 % fait, environ 3 min restantes", b.dialog.labelText())
+        self.assertIn("Calcul des parcours...", b.dialog.labelText())
+        fake.current = lambda: None
+        b.dialog.setLabelText("x")
+        with unittest.mock.patch.dict(sys.modules, {"cam2027.project.progress": fake}):
+            with unittest.mock.patch.object(pkg, "progress", fake, create=True):
+                b.show_progress()  # hors calcul : inchangé
+        self.assertEqual(b.dialog.labelText(), "x")

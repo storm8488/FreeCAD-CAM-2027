@@ -62,6 +62,25 @@ def _job():
     return _JOB[0]
 
 
+PARAMS = "User parameter:BaseApp/Preferences/CAM2027"
+
+
+def low_priority():
+    """Réglage « processus de calcul en priorité basse » (faux par défaut)."""
+    try:
+        import FreeCAD
+
+        return FreeCAD.ParamGet(PARAMS).GetBool("LowPriorityWorkers", False)
+    except Exception:
+        return False
+
+
+def set_low_priority(value):
+    import FreeCAD
+
+    FreeCAD.ParamGet(PARAMS).SetBool("LowPriorityWorkers", bool(value))
+
+
 def full_speed(handle=None):
     """Retire le processus ``handle`` (Fraiz lui-même si None) du « mode efficacité » de Windows 11
     (``ProcessPowerThrottling``, EcoQoS) : Fraiz en arrière-plan (l'utilisateur dans un jeu ou une autre fenêtre
@@ -89,9 +108,11 @@ def full_speed(handle=None):
 def start(args, **kw):
     """``subprocess.Popen(args, **kw)`` sans fenêtre, rattaché au job de FreeCAD (arrêté avec lui)."""
     kw.setdefault("creationflags", getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    # priorité « inférieure à la normale » : 8 processus à 100 % ne prennent jamais le processeur au fil de
-    # l'interface (Fraiz « Ne répond pas » pendant les calculs 4 axes de la carpe, nuit 6) ; seuls, aussi rapides
-    kw["creationflags"] |= getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+    # priorité normale par défaut : en « inférieure à la normale », toute charge normale (un jeu, d'autres calculs)
+    # les affamait (3 s de processeur en 2,5 min, mesure de l'utilisateur, nuit 6) ; l'interface reste servie par
+    # ``full_speed``. Réglage ``low_priority`` : pour garder la machine fluide pendant un long calcul.
+    if low_priority():
+        kw["creationflags"] |= getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
     # un seul fil OpenBLAS (sauf valeur déjà choisie) : importer numpy engageait 2,9 Go par processus (tampons par
     # fil), la mémoire de Windows saturait avec 8 processus ; les calculs des processus n'en dépendent pas
     env = dict(os.environ if kw.get("env") is None else kw["env"])

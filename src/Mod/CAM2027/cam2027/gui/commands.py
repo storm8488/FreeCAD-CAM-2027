@@ -88,8 +88,30 @@ class busy(object):
         self.dialog.show()
         self.ticker = opsmod.GuiTicker()
         self.ticker.__enter__()  # avant de traiter les événements : un rafraîchissement en attente est différé
+        # avancement réel (``project.progress``, lot F6 : pourcentage, temps restant) lu par une minuterie du fil
+        # de l'interface pendant les rendus de main : jamais d'appel Qt depuis le calcul
+        self.progress_timer = QtCore.QTimer()
+        self.progress_timer.timeout.connect(self.show_progress)
+        self.progress_timer.start(500)
         QtWidgets.QApplication.processEvents()
         return self
+
+    def show_progress(self):
+        """Pourcentage et temps restant du calcul en cours dans la fenêtre de progression et la barre d'état."""
+        try:
+            from ..project import progress
+        except ImportError:  # avancement pas encore disponible (lot F6)
+            return
+        state = progress.current()
+        if not state or self.dialog is None:
+            return
+        text = progress.text(state)
+        # texte seulement : ``setValue`` d'une fenêtre modale traite les événements (calcul relancé dedans)
+        self.dialog.setLabelText("%s\n%s" % (self.message, text))
+        try:
+            FreeCADGui.getMainWindow().statusBar().showMessage("%s %s" % (self.message, text))
+        except Exception:
+            pass
 
     def stop(self):
         self.stopped = True
@@ -103,6 +125,8 @@ class busy(object):
             pass
 
     def __exit__(self, exc_type, *_exc):
+        if getattr(self, "progress_timer", None) is not None:
+            self.progress_timer.stop()
         if self.ticker is not None:
             self.ticker.__exit__()
         if self.dialog is not None:
