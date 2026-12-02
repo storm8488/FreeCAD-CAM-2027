@@ -1461,6 +1461,7 @@
   "Copies {a} and {b} of the pattern overlap: fewer copies, a smaller angle or a centre farther from the toolpath.": "Les copies {a} et {b} du motif se recouvrent : moins de copies, un angle plus petit ou un centre plus éloigné du parcours.",
   "Copy {n} of the pattern leaves the stock by {d:.1f} mm: enlarge the stock (Stock and fixture) or use fewer copies.": "La copie {n} du motif sort du brut de {d:.1f} mm : agrandissez le brut (Brut et montage) ou réduisez le nombre de copies.",
   "Computation stopped.": "Calcul arrêté.",
+  "A computation is already in progress: wait for it to finish (or stop it), then start this one again.": "Un calcul est déjà en cours : attendez qu'il se termine (ou arrêtez-le), puis relancez celui-ci.",
   "Material and collision check...": "Contrôle matière et collisions...",
   "Post-processing...": "Postprocesseur...",
   "Intended dogbone overcut (not counted as a gouge): up to {d} mm, {n} bone(s)": "Dépassement voulu des dogbones (pas compté comme entaille) : jusqu'à {d} mm, {n} os",

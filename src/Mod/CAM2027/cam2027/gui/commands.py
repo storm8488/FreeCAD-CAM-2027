@@ -127,6 +127,19 @@ class busy(object):
         self.ticker = None
 
     def __enter__(self):
+        import sys
+
+        # [S5] action livrée pendant un rendu de main d'un calcul (sans fenêtre modale : palpage, projection) :
+        # refusée avant de toucher à ses processus (``stop_all`` les tuait)
+        self.computation = opsmod.computation(sys._getframe(1))
+        self.computation.__enter__()
+        try:
+            return self._enter()
+        except BaseException:
+            self.computation.__exit__()
+            raise
+
+    def _enter(self):
         if not opsmod.GuiTicker._depth:  # nouveau calcul : les processus d'un calcul précédent sont arrêtés
             from ..project import workers
 
@@ -247,6 +260,7 @@ class busy(object):
             FreeCADGui.getMainWindow().statusBar().clearMessage()
         except Exception:
             pass
+        self.computation.__exit__()
         stopped_here = exc_type is not None and issubclass(exc_type, opsmod.ComputationStopped)
         self.stopped = self.stopped or stopped_here
         if self.stopped:  # « Arrêter le calcul » : aucun processus de calcul ne lui survit

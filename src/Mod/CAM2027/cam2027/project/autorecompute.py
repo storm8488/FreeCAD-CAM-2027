@@ -68,7 +68,10 @@ class Observer:
             return
         from ..gui.qt import QtWidgets
 
-        if operations.GuiTicker._depth or undo._open or QtWidgets.QApplication.activeModalWidget():
+        # [S5] minuterie livrée pendant un rendu de main d'un calcul (attente des processus) : jamais de calcul
+        # imbriqué, repasse après lui
+        if operations.GuiTicker._depth or operations.computing() or undo._open or \
+                QtWidgets.QApplication.activeModalWidget():
             self.timer.start()
             return
         pending, self.pending = self.pending, {}
@@ -132,6 +135,12 @@ class Observer:
                         op.Path = Path.Path()
                     else:
                         failed.pop(op.Name, None)
+            # [S5] relief modifié PENDANT ce recalcul (ignoré par ``running``) : l'empreinte prise avant le calcul
+            # laisse l'opération périmée, refaite au passage suivant
+            if any(rotary.is_stale4(project, project.registry.get(op.Name, {})) for op, _f in candidates
+                   if op.Name not in failed):
+                self.pending[project.doc.Name] = project.doc
+                self.timer.start()
         finally:
             self.running = False
             if FreeCAD.GuiUp:

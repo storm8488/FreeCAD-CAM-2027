@@ -1267,6 +1267,65 @@ def keep_gui_alive(_state=_PUMP):
         GUI_STATS["seconds"] += time.time() - now
 
 
+#: [S5] refus d'un calcul demandé pendant un autre (texte anglais, traduit par ``UserError``)
+NESTED_COMPUTATION = ("A computation is already in progress: wait for it to finish (or stop it), then start this one "
+                      "again.")
+
+#: [S5] cadres des calculs en cours (``computation``), le plus récent en dernier
+_COMPUTING = []
+
+
+def pumped_computation(frame=None):
+    """Vrai si un calcul est en cours et que l'appelant tourne dans un de ses rendus de main (``keep_gui_alive``,
+    événement livré pendant l'attente des processus) : un calcul lancé là serait imbriqué dans le premier (mêmes
+    processus, même avancement, mêmes mémoires de ``rotary`` ; session GPU, nuit 6). Un calcul appelé directement
+    par un autre (sans rendu de main entre eux) ne compte pas."""
+    import threading
+
+    if not _COMPUTING or threading.current_thread() is not threading.main_thread():
+        return False
+    f, bound = frame or sys._getframe(1), _COMPUTING[-1]
+    while f is not None and f is not bound:
+        if f.f_code is keep_gui_alive.__code__:
+            return True
+        f = f.f_back
+    return False
+
+
+class computation(object):
+    """Bloc d'un calcul (``Project.compute``, ``rotary.generate``, recalcul automatique, ``commands.busy``) : refusé
+    par ``UserError`` (``NESTED_COMPUTATION``) s'il est demandé pendant un rendu de main d'un autre calcul. Jamais de
+    calcul imbriqué ; le recalcul automatique attend la fin du calcul en cours (``autorecompute.drain``). ``frame`` :
+    cadre de l'appelant qui reste actif pendant le calcul (par défaut celui du ``with``)."""
+
+    def __init__(self, frame=None):
+        self._frame = frame
+
+    def __enter__(self):
+        import threading
+
+        frame = self._frame or sys._getframe(1)
+        if pumped_computation(frame):
+            raise UserError(NESTED_COMPUTATION)
+        self._frame = frame if threading.current_thread() is threading.main_thread() else None
+        if self._frame is not None:
+            _COMPUTING.append(frame)
+        return self
+
+    def __exit__(self, *_exc):
+        for i in range(len(_COMPUTING) - 1, -1, -1):
+            if _COMPUTING[i] is self._frame:
+                del _COMPUTING[i]
+                break
+        self._frame = None
+        return False
+
+
+def computing():
+    """Vrai pendant un calcul (``computation``) du fil de l'interface."""
+    return bool(_COMPUTING)
+
+
 class ComputationStopped(BaseException):
     """« Arrêter le calcul » : levée dans le calcul en cours, comme Ctrl+C. Dérive de ``BaseException`` : les
     ``except Exception`` de FreeCAD et de CAM2027 ne la retiennent pas."""
