@@ -58,17 +58,49 @@ class _Env(object):
         from cam2027.gpu import runner
 
         runner.reset()
+        runner.reset_detection()
         return self
 
     def __exit__(self, *exc):
         from cam2027.gpu import runner
 
         runner.reset()
+        runner.reset_detection()
         for k, v in self.old.items():
             if v is None:
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+
+
+class _Pref(object):
+    """Préférence « Utiliser la carte graphique » dans un groupe de test (jamais celui de l'utilisateur) :
+    ``None`` = automatique, True / False = choix de l'utilisateur."""
+
+    TEST_PARAM = "User parameter:BaseApp/Preferences/CAM2027Test"
+
+    def __init__(self, value):
+        self.value = value
+
+    def __enter__(self):
+        import FreeCAD
+
+        from cam2027.gpu import runner
+
+        self.old = runner.PARAM
+        runner.PARAM = self.TEST_PARAM
+        FreeCAD.ParamGet(self.TEST_PARAM).RemString(runner.PREF_KEY)
+        if self.value is not None:
+            runner.set_preference(self.value)
+        return self
+
+    def __exit__(self, *exc):
+        import FreeCAD
+
+        from cam2027.gpu import runner
+
+        FreeCAD.ParamGet(self.TEST_PARAM).RemString(runner.PREF_KEY)
+        runner.PARAM = self.old
 
 
 def _site():
@@ -94,6 +126,219 @@ def _gpu_available():
         return False
 
 
+class TestGpuSettings(unittest.TestCase):
+    """Dossier de pyopencl trouvé tout seul, préférence « Utiliser la carte graphique », variable d'environnement
+    prioritaire, détection non bloquante et gardée, installation des wheels. Sans carte : la sonde est remplacée
+    (aucun contexte OpenCL, aucun processus GPU)."""
+
+    def setUp(self):
+        import tempfile
+
+        from cam2027.gpu import runner
+
+        self.tmp = tempfile.mkdtemp(prefix="gpu-settings-")
+        self.real_probe = runner._probe
+
+    def tearDown(self):
+        import shutil
+
+        from cam2027.gpu import runner
+
+        runner._probe = self.real_probe
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _wait(self):
+        from cam2027.gpu import runner
+
+        t = runner._DETECT["thread"]
+        if t is not None:
+            t.join(30)
+            self.assertFalse(t.is_alive())
+
+    def test_site_auto_discovery(self):
+        from cam2027.gpu import install, runner
+
+        with _Env(CAM2027_GPU_SITE=None, CAM2027_GPU_DIR=self.tmp):
+            self.assertEqual(install.default_site(), os.path.join(self.tmp, "site"))
+            self.assertEqual(runner.site_dir(), "")  # rien d'installé
+            os.makedirs(os.path.join(self.tmp, "site", "pyopencl"))
+            self.assertEqual(runner.site_dir(), os.path.join(self.tmp, "site"))  # trouvé sans variable
+            os.environ["CAM2027_GPU_SITE"] = "elsewhere"
+            self.assertEqual(runner.site_dir(), "elsewhere")  # la variable l'emporte
+            os.environ["CAM2027_GPU_SITE"] = ""
+            self.assertEqual(runner.site_dir(), "")  # vide : volontairement aucun dossier
+
+    def test_default_dir_is_per_user_and_outside_freecad(self):
+        from cam2027.gpu import install
+
+        with _Env(CAM2027_GPU_DIR=None, LOCALAPPDATA=self.tmp):
+            self.assertEqual(install.default_dir(), os.path.join(self.tmp, "Fraiz", "gpu"))
+
+    def test_preference_round_trip(self):
+        from cam2027.gpu import runner
+
+        with _Pref(None):
+            self.assertIsNone(runner.preference())
+            runner.set_preference(True)
+            self.assertIs(runner.preference(), True)
+            runner.set_preference(False)
+            self.assertIs(runner.preference(), False)
+            runner.set_preference(None)
+            self.assertIsNone(runner.preference())
+
+    def test_env_overrides_preference(self):
+        from cam2027.gpu import runner
+
+        runner._probe = lambda site: (False, "no_site", "")
+        with _Pref(False), _Env(CAM2027_GPU="1"):
+            self.assertTrue(runner.enabled())
+        with _Pref(True), _Env(CAM2027_GPU="0"):
+            self.assertFalse(runner.enabled())
+        with _Pref(True), _Env(CAM2027_GPU=None):
+            self.assertTrue(runner.enabled())  # variable absente : la préférence décide
+        with _Pref(False), _Env(CAM2027_GPU=None):
+            self.assertFalse(runner.enabled())
+        with _Pref(True), _Env(CAM2027_GPU="oui"):  # valeur inconnue : ignorée
+            self.assertTrue(runner.enabled())
+
+    def test_detection_cached_and_default_on_when_usable(self):
+        from cam2027.gpu import runner
+
+        calls = []
+
+        def probe(site):
+            calls.append(site)
+            return True, "Fake GPU 9000", ""
+
+        runner._probe = probe
+        with _Pref(None), _Env(CAM2027_GPU=None, CAM2027_GPU_SITE=self.tmp):
+            self.assertEqual(runner.detection()["state"], "idle")
+            runner.start_detection()
+            self._wait()
+            self.assertEqual(runner.detection()["state"], "ok")
+            self.assertEqual(runner.detection()["name"], "Fake GPU 9000")
+            self.assertTrue(runner.enabled())  # automatique + carte utilisable = activé
+            for _ in range(3):
+                runner.start_detection()
+                runner.enabled()
+            self.assertEqual(len(calls), 1)  # gardée en mémoire : une seule sonde
+            self.assertIn("Fake GPU 9000", runner.status_text())
+            runner.set_preference(False)  # l'utilisateur le coupe
+            self.assertFalse(runner.enabled())
+            self.assertEqual(len(calls), 1)
+            os.environ["CAM2027_GPU_SITE"] = os.path.join(self.tmp, "other")  # autre dossier : nouvelle sonde
+            runner.start_detection()
+            self._wait()
+            self.assertEqual(len(calls), 2)
+
+    def test_default_off_without_usable_gpu(self):
+        from cam2027.gpu import runner
+
+        for code in ("no_site", "no_gpu", "failed"):
+            runner._probe = lambda site, code=code: (False, code, "driver says no")
+            with _Pref(None), _Env(CAM2027_GPU=None, CAM2027_GPU_SITE=self.tmp):
+                runner.start_detection()
+                self._wait()
+                self.assertEqual(runner.detection()["state"], "none")
+                self.assertEqual(runner.detection()["code"], code)
+                self.assertFalse(runner.enabled(), code)
+                self.assertIn("not usable" if os.environ.get("CAM2027_LANG") != "fr" else "inutilisable",
+                              runner.status_text())
+
+    def test_detection_does_not_block(self):
+        import threading
+
+        from cam2027.gpu import runner
+
+        gate = threading.Event()
+        runner._probe = lambda site: (gate.wait(30), "Slow GPU", "")
+        with _Pref(None), _Env(CAM2027_GPU=None, CAM2027_GPU_SITE=self.tmp):
+            t0 = time.time()
+            self.assertFalse(runner.enabled())  # sonde en cours : CPU d'ici là
+            self.assertLess(time.time() - t0, 1.0)
+            self.assertEqual(runner.detection()["state"], "checking")
+            gate.set()
+            self._wait()
+            self.assertTrue(runner.enabled())
+
+    def test_real_probe_without_pyopencl_starts_nothing(self):
+        from cam2027.gpu import runner
+
+        ok, code, text = self.real_probe(os.path.join(self.tmp, "none"))
+        self.assertFalse(ok)
+        self.assertEqual(code, "no_site")
+        self.assertIsNone(runner._STATE["proc"])
+
+    def _fake_wheels(self, bad=None):
+        """Faux wheels (zip) et manifeste correspondant ; ``bad`` : contenu d'une wheel qui ne correspond pas."""
+        import hashlib
+        import json
+        import zipfile
+
+        wheels = os.path.join(self.tmp, "wheels")
+        os.makedirs(wheels)
+        pkgs = []
+        for name in ("pyopencl", "pytools"):
+            path = os.path.join(wheels, "%s-1-py3-none-any.whl" % name)
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("%s/__init__.py" % name, "")
+                z.writestr("%s-1.dist-info/licenses/LICENSE" % name, "MIT")
+            digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
+            pkgs.append({"name": name, "version": "1", "file": os.path.basename(path), "sha256": digest, "license": "MIT"})
+        if bad:
+            with open(os.path.join(wheels, pkgs[1]["file"]), "ab") as f:
+                f.write(b"tampered")
+        return wheels, {"python": "3.11", "platform": "win_amd64", "packages": pkgs}
+
+    def test_install_unpacks_checked_wheels(self):
+        from cam2027.gpu import install
+
+        wheels, manifest = self._fake_wheels()
+        orig = install.manifest
+        install.manifest = lambda: manifest
+        try:
+            dest = os.path.join(self.tmp, "gpu")
+            site = install.install(wheels, dest)
+            self.assertEqual(site, os.path.join(dest, "site"))
+            self.assertTrue(install.installed(site))
+            self.assertTrue(os.path.isfile(os.path.join(site, "pytools", "__init__.py")))
+            self.assertTrue(os.path.isfile(os.path.join(site, "THIRD-PARTY-LICENSES.md")))
+            self.assertTrue(os.path.isfile(os.path.join(site, "pyopencl-1.dist-info", "licenses", "LICENSE")))
+            install.install(wheels, dest)  # réinstallation : remplacée d'un bloc, rien de laissé
+            self.assertEqual(sorted(os.listdir(dest)), ["installed.json", "site"])
+        finally:
+            install.manifest = orig
+
+    def test_install_refuses_wrong_or_missing_wheel(self):
+        from cam2027.gpu import install
+
+        wheels, manifest = self._fake_wheels(bad=True)
+        orig = install.manifest
+        install.manifest = lambda: manifest
+        try:
+            dest = os.path.join(self.tmp, "gpu")
+            with self.assertRaisesRegex(RuntimeError, "SHA-256"):
+                install.install(wheels, dest)
+            self.assertFalse(os.path.exists(os.path.join(dest, "site")))  # rien installé
+            with self.assertRaisesRegex(RuntimeError, "missing"):
+                install.install(os.path.join(self.tmp, "empty"), dest)
+        finally:
+            install.manifest = orig
+
+    def test_manifest_and_licenses_file_agree(self):
+        """Les 5 paquets du manifeste, chacun avec sa licence, sont dans le fichier des licences."""
+        from cam2027.gpu import install
+
+        m = install.manifest()
+        self.assertEqual([p["name"] for p in m["packages"]],
+                         ["pyopencl", "pytools", "platformdirs", "typing_extensions", "siphash24"])
+        with open(os.path.join(os.path.dirname(install.__file__), "THIRD-PARTY-LICENSES.md"), encoding="utf-8") as f:
+            text = f.read()
+        for p in m["packages"]:
+            self.assertEqual(len(p["sha256"]), 64)
+            self.assertRegex(text, r"\| %s \| %s \| %s" % (p["name"], p["version"], p["license"].split(" ")[0]))
+
+
 class TestGpuFallback(unittest.TestCase):
     """Sans GPU utilisable : None (l'appelant calcule sur le CPU), aucune exception, GPU coupé pour la session."""
 
@@ -106,9 +351,19 @@ class TestGpuFallback(unittest.TestCase):
     def test_off_by_default(self):
         from cam2027.gpu import runner
 
-        with _Env(CAM2027_GPU=None):
+        nowhere = os.path.join(os.path.dirname(__file__), "no-such-dir")
+        # défaut (variable absente, préférence jamais choisie = automatique) : pas de carte utilisable -> CPU
+        with _Env(CAM2027_GPU=None, CAM2027_GPU_SITE=nowhere, CAM2027_GPU_MIN="0"), _Pref(None):
             self.assertIsNone(runner.rotary_heights(self.model, _jobs(), self.cutter))
-        with _Env(CAM2027_GPU="0", CAM2027_GPU_MIN="0"):
+            runner._DETECT["thread"].join(30)
+            self.assertEqual(runner.detection()["state"], "none")  # pyopencl absent : détecté sans lancer de processus
+            self.assertFalse(runner.enabled())
+            self.assertIsNone(runner.rotary_heights(self.model, _jobs(), self.cutter))
+        # l'utilisateur l'a coupé : CPU, même avec une carte utilisable
+        with _Env(CAM2027_GPU=None, CAM2027_GPU_SITE=nowhere, CAM2027_GPU_MIN="0"), _Pref(False):
+            self.assertIsNone(runner.rotary_heights(self.model, _jobs(), self.cutter))
+        # variable à 0 : CPU, même si l'utilisateur l'a activé
+        with _Env(CAM2027_GPU="0", CAM2027_GPU_MIN="0"), _Pref(True):
             self.assertIsNone(runner.rotary_heights(self.model, _jobs(), self.cutter))
 
     def test_other_cutters_stay_on_cpu(self):

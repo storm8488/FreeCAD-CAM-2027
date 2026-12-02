@@ -5,8 +5,10 @@ dès que la carte n'est pas utilisable : interrupteur, pyopencl absent, pas de G
 faux, pilote planté (processus mort), délai dépassé, erreur du noyau. Après un échec, le GPU est coupé pour la
 session (pas de boucle d'essais) et la raison est écrite dans le journal.
 
-Prototype (étape 2 du plan GPU) : désactivé par défaut, ``CAM2027_GPU=1`` l'active ; ``CAM2027_GPU_SITE`` :
-dossier où pyopencl est installé (à part de FreeCAD)."""
+Activation : ``CAM2027_GPU=1`` / ``0`` impose (tests, essais) ; sinon la préférence « Utiliser la carte graphique »
+(``CAM2027/UseGpu`` : ``1`` / ``0`` ; absente = automatique : active seulement si la carte a été reconnue et son
+auto-test réussi par la détection ci-dessous). ``CAM2027_GPU_SITE`` : dossier de pyopencl ; sinon celui installé par
+``install.py`` (``install.default_site``)."""
 
 import os
 import queue
@@ -23,6 +25,13 @@ ENV_SITE = "CAM2027_GPU_SITE"
 STALL_S = 60.0
 #: en dessous (facettes × angles), le CPU suffit (démarrage du processus GPU : 2 à 5 s)
 MIN_TRIANGLE_ANGLES = 200000
+
+PARAM = "User parameter:BaseApp/Preferences/CAM2027"
+PREF_KEY = "UseGpu"
+
+#: détection (sonde dans un processus à part, une fois par dossier de pyopencl) : état idle / checking / ok / none ;
+#: ``code`` de l'échec : no_site, no_gpu, failed
+_DETECT = {"state": "idle", "site": None, "name": "", "code": "", "text": "", "thread": None}
 
 _STATE = {"proc": None, "lines": None, "device": None, "disabled": None, "tmp": None, "models": {}}
 
@@ -70,8 +79,141 @@ def _stall_s():
     return v if math.isfinite(v) and v > 0.0 else STALL_S
 
 
+def site_dir():
+    """Dossier de pyopencl : ``CAM2027_GPU_SITE`` s'il est posé (même vide : rien), sinon le dossier installé par
+    ``install.py`` s'il existe, sinon ``""``."""
+    if ENV_SITE in os.environ:
+        return os.environ[ENV_SITE]
+    from . import install
+
+    site = install.default_site()
+    return site if install.installed(site) else ""
+
+
+def preference():
+    """Préférence « Utiliser la carte graphique » : True, False, ou None (automatique, pas encore choisie)."""
+    try:
+        import FreeCAD
+
+        value = FreeCAD.ParamGet(PARAM).GetString(PREF_KEY, "")
+    except Exception:
+        return None
+    return {"1": True, "0": False}.get(value)
+
+
+def set_preference(on):
+    """Enregistre le choix de l'utilisateur (True / False) ; None : retour à l'automatique."""
+    import FreeCAD
+
+    FreeCAD.ParamGet(PARAM).SetString(PREF_KEY, "" if on is None else ("1" if on else "0"))
+
+
+def _probe(site):
+    """Sonde (bloquante, dans le fil de ``start_detection``) : ``(ok, nom de la carte ou code, texte)``. Lance le
+    processus GPU (``drop.py``, qui fait son auto-test) puis l'arrête : aucun calcul."""
+    if not site or not os.path.isdir(os.path.join(site, "pyopencl")):
+        return False, "no_site", "pyopencl is not installed (scripts\\install-gpu.ps1)"
+    exe = _python()
+    if exe is None:
+        return False, "failed", "no Python to start the GPU process"
+    from ..project import workers
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    p = None
+    try:
+        p = workers.start([exe, "-I", os.path.join(here, "drop.py"), site], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        q = queue.Queue()
+        threading.Thread(target=_reader, args=(p.stdout, q), daemon=True).start()
+        line = q.get(timeout=_stall_s())
+    except Exception as e:  # délai, processus mort
+        return False, "failed", "%s: %s" % (type(e).__name__, e)
+    finally:
+        if p is not None:
+            workers.kill_workers([p])
+    if line and line.startswith("R "):
+        return True, line[2:], ""
+    text = line[2:] if line and line.startswith("E ") else "the GPU process stopped"
+    return False, ("no_gpu" if "double precision" in text else "failed"), text
+
+
+def start_detection(force=False):
+    """Lance la détection sans bloquer (fil + processus à part) ; ne fait rien si elle est faite ou en cours pour le
+    même dossier de pyopencl (résultat gardé en mémoire pour la session). Retourne l'état."""
+    site = site_dir()
+    d = _DETECT
+    if d["state"] in ("checking", "ok", "none") and d["site"] == site and not force:
+        return d["state"]
+    d.update(state="checking", site=site, name="", code="", text="")
+
+    def run():
+        try:
+            ok, name_or_code, text = _probe(site)
+        except Exception as e:
+            ok, name_or_code, text = False, "failed", "%s: %s" % (type(e).__name__, e)
+        if d["site"] != site:  # dossier changé entre-temps : résultat périmé
+            return
+        if ok:
+            d.update(state="ok", name=name_or_code)
+        else:
+            d.update(state="none", code=name_or_code, text=text)
+
+    t = threading.Thread(target=run, name="fraiz-gpu-detect", daemon=True)
+    d["thread"] = t
+    t.start()
+    return "checking"
+
+
+def detection():
+    """Copie du résultat de détection (état idle / checking / ok / none, name, code, text)."""
+    return {k: v for k, v in _DETECT.items() if k != "thread"}
+
+
+def reset_detection():
+    _DETECT.update(state="idle", site=None, name="", code="", text="", thread=None)
+
+
+def status_text():
+    """Texte (traduit) de l'état : carte détectée ou raison de l'absence, et réglage de l'utilisateur."""
+    from ..i18n import tr
+
+    d = _DETECT
+    if d["state"] == "ok":
+        card = tr("Graphics card: {name}", name=d["name"])
+    elif d["state"] == "checking":
+        card = tr("Graphics card: checking...")
+    elif d["state"] == "none":
+        if d["code"] == "no_site":
+            card = tr("Graphics card: not usable, pyopencl is not installed (run scripts/install-gpu.ps1)")
+        elif d["code"] == "no_gpu":
+            card = tr("Graphics card: not usable, no OpenCL card with double precision")
+        else:
+            card = tr("Graphics card: not usable ({reason})", reason=d["text"])
+    else:
+        card = tr("Graphics card: not checked yet")
+    pref = preference()
+    if pref is None:
+        mode = tr("Use of the graphics card: automatic (on only if the card is usable)")
+    else:
+        mode = tr("Use of the graphics card: on") if pref else tr("Use of the graphics card: off")
+    return card + "\n" + mode
+
+
+def enabled():
+    """Le calcul GPU est-il voulu ? Variable d'environnement (``1`` / ``0``) d'abord, puis préférence ; en
+    automatique : seulement si la détection a réussi (lancée au besoin, sans attendre : CPU d'ici là)."""
+    env = os.environ.get(ENV_SWITCH)
+    if env in ("0", "1"):
+        return env == "1"
+    pref = preference()
+    if pref is not None:
+        return pref
+    start_detection()
+    return _DETECT["state"] == "ok"
+
+
 def wanted(model, jobs, cutter):
-    if os.environ.get(ENV_SWITCH) != "1" or _STATE["disabled"] or not jobs:
+    if _STATE["disabled"] or not jobs or not enabled():
         return False
     if type(cutter).__name__ != "BallCutter":  # prototype : fraise boule seulement
         return False
@@ -142,7 +284,7 @@ def _ensure(tick=None):
     p = _STATE["proc"]
     if p is not None and p.poll() is None:
         return
-    site = os.environ.get(ENV_SITE, "")
+    site = site_dir()
     exe = _python()
     if exe is None:
         raise RuntimeError("no Python to start the GPU process")
