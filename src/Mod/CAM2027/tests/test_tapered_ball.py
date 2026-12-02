@@ -110,6 +110,49 @@ class TestTaperedBallCutter(unittest.TestCase):
         z = m.heights(0.0, np.array([61.5]), cutter, 3.175 / 2.0 + 0.5)
         self.assertAlmostEqual(float(z[0]), 0.7831449985363896, delta=1e-6)
 
+    def test_surface_scan_keeps_edge_behind_lower_facet_contact(self):
+        """Même défaut en finition 3D (``Path.Op.Surface``, ``PathDropCutter`` d'OpenCamLib) : sur les mêmes
+        facettes posées à plat, la passe en Y à x = 61,5 doit porter la pointe à la hauteur de l'arête x = 60 (celle
+        de la finition 3D rotative à l'angle 0), pas 0,65 mm plus bas dans l'arête."""
+        import math
+
+        import numpy as np
+        import Path.Op.Surface as surface
+        from cam2027.project import operations, rotary
+        from cam2027.project.scallop_drop import ocl_module
+
+        operations.patch_surface_tapered_ball()
+        ocl = ocl_module()
+        cutter = rotary.cutter_from_spec(("ballcone", 0.5, 3.175, math.radians(5.4)))
+        pts = [(59.49579831932773, -0.3710533851715452, 14.634351281637903),
+               (60.0, -0.4070047868907971, 14.168319110659876), (60.0, 0.5179299928626593, 14.337861015756205),
+               (59.49579831932773, -1.2956578917661794, 14.430724126031395)]
+        stl = ocl.STLSurf()
+        for a, b, c in ((0, 1, 2), (3, 0, 1)):
+            stl.addTriangle(ocl.Triangle(ocl.Point(*pts[a]), ocl.Point(*pts[b]), ocl.Point(*pts[c])))
+        # hauteur de référence : finition 3D rotative (déjà corrigée) à l'angle 0, même repère
+        v = np.array([pts[i] for i in (0, 1, 2, 3, 0, 1)], dtype=float)
+        m = rotary.RotaryModel.__new__(rotary.RotaryModel)
+        m.v, m.f = v, np.arange(len(v), dtype=np.int64).reshape(-1, 3)
+        m.y, m.z = v[:, 1], v[:, 2]
+        m.r = np.hypot(m.y, m.z)
+        ref = float(m._drop(0.0, np.array([61.5]), cutter, 3.175 / 2.0 + 0.5)[0])
+
+        cls = surface.ObjectSurface
+        op = cls.__new__(cls)
+        obj = types.SimpleNamespace(CutPattern="Line")
+        support = surface.PathSurfaceSupport
+        lines = support.pathGeomToLinesPointSet
+        support.pathGeomToLinesPointSet = lambda *a: [[((61.5, 0.0), (61.5, 0.5))]]
+        try:
+            pdc = op._planarGetPDC(stl, -50.0, 0.1, cutter)  # profondeur finale sous le contact de la facette
+            scans = op._planarPerformOclScan(obj, pdc, None)
+        finally:
+            support.pathGeomToLinesPointSet = lines
+        first = scans[0][0][0]  # départ de la passe : y = 0
+        self.assertAlmostEqual(first.y, 0.0, delta=1e-9)
+        self.assertAlmostEqual(first.z, ref, delta=1e-6, msg=(first.z, ref))
+
     def test_rotary_dialog_offers_it_for_finishing_only(self):
         if _app() is None:
             self.skipTest("Qt offscreen unavailable")
