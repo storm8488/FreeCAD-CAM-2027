@@ -165,6 +165,52 @@ def _compare(calls, fraction):
                 cpu_heights_est_s=round(cpu_est, 1), gain_heights=round(cpu_est / max(t_gpu, 1e-9), 1))
 
 
+#: autres fraises rejouées sur les lignes de la boule (``BENCH_CUTTERS``) : description ``rotary.cutter_spec``
+CUTTERS = {
+    "flat": ("cyl", 6.0, 50.0),
+    "bull_r1": ("drop", 6.0, 1.0, 50.0),
+    "t11": ("ballcone", 1.0, 6.0, 0.2),
+}
+
+
+def _cutters_compare(calls, names):
+    """Mêmes lignes que la boule, autres fraises : hauteurs GPU puis CPU (8 processus), écart, NaN, gain."""
+    import numpy as np
+
+    from cam2027.gpu import runner
+    from cam2027.project import rotary
+
+    res = {}
+    for name in names:
+        spec = CUTTERS[name]
+        cutter = rotary.cutter_from_spec(spec)
+        tg = tc = 0.0
+        worst, nan_diff, pts = 0.0, 0, 0
+        for c in calls:
+            os.environ["CAM2027_GPU"] = "1"
+            rotary._heights(c["model"], c["jobs"][:2], cutter, c["reach"], spec, c["bodies"])  # grille, chauffe
+            t0 = time.perf_counter()
+            g = rotary._heights(c["model"], c["jobs"], cutter, c["reach"], spec, c["bodies"])
+            tg += time.perf_counter() - t0
+            ok_gpu = runner.status()
+            os.environ["CAM2027_GPU"] = "0"
+            t0 = time.perf_counter()
+            z = rotary._heights(c["model"], c["jobs"], cutter, c["reach"], spec, c["bodies"])  # spec : fraise des processus CPU
+            tc += time.perf_counter() - t0
+            for a, b in zip(g, z):
+                a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+                pts += len(a)
+                nan_diff += int((np.isnan(a) != np.isnan(b)).sum())
+                ok = np.isfinite(a) & np.isfinite(b)
+                if ok.any():
+                    worst = max(worst, float(np.abs(a[ok] - b[ok]).max()))
+        os.environ["CAM2027_GPU"] = "1"
+        res[name] = dict(points=pts, gpu=ok_gpu, max_err_mm=worst, nan_diff=nan_diff, gpu_heights_s=round(tg, 2),
+                         cpu_heights_s=round(tc, 2), gain_heights=round(tc / max(tg, 1e-9), 1))
+        print("  cutter %s %s" % (name, res[name]), flush=True)
+    return res
+
+
 def run_case(tmp, name, src, kind, fraction, radius, length):
     from cam2027.gpu import runner
     from cam2027.project import rotary
@@ -200,6 +246,9 @@ def run_case(tmp, name, src, kind, fraction, radius, length):
     print("  GPU op %.1f s (heights %.1f s), %s" % (out["op_gpu_s"], out["gpu_heights_s"], out["gpu"]), flush=True)
     out["compare"] = _compare(rec.calls, fraction)
     print("  compare %s" % out["compare"], flush=True)
+    cutters = [c for c in os.environ.get("BENCH_CUTTERS", "").split(",") if c]
+    if cutters:
+        out["cutters"] = _cutters_compare(rec.calls, cutters)
     if full:
         os.environ["CAM2027_GPU"] = "0"
         with Recorder() as rc:
