@@ -51,7 +51,7 @@ class TestFourAxisGroup(_ProjectCase):
         saved = commands.open_wrap_dialog
         commands.open_wrap_dialog = lambda proj, op=None, rotary=False, kind=None: calls.append((rotary, kind))
         self.addCleanup(lambda: setattr(commands, "open_wrap_dialog", saved))
-        page = self._page(True)
+        page = self._page(True, "rotary")  # [P3] grisés hors projet rotatif : le clic ne compte que dans un projet rotatif
         for key in EXPECTED:
             page.four_axis_buttons[key].click()
         self.assertEqual(calls, [(True, "rotary4_rough"), (True, "rotary4_finish"), (True, "rotary4_rest"),
