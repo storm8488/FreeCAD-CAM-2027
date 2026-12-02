@@ -783,7 +783,13 @@ def _edge_rise(cutter, d):
 def _heights(model, jobs, cutter, reach, spec, bodies=None):
     """Hauteurs ``model.heights`` de chaque ``(theta, xs)`` ou ``(theta, xs, dy)`` : dans des processus à part quand
     ``spec`` (description de ``cutter``) est donnée et que le calcul est assez gros (``parallel_rotary``), sinon
-    ici, angle par angle. ``bodies`` : corps au-dessus de la pointe (``RotaryModel.heights``)."""
+    ici, angle par angle. ``bodies`` : corps au-dessus de la pointe (``RotaryModel.heights``). Carte graphique
+    d'abord quand elle est activée (``gpu.runner``, prototype : ``CAM2027_GPU=1``) ; repli ici sinon."""
+    from ..gpu import runner as gpu_runner
+
+    out = gpu_runner.rotary_heights(model, jobs, cutter, bodies)
+    if out is not None:
+        return out
     if spec is not None:
         from . import parallel_rotary
 

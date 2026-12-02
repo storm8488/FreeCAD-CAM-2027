@@ -1,0 +1,249 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+"""Côté Fraiz du calcul GPU (``drop.py``) : un processus à part garde le contexte OpenCL et la pièce d'un appel à
+l'autre ; ``rotary_heights`` lui confie les hauteurs de la finition 3D rotative et rend None (calcul CPU actuel)
+dès que la carte n'est pas utilisable : interrupteur, pyopencl absent, pas de GPU double précision, auto-test
+faux, pilote planté (processus mort), délai dépassé, erreur du noyau. Après un échec, le GPU est coupé pour la
+session (pas de boucle d'essais) et la raison est écrite dans le journal.
+
+Prototype (étape 2 du plan GPU) : désactivé par défaut, ``CAM2027_GPU=1`` l'active ; ``CAM2027_GPU_SITE`` :
+dossier où pyopencl est installé (à part de FreeCAD)."""
+
+import os
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+ENV_SWITCH = "CAM2027_GPU"
+ENV_SITE = "CAM2027_GPU_SITE"
+#: secondes sans nouvelle du processus GPU au-delà desquelles il est arrêté (démarrage compris : import de
+#: pyopencl, compilation du noyau, grille de la pièce)
+STALL_S = 60.0
+#: en dessous (facettes × angles), le CPU suffit (démarrage du processus GPU : 2 à 5 s)
+MIN_TRIANGLE_ANGLES = 200000
+
+_STATE = {"proc": None, "lines": None, "device": None, "disabled": None, "tmp": None, "models": {}}
+
+
+def _log(text):
+    try:
+        import FreeCAD
+
+        FreeCAD.Console.PrintLog("CAM2027 GPU: %s\n" % text)
+    except Exception:
+        pass
+
+
+def _warn(text):
+    try:
+        import FreeCAD
+
+        FreeCAD.Console.PrintWarning("CAM2027 GPU: %s\n" % text)
+    except Exception:
+        pass
+
+
+def status():
+    """``(actif, texte)`` : état du calcul GPU pour la session (journal, essais)."""
+    if _STATE["disabled"]:
+        return False, _STATE["disabled"]
+    return bool(_STATE["device"]), _STATE["device"] or "not started"
+
+
+def reset():
+    """Oublie un échec et arrête le processus GPU (essais)."""
+    _stop()
+    _STATE["disabled"] = None
+    _STATE["device"] = None
+
+
+def _stall_s():
+    try:
+        return float(os.environ.get("CAM2027_GPU_STALL_S", STALL_S))
+    except ValueError:
+        return STALL_S
+
+
+def wanted(model, jobs, cutter):
+    if os.environ.get(ENV_SWITCH) != "1" or _STATE["disabled"] or not jobs:
+        return False
+    if type(cutter).__name__ != "BallCutter":  # prototype : fraise boule seulement
+        return False
+    try:
+        mini = int(os.environ.get("CAM2027_GPU_MIN", MIN_TRIANGLE_ANGLES))
+    except ValueError:
+        mini = MIN_TRIANGLE_ANGLES
+    return len(model.f) * len(jobs) >= mini
+
+
+def _python():
+    try:
+        import FreeCAD
+
+        exe = os.path.join(FreeCAD.getHomePath(), "bin", "python.exe")
+        if os.path.isfile(exe):
+            return exe
+    except Exception:
+        pass
+    return sys.executable if os.path.basename(sys.executable).lower().startswith("python") else None
+
+
+def _reader(stream, q):
+    for line in iter(stream.readline, ""):
+        q.put(line.rstrip("\n"))
+    q.put(None)  # fin : processus mort
+
+
+def _stop():
+    p = _STATE["proc"]
+    _STATE["proc"] = None
+    if p is not None:
+        try:
+            from ..project import workers
+
+            workers.kill_workers([p])
+        except Exception:
+            try:
+                p.kill()
+            except OSError:
+                pass
+
+
+def _next(q, stall, tick=None):
+    """Ligne suivante du processus GPU ; ``RuntimeError`` si rien pendant ``stall`` secondes ou s'il est mort."""
+    end = time.time() + stall
+    while True:
+        try:
+            line = q.get(timeout=0.05)
+        except queue.Empty:
+            if tick is not None:
+                tick()
+            if time.time() > end:
+                raise RuntimeError("no answer from the GPU process for %.0f s (driver hang?)" % stall)
+            continue
+        if line is None:
+            code = "?"
+            if _STATE["proc"] is not None:
+                try:
+                    code = _STATE["proc"].wait(2.0)
+                except Exception:
+                    pass
+            raise RuntimeError("the GPU process stopped (exit code %s)" % code)
+        return line
+
+
+def _ensure(tick=None):
+    p = _STATE["proc"]
+    if p is not None and p.poll() is None:
+        return
+    site = os.environ.get(ENV_SITE, "")
+    exe = _python()
+    if exe is None:
+        raise RuntimeError("no Python to start the GPU process")
+    if site and not os.path.isdir(os.path.join(site, "pyopencl")):
+        raise RuntimeError("pyopencl not found in %s" % site)
+    from ..project import workers
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    p = workers.start([exe, "-I", os.path.join(here, "drop.py"), site], stdin=subprocess.PIPE,
+                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+    q = queue.Queue()
+    threading.Thread(target=_reader, args=(p.stdout, q), daemon=True).start()
+    _STATE["proc"], _STATE["lines"] = p, q
+    _STATE["models"] = {}
+    line = _next(q, _stall_s(), tick)
+    if not line.startswith("R "):
+        raise RuntimeError(line[2:] if line.startswith("E ") else line)
+    _STATE["device"] = line[2:]
+    _log("device %s" % _STATE["device"])
+
+
+def _tmp():
+    if _STATE["tmp"] is None or not os.path.isdir(_STATE["tmp"]):
+        _STATE["tmp"] = tempfile.mkdtemp(prefix="cam2027-gpu-")
+        import atexit
+        import shutil
+
+        atexit.register(shutil.rmtree, _STATE["tmp"], True)
+    return _STATE["tmp"]
+
+
+def _model_path(model):
+    """Pièce écrite une fois par modèle (le processus la garde en mémoire)."""
+    import numpy as np
+
+    key = id(model)
+    hit = _STATE["models"].get(key)
+    if hit is not None and hit[0] is model:
+        return hit[1]
+    path = os.path.join(_tmp(), "model%d.npy.npz" % len(os.listdir(_tmp())))
+    np.savez(path, v=model.v, f=model.f, y=model.y, z=model.z, r_all=np.array(model._r_all()))
+    _STATE["models"] = {key: (model, path)}
+    return path
+
+
+def rotary_heights(model, jobs, cutter, bodies=None):
+    """Hauteurs ``model.heights(theta, xs, cutter, reach, dy, bodies)`` de chaque job par la carte graphique ;
+    None : calcul CPU (GPU indisponible ou en échec, coupé pour la session)."""
+    if not wanted(model, jobs, cutter):
+        return None
+    import numpy as np
+
+    from ..project import progress
+
+    gui = False
+    try:
+        import FreeCAD
+
+        gui = bool(FreeCAD.GuiUp)
+    except Exception:
+        pass
+
+    def tick():
+        if gui:
+            from ..project.operations import keep_gui_alive
+
+            keep_gui_alive()
+
+    t0 = time.time()
+    try:
+        _ensure(tick)
+        q = _STATE["lines"]
+        task = os.path.join(_tmp(), "task.npz")
+        xs = [np.asarray(j[1], dtype=float) for j in jobs]
+        np.savez(task, model=np.array(_model_path(model)), R=np.array(float(cutter.getRadius())),
+                 bodies=np.array([tuple(map(float, b)) for b in bodies or ()], dtype=float).reshape(-1, 2),
+                 thetas=np.array([j[0] for j in jobs], dtype=float),
+                 dys=np.array([j[2] if len(j) > 2 else 0.0 for j in jobs], dtype=float),
+                 sizes=np.array([len(x) for x in xs], dtype=np.int64),
+                 xs=np.concatenate(xs) if xs else np.zeros(0))
+        _STATE["proc"].stdin.write(task + "\n")
+        _STATE["proc"].stdin.flush()
+        base = progress.current()["done"] if progress.active() else 0
+        progress.ensure_work(len(jobs))
+        while True:
+            line = _next(q, _stall_s(), tick)
+            if line.startswith("P "):
+                done, total = (int(v) for v in line.split()[1:3])
+                if total:
+                    progress.advance(base + int(len(jobs) * done / total))
+                continue
+            if line.startswith("D "):
+                z = np.load(line[2:])
+                break
+            raise RuntimeError(line[2:] if line.startswith("E ") else line)
+        progress.advance(base + len(jobs))
+        sizes = np.array([len(x) for x in xs], dtype=np.int64)
+        out = np.split(z, np.cumsum(sizes)[:-1])
+        _log("%d lines, %d points in %.2f s" % (len(jobs), int(sizes.sum()), time.time() - t0))
+        return out
+    except (RuntimeError, OSError, ValueError, KeyError) as e:
+        _stop()
+        _STATE["disabled"] = str(e)
+        _warn("disabled for this session, computing on the processor: %s" % e)
+        return None
+    except BaseException:  # « Arrêter le calcul » : le processus GPU est arrêté, l'arrêt remonte
+        _stop()
+        raise
