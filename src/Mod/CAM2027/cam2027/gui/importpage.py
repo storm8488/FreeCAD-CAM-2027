@@ -43,16 +43,41 @@ def _set_indices(field, facets):
     if not len(facets):
         field.setNum(0)
         return
-    index = numpy.hstack((numpy.array(facets, dtype=numpy.int64).reshape(-1, 3),
+    index = numpy.hstack((numpy.asarray(facets, dtype=numpy.int64).reshape(-1, 3),
                           numpy.full((len(facets), 1), -1, dtype=numpy.int64))).ravel()
     field.set("[" + ",".join(map(str, index.tolist())) + "]")
+
+
+#: [N6 FZ1] triangles par nœud Coin de l'aperçu : un ``coordIndex.set`` de toute la carpe koï (4,6 millions
+#: d'indices) était un appel C++ de 0,6 s ; par tranches, l'horloge de ``busy`` rend la main entre deux
+POINTS_CHUNK = 100000
+FACETS_CHUNK = 100000
+
+
+def mesh_nodes(coin, points, facets, chunk=FACETS_CHUNK, sep=None):
+    """Séparateur (``sep`` ou nouveau) complété des sommets (``SoCoordinate3``, ``points`` numpy (n, 3)) et des
+    triangles (``facets`` numpy (m, 3)) en un ``SoIndexedFaceSet`` par tranche de ``chunk`` triangles : aucun appel
+    Coin sur tout le maillage d'un coup."""
+    if sep is None:
+        sep = coin.SoSeparator()
+    coords = coin.SoCoordinate3()
+    coords.point.setNum(len(points))
+    for start in range(0, len(points), POINTS_CHUNK):
+        block = points[start:start + POINTS_CHUNK].tolist()
+        coords.point.setValues(start, len(block), block)
+    sep.addChild(coords)
+    for start in range(0, max(len(facets), 1), chunk):
+        faces = coin.SoIndexedFaceSet()
+        _set_indices(faces.coordIndex, facets[start:start + chunk])
+        sep.addChild(faces)
+    return sep
 
 
 class _Preview(object):
     """Maillage du modèle dans la vue 3D : transformation = matrice du placement ; plan de coupe (rejet sous le
     plan zéro) ; dépassements du brut en rouge (coordonnées du projet)."""
 
-    def __init__(self, doc, mesh):
+    def __init__(self, doc, mesh, arrays=None):
         from pivy import coin
 
         self.coin = coin
@@ -76,7 +101,7 @@ class _Preview(object):
         self.xf = coin.SoMatrixTransform()
         model.addChild(self.xf)
         # opaque : en transparence, Coin trie mal les triangles qui se recouvrent (taches sombres en diagonale)
-        model.addChild(self._faces(mesh, (0.30, 0.62, 0.90), 0.0))
+        model.addChild(self._faces(mesh, (0.30, 0.62, 0.90), 0.0, arrays))
         self.root.addChild(model)
         self.over = coin.SoSeparator()
         self.root.addChild(self.over)
@@ -95,7 +120,8 @@ class _Preview(object):
             except Exception:
                 pass
 
-    def _faces(self, mesh, color, transparency):
+    def _faces(self, mesh, color, transparency, arrays=None):
+        """``arrays`` : ``modelplace.mesh_arrays(mesh)`` déjà lus (sinon lus ici)."""
         coin = self.coin
         sep = coin.SoSeparator()
         hints = coin.SoShapeHints()
@@ -107,14 +133,8 @@ class _Preview(object):
         mat.diffuseColor.setValue(*color)
         mat.transparency.setValue(transparency)
         sep.addChild(mat)
-        points, facets = mesh.Topology
-        coords = coin.SoCoordinate3()
-        coords.point.setValues(0, len(points), [(p.x, p.y, p.z) for p in points])
-        sep.addChild(coords)
-        faces = coin.SoIndexedFaceSet()
-        _set_indices(faces.coordIndex, facets)
-        sep.addChild(faces)
-        return sep
+        points, facets = arrays if arrays is not None else modelplace.mesh_arrays(mesh)
+        return mesh_nodes(coin, points, facets, sep=sep)
 
     def set_matrix(self, m):
         a = m.A  # FreeCAD : p' = M p (lignes) ; Coin : vecteurs lignes, matrice transposée
@@ -195,6 +215,7 @@ class ImportPage(Page):
         self._busy = False
         self._typed = False  # une taille a été saisie dans les champs depuis la dernière taille appliquée
         self.preview = None
+        self._overflowing = False  # rouge des dépassements en calcul (la main est rendue à l'interface pendant)
         self._over_timer = QtCore.QTimer(self)
         self._over_timer.setSingleShot(True)
         self._over_timer.setInterval(150)
@@ -210,7 +231,7 @@ class ImportPage(Page):
         self.primary_button.clicked.connect(self._primary)
         theme.apply(self)
         try:
-            self.preview = _Preview(proj.doc, mesh)
+            self.preview = _Preview(proj.doc, mesh, (self._vertices(), self._triangles()))
         except Exception as exc:  # pas de vue 3D (console) : la page marche sans aperçu
             FreeCAD.Console.PrintWarning("CAM2027: import preview unavailable: %s\n" % exc)
         self._show_step(0)
@@ -408,18 +429,15 @@ class ImportPage(Page):
         return abs(self.rotate_z / 90.0 - round(self.rotate_z / 90.0)) > 1e-9
 
     def _vertices(self):
-        """Sommets du maillage d'aperçu (numpy), lus une fois."""
-        import numpy
-
+        """Sommets du maillage d'aperçu (numpy), lus une fois avec ses triangles ([N6 FZ1] ``mesh_arrays`` : pas
+        de ``Topology``, lu deux fois avant, 0,34 s d'interface figée chaque fois pour la carpe koï)."""
         if self._points is None:
-            self._points = numpy.array([(v.x, v.y, v.z) for v in self.mesh.Topology[0]], dtype=float).reshape(-1, 3)
+            self._points, self._facets = modelplace.mesh_arrays(self.mesh)
         return self._points
 
     def _triangles(self):
-        import numpy
-
         if self._facets is None:
-            self._facets = numpy.array(self.mesh.Topology[1], dtype=int).reshape(-1, 3)
+            self._vertices()
         return self._facets
 
     def _oriented(self):
@@ -466,13 +484,10 @@ class ImportPage(Page):
     def fit_size(self):
         """« Ajuster la taille au brut » : plus grande taille (proportions gardées) qui tient dans le brut, pose
         courante, profondeur automatique."""
-        import numpy
         from .commands import _info
 
-        if self._points is None:
-            self._points = numpy.array([(v.x, v.y, v.z) for v in self.mesh.Topology[0]], dtype=float).reshape(-1, 3)
         discard = self.discard_check.isChecked()
-        fit = modelplace.fit_size(self.box, self._points, self.spec(), self.stock, self.round, discard=discard,
+        fit = modelplace.fit_size(self.box, self._vertices(), self.spec(), self.stock, self.round, discard=discard,
                                   facets=self._triangles() if discard else None)
         if fit is None:
             _info(tr("The model cannot fit in the stock."))
@@ -691,18 +706,30 @@ class ImportPage(Page):
         if not self.overflow_check.isChecked() or self.step != 1:
             self.preview.set_overflow(None)
             return
+        if self._overflowing:  # [N6 FZ1] demandé pendant le calcul (main rendue) : refait après, avec la pose finale
+            self._over_timer.start()
+            return
+        from ..project.operations import GuiTicker
+
         m, info = self._last
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)  # [C1] 0,6 à 2 s pour la figurine
+        self._overflowing = True
         try:
-            mesh = self.mesh.copy()
-            mesh.transform(m)
-            if self.discard_check.isChecked():
-                mesh = modelplace.keep_above(mesh, info["zero_z"])
-            if self.round is not None:
-                self.preview.set_overflow(modelplace.overflow_mesh_round(mesh, self.round))
-            else:
-                self.preview.set_overflow(modelplace.overflow_mesh(mesh, self.stock))
+            # [N6 FZ1] l'horloge rend la main à l'interface pendant le calcul (1,2 s d'un bloc avant, carpe koï)
+            with GuiTicker():
+                mesh = self.mesh.copy()
+                mesh.transform(m)
+                if self.discard_check.isChecked():
+                    mesh = modelplace.keep_above(mesh, info["zero_z"])
+                if self.round is not None:
+                    over = modelplace.overflow_mesh_round(mesh, self.round)
+                else:
+                    over = modelplace.overflow_mesh(mesh, self.stock)
+                if self._last[0] is not m or self.step != 1 or not self.preview.attached:
+                    return  # pose changée ou page fermée pendant le calcul : résultat périmé (le minuteur refait)
+                self.preview.set_overflow(over)
         finally:
+            self._overflowing = False
             QtWidgets.QApplication.restoreOverrideCursor()
 
     # -- étapes et boutons -----------------------------------------------------------------------------------
@@ -804,13 +831,20 @@ def open_import(proj, path):
     from .commands import busy, _warn
     from . import shell
 
+    page = None
     try:
         with busy(tr("Importing {file}...", file=os.path.basename(path))) as b:
             box, mesh = modelplace.read_source(path)
+            # [N6 FZ1] page (sommets, aperçu par tranches, pose dans le brut rond) construite dans la fenêtre de
+            # progression : l'horloge rend la main entre deux tranches (3,1 s d'un bloc avant, carpe koï)
+            page = ImportPage(proj, path, box, mesh)
     except Exception as exc:
         _warn(tr("Import failed: {error}", error=tr_msg(exc)))
         return None
     if b.stopped:
+        if page is not None:  # arrêtée après la construction : l'aperçu posé dans la vue est retiré
+            page._remove_preview()
+            page.deleteLater()
         return None
     shell.show_space("prepare")
-    return shell.inspector().show_page(ImportPage(proj, path, box, mesh))
+    return shell.inspector().show_page(page)
