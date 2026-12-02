@@ -753,6 +753,7 @@ def scenario_machine_and_wrap(scenario, files):
 
     def round_bar(dlg):
         combo_select(find_combo_with(dlg, "cylinder_x"), "cylinder_x")
+        dlg.xy.setValue(12.0)  # brut 12 mm plus long à chaque bout : la fraise ne touche pas les mors du mandrin
         return True
 
     driver.handlers[tr("Stock and fixture")] = round_bar
