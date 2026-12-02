@@ -3,6 +3,8 @@
 avec ses NOUVELLES cotes. L'instantané du projet gardait l'ancienne copie (même identifiant) : l'opération 4 axes
 restait sur « #1 - Ø6 mm » et son contrôleur d'outil aussi."""
 
+import os
+import tempfile
 import unittest
 
 from tests.test_nuit5_c4 import _app
@@ -141,6 +143,20 @@ class TestEditedToolReachesOperation(unittest.TestCase):
         self.assertEqual(exportmod.tool_number_issues(self.proj), [])
 
 
+class _NoBusy(object):
+    """Attente sans fenêtre principale (FreeCADCmd)."""
+    stopped = False
+
+    def __init__(self, *_a, **_k):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_a):
+        return False
+
+
 class TestToolNumberClash(unittest.TestCase):
     """[sécurité machine] Deux fraises différentes sous le même numéro T dans les opérations exportées : export
     refusé avec les opérations et les diamètres nommés ; « Renuméroter » donne à la plus récente le premier
@@ -148,12 +164,21 @@ class TestToolNumberClash(unittest.TestCase):
 
     def setUp(self):
         from cam2027.project import rotary
+        from cam2027.tools.model import ToolAssembly, ToolDefinition
 
         self.proj, _lib = _round_project("C135 clash")
         self.addCleanup(self.proj.close)
         snap = self.proj.library
-        big, small = snap.search("6 mm flat end mill")[0], snap.search("3 mm flat end mill")[0]
-        snap.assemblies_for_tool(small.id)[0].output.tool_number = snap.assemblies_for_tool(big.id)[0].output.tool_number
+        big = snap.search("6 mm flat end mill")[0]
+        # copie plus récente de la même fraise, retaillée à 3 mm, sous le même numéro (projet fait avant le correctif)
+        data = big.to_dict()
+        data.pop("id")
+        data["geometry"]["diameter"] = 3.0
+        small = snap.add_tool(ToolDefinition.from_dict(data))
+        data = snap.assemblies_for_tool(big.id)[0].to_dict()
+        data.pop("id")
+        data["tool_id"] = small.id
+        snap.add_assembly(ToolAssembly.from_dict(data))
         self.proj.update_library_snapshot(snap)
         snap = self.proj.library
         self.ops = []
@@ -190,6 +215,37 @@ class TestToolNumberClash(unittest.TestCase):
         text, _analysis, issues = self.proj.preview_gcode()
         self.assertFalse([m for lvl, m in issues if lvl == "error" and "T%d" % self.number in str(m)])
         self.assertIn("T%d" % free, text)
+
+    def test_export_page_offers_renumber(self):
+        """Page Exporter : export refusé, la boîte propose « Renuméroter » ; acceptée, le conflit disparaît."""
+        if _app() is None:
+            self.skipTest("Qt offscreen unavailable")
+        from unittest import mock
+
+        from cam2027.gui import commands
+        from cam2027.gui.exportpage import ExportPage
+        from cam2027.gui.qt import QtWidgets
+        from cam2027.i18n import tr
+        from cam2027.project import export as exportmod
+
+        page = ExportPage(self.proj)
+        self.addCleanup(page.deleteLater)
+        seen = []
+
+        def click_renumber(box):
+            seen.append((box.text(), [b.text() for b in box.buttons()]))
+            next(b for b in box.buttons() if b.text() == tr("Renumber")).click()
+
+        with mock.patch.object(QtWidgets.QMessageBox, "exec", click_renumber), \
+                mock.patch.object(commands, "_info", lambda text: seen.append(text)), \
+                mock.patch.object(commands, "_warn", lambda text: seen.append(("warn", text))), \
+                mock.patch.object(page, "do_preview", lambda: None), \
+                mock.patch.object(commands, "busy", _NoBusy):
+            page.out.setText(os.path.join(tempfile.mkdtemp(prefix="cam2027-c135-"), "clash.nc"))
+            page.do_export()
+        self.assertTrue(seen and "Keep" in seen[0][0] and "Ø3 mm" in seen[0][0], seen)
+        self.assertEqual(exportmod.tool_number_issues(self.proj), [])
+        self.assertIn("Rough T%d" % self.number, seen[-1])
 
 
 if __name__ == "__main__":
