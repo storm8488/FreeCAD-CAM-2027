@@ -816,6 +816,7 @@ class Navigator(QtWidgets.QWidget):
         last = proj.last_check() if proj.has_job else None
         # l'empreinte des parcours resérialise tout le G-code : seulement dans l'espace Vérifier et exporter
         fresh = (last is not None and last.get("fingerprint") == proj._paths_fingerprint()) if self.space == "verify"             else (last is not None)
+        theme.set_role(self.vrows["check"].detail, "muted")
         if not proj.has_job or not ops:
             self.vrows["check"].set_state(False, tr("no operation yet"))
         elif last is None:
@@ -824,6 +825,13 @@ class Navigator(QtWidgets.QWidget):
             self.vrows["check"].set_state(False, tr("outdated: the toolpaths changed since the last check"))
         elif last["events"] or last["gouge_max"] > last["tolerance"]:
             self.vrows["check"].set_state(False, tr("{n} problem(s) found", n=len(last["events"]) + (1 if last["gouge_max"] > last["tolerance"] else 0)))
+        elif last.get("not_run") or last.get("status", {}).get("rapids") == "not_checked":
+            # C219: the stored rapid status is not_checked when no operation was simulated.
+            detail = (tr("Verification incomplete: not simulated: {ops}", ops=", ".join(last["not_run"]))
+                      if last.get("not_run") else tr("Verification incomplete: No operation simulated"))
+            self.vrows["check"].set_state(False, detail)
+            self.vrows["check"].mark.setText("<span style='color:%s;font-size:13pt'>△</span>" % theme.status_color("warning"))
+            theme.set_role(self.vrows["check"].detail, "warning")
         elif last.get("rotary") is None:  # contrôle enregistré avant que sa portée le soit
             self.vrows["check"].set_state(True, tr("done: no gouge or collision found"))
         else:

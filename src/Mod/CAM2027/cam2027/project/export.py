@@ -1531,6 +1531,12 @@ def export_summary(project, analysis, issues):
         rows.append(("Material and collision check", "{n} problem(s) found", "error",
                      {"n": len(last["events"]) + (1 if last["gouge_max"] > last["tolerance"] else 0)
                       + (1 if _rapid_hit_only(last) else 0)}))
+    elif last.get("not_run"):
+        rows.append(("Material and collision check", "Verification incomplete: not simulated: {ops}", "warning",
+                     {"ops": ", ".join(last["not_run"])}))
+    elif last.get("status", {}).get("rapids") == "not_checked":
+        # C219: no simulated operation, even if the empty check has no collision event.
+        rows.append(("Material and collision check", "Verification incomplete: No operation simulated", "warning"))
     elif last.get("rotary") is None:  # contrôle enregistré avant que sa portée le soit
         rows.append(("Material and collision check", "done: no gouge or collision found", "ok"))
     elif last["rotary"]:

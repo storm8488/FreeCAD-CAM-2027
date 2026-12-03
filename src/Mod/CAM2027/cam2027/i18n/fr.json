@@ -1,4 +1,6 @@
 {
+  "Verification incomplete: not simulated: {ops}": "Vérification incomplète : opérations non simulées : {ops}",
+  "Verification incomplete: No operation simulated": "Vérification incomplète : aucune opération simulée",
   "_comment": "Catalogue français de CAM2027. Clé = chaîne source anglaise du code.",
   "New project": "Nouveau projet",
   "Create a Fraiz project document with a frozen copy of the tool library": "Créer un document projet Fraiz avec une copie figée de la bibliothèque d'outils",
