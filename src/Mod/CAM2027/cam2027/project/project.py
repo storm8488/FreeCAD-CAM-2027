@@ -705,7 +705,7 @@ class Project(object):
             reg[op.Name].pop("layout_msgs", None)
             reg[op.Name].pop("drawing_fp", None)  # sans empreinte : recalculé à l'export
             self._save_registry(reg)
-        FreeCAD.Console.PrintWarning("CAM2027: %s: %s\n" % (op.Label, exc))
+        FreeCAD.Console.PrintWarning("CAM2027: %s: %s\n" % (op.Label, tr_msg(exc)))
         from . import autorecompute
 
         autorecompute.hold(self, [op])  # jamais relancée seule aussitôt (processus de calcul tué, refus...)
