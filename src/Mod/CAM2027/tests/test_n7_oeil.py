@@ -94,6 +94,20 @@ class TestEyeHides4AxisPreview(unittest.TestCase):
         self._click(proj, item)
         self.assertTrue(op.ViewObject.Visibility)
 
+    def test_click_follows_real_state_not_stale_icon(self):
+        # le contrôle matière masque les aperçus sans rafraîchir la liste : l'œil restait ouvert, le 1er clic
+        # « masquait » un parcours déjà masqué (rien ne changeait à l'écran)
+        from cam2027.gui import navigator
+        from cam2027.gui.qt import QtCore
+
+        op = _Obj("CAM2027Wrap", False)
+        preview = _Obj("CAM2027Wrap_Preview", False)
+        proj = _Project(_Doc(op, preview))
+        item = self._row(op, True)  # icône périmée : « affiché »
+        self._click(proj, item)
+        self.assertTrue(preview.ViewObject.Visibility)
+        self.assertTrue(item.data(navigator.COL_SHOW, QtCore.Qt.UserRole))
+
 
 if __name__ == "__main__":
     unittest.main()

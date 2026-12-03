@@ -1093,7 +1093,8 @@ class Navigator(QtWidgets.QWidget):
         drawn = _toolpath_object(proj.doc, op)
         if drawn.ViewObject is None:
             return
-        shown = not bool(item.data(COL_SHOW, QtCore.Qt.UserRole))
+        # état réel de la vue, pas l'icône : le contrôle matière masque les parcours sans rafraîchir la liste
+        shown = not bool(drawn.ViewObject.Visibility)
         drawn.ViewObject.Visibility = shown  # affichage seul : l'export ne change pas
         item.setData(COL_SHOW, QtCore.Qt.UserRole, shown)
         item.setIcon(COL_SHOW, theme.icon("visibility") if shown else theme.icon("visibility-off"))
