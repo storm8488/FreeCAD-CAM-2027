@@ -77,8 +77,16 @@ def verification_rows(rep):
             worst = max(flute, key=lambda e: e[4])
             text = tr("Collision: {d} mm of material above the flute length - {op}, command {n} ({k} operation(s))",
                       d="%.2f" % worst[4], op=worst[1], n=worst[2], k=len({e[1] for e in flute}))
+            # night 7: what to do, with the amount
+            text += " - " + tr("use a tool with a cutting length at least {d} mm longer, or machine less deep (other side, rest machining)",
+                               d="%.2f" % worst[4])
         rows.append((tr("Flute length"), st, text, tr("material above the flute length (shank rubbing)")))
         st, text = words[col["holder"]]
+        holder = [e for e in col["events"] if e[0] == "holder"]
+        if st == "danger" and holder:
+            worst = max(holder, key=lambda e: e[4])
+            text = tr("Collision: holder {d} mm in the material - {op}, command {n}: increase the stick-out (length below holder) by at least {d} mm, or use a longer tool",
+                      d="%.2f" % worst[4], op=worst[1], n=worst[2])
         if col["no_holder"]:
             st, text = "warning", tr("Holder not set for: {ops}", ops=", ".join(col["no_holder"]))
         rows.append((tr("Tool holder"), st, text, tr("holder against the remaining stock")))
