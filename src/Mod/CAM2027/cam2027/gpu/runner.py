@@ -67,6 +67,10 @@ def status():
 
 def reset():
     """Oublie un échec et arrête le processus GPU (essais)."""
+    try:
+        _await_prestart()  # démarrage anticipé en cours : fini avant l'arrêt (sinon publié après lui)
+    except RuntimeError:
+        pass
     _stop()
     _STATE["disabled"] = None
     _STATE["device"] = None
@@ -321,6 +325,7 @@ def _next(q, stall, tick=None, done=None):
 
 
 def _ensure(tick=None):
+    _await_prestart(tick)
     p = _STATE["proc"]
     if p is not None and p.poll() is None:
         return
@@ -465,3 +470,85 @@ def rotary_heights(model, jobs, cutter, bodies=None):
     except BaseException:  # « Arrêter le calcul » : le processus GPU est arrêté, l'arrêt remonte
         _stop()
         raise
+
+
+# -- démarrage anticipé (nuit 7 E) ------------------------------------------------------------------------------
+
+
+def _prestart_wanted():
+    """GPU voulu sans rien lancer ni attendre : variable, préférence, ou détection déjà réussie en automatique."""
+    env = os.environ.get(ENV_SWITCH)
+    if env in ("0", "1"):
+        return env == "1"
+    pref = preference()
+    if pref is not None:
+        return pref
+    return _DETECT["state"] == "ok"
+
+
+def prestart():
+    """Démarre le processus GPU dans un fil (Python, pyopencl, contexte OpenCL, auto-test : ~0,9 s), sans attendre,
+    quand le GPU est voulu : le premier calcul le trouve prêt (``_ensure`` attend la fin d'un démarrage en cours au
+    lieu d'en lancer un second). Un échec coupe le GPU pour la session, comme au premier calcul. True : lancé."""
+    p, t = _STATE["proc"], _STATE.get("prestart")
+    if (p is not None and p.poll() is None) or (t is not None and t.is_alive()) or _STATE["disabled"]:
+        return False
+    if not _prestart_wanted():
+        return False
+    site = site_dir()
+    exe = _python()
+    if exe is None or (site and not os.path.isdir(os.path.join(site, "pyopencl"))):
+        return False
+
+    def run():
+        from ..project import workers
+
+        proc = None
+        try:
+            here = os.path.dirname(os.path.abspath(__file__))
+            proc = workers.start([exe, "-I", os.path.join(here, "drop.py"), site], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+            q = queue.Queue()
+            threading.Thread(target=_reader, args=(proc.stdout, q), daemon=True).start()
+            line = _next(q, _stall_s())
+            if not line.startswith("R "):
+                raise RuntimeError(line[2:] if line.startswith("E ") else line)
+        except Exception as e:
+            if proc is not None:
+                try:
+                    workers.kill_workers([proc])
+                except Exception:
+                    pass
+            _STATE["disabled"] = "%s: %s" % (type(e).__name__, e)
+            _warn("disabled for this session, computing on the processor: %s" % _STATE["disabled"])
+            return
+        # publié d'un coup, prêt : personne n'utilise le processus GPU pendant ce fil (``_ensure`` l'attend)
+        _STATE["models"] = {}
+        _STATE["sent"], _STATE["recv"], _STATE["answers"] = 0, 0, {}
+        _STATE["lines"], _STATE["device"], _STATE["proc"] = q, line[2:], proc
+        _log("device %s (started in advance)" % _STATE["device"])
+
+    t = threading.Thread(target=run, name="fraiz-gpu-prestart", daemon=True)
+    _STATE["prestart"] = t
+    t.start()
+    return True
+
+
+def _await_prestart(tick=None):
+    """Attend un démarrage anticipé en cours (interface vivante par ``tick`` ; un calcul relancé par elle pendant
+    l'attente passe sur le CPU, comme pendant un démarrage normal). ``RuntimeError`` s'il a échoué."""
+    t = _STATE.get("prestart")
+    if t is None or t is threading.current_thread():
+        return
+    if t.is_alive():
+        _STATE["starting"] = True
+        try:
+            while t.is_alive():
+                t.join(0.05)
+                if tick is not None:
+                    tick()
+        finally:
+            _STATE["starting"] = False
+    _STATE["prestart"] = None
+    if _STATE["disabled"]:
+        raise RuntimeError(_STATE["disabled"])
