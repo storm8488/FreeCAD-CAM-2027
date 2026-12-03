@@ -40,7 +40,7 @@ class ToolPreview(QtWidgets.QWidget):
             painter.setPen(pal.color(QtGui.QPalette.Mid))
             painter.drawText(self.rect(), QtCore.Qt.AlignCenter, tr("Select a tool to preview it"))
             return
-        segs = self.tool.silhouette()
+        segs = self.tool.silhouette(round_tips=True)
         holder_segs = []
         if self.holder is not None:
             holder_segs = list(self.holder.segments)
@@ -61,9 +61,10 @@ class ToolPreview(QtWidgets.QWidget):
         font.setPointSize(8)
         painter.setFont(font)
 
-        def draw_segments(segments, brush):
+        def draw_segments(segments, brush, continuous=False):
             nonlocal y
             start_y = y
+            left, right = [], []
             for s in segments:
                 top = y - s.length * scale
                 poly = QtGui.QPolygonF([
@@ -74,8 +75,15 @@ class ToolPreview(QtWidgets.QWidget):
                 ])
                 painter.setPen(QtGui.QPen(pal.color(QtGui.QPalette.Text), 1))
                 painter.setBrush(brush)
-                painter.drawPolygon(poly)
+                if continuous:
+                    left.extend((poly[0], poly[3]))
+                    right.extend((poly[1], poly[2]))
+                else:
+                    painter.drawPolygon(poly)
                 y = top
+            if continuous and left:
+                # A single outline avoids dark seams between the sampled round-tip chords.
+                painter.drawPolygon(QtGui.QPolygonF(left + list(reversed(right))))
             return start_y
 
         g = self.tool.geometry
@@ -90,7 +98,7 @@ class ToolPreview(QtWidgets.QWidget):
                 rest_segs.append(s)
             acc += s.length
         tip_y = y
-        draw_segments(cut_segs, QtGui.QBrush(QtGui.QColor(232, 178, 74)))
+        draw_segments(cut_segs, QtGui.QBrush(QtGui.QColor(232, 178, 74)), continuous=True)
         flute_top_y = y
         draw_segments(rest_segs, QtGui.QBrush(QtGui.QColor(190, 198, 210)))
         tool_top_y = y
