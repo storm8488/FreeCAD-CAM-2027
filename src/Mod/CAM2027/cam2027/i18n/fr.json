@@ -2211,6 +2211,7 @@
   "max feed unknown: inverse-time (G93) moves up to {f:.0f} mm/min along X/Y/Z not checked": "avance maximale inconnue : mouvements en temps inverse (G93) jusqu'à {f:.0f} mm/min en X/Y/Z non vérifiés",
   "inverse-time (G93) moves reach {f:.0f} mm/min along X/Y/Z, above the machine maximum {m:.0f}": "des mouvements en temps inverse (G93) atteignent {f:.0f} mm/min en X/Y/Z, au-delà du maximum machine {m:.0f}",
   "inverse-time (G93) plunges reach {f:.0f} mm/min, above the machine Z maximum {m:.0f}": "des plongées en temps inverse (G93) atteignent {f:.0f} mm/min, au-delà du maximum Z de la machine {m:.0f}",
+  "{n} inverse-time (G93) plunge(s) at up to {f:.0f} mm/min slowed to the machine Z maximum {m:.0f} mm/min": "{n} plongée(s) en temps inverse (G93) jusqu'à {f:.0f} mm/min ralentie(s) au maximum Z de la machine, {m:.0f} mm/min",
   "done: no gouge or collision found": "fait : aucune entaille ni collision trouvée",
   "done: no gouge or collision found (radius map around the A axis)": "fait : aucune entaille ni collision trouvée (carte de rayon autour de l'axe A)",
   "4-axis simulation": "Simulation 4 axes",
