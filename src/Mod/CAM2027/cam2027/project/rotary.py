@@ -479,6 +479,9 @@ def _preview(moves, radius, center):
 class RotaryModel(object):
     """Pièce triangulée autour de l'axe A (droite parallèle à X passant par ``center``)."""
 
+    #: ``r_within`` : facettes plus larges en X (zones interdites, longues facettes) testées toutes à chaque appel
+    R_WITHIN_WIDTH = 2.0
+
     def __init__(self, shapes, center, deflection=0.005, obstacles=None, mesh_tol=0.0):
         """``obstacles`` : zones interdites ``[(x0, x1, rayon)]`` (mandrin, contre-pointe : ``keepout_zones``),
         cylindres autour de l'axe ajoutés aux facettes : la fraise et ses corps sont posés dessus comme sur la pièce
@@ -590,12 +593,26 @@ class RotaryModel(object):
         """Plus grand rayon (distance à l'axe) des facettes (pièce et zones interdites) qui ont un point entre
         X ``x0`` et ``x1`` ; -inf si aucune."""
         np = _np()
-        fr = getattr(self, "_fr", None)
-        if fr is None:
-            fr = self._fr = np.hypot(self.y, self.z)[self.f].max(axis=1)
-        fxmin, fxmax = self._x_spans()
-        sel = (fxmax >= x0) & (fxmin <= x1)
-        return float(fr[sel].max()) if sel.any() else -float("inf")
+        idx = getattr(self, "_rw", None)
+        if idx is None:  # facettes étroites triées par X min (tranche par ``searchsorted``), larges à part
+            fr = np.hypot(self.y, self.z)[self.f].max(axis=1)
+            fxmin, fxmax = self._x_spans()
+            wide = ~(fxmax - fxmin <= self.R_WITHIN_WIDTH)
+            narrow = np.flatnonzero(~wide)
+            narrow = narrow[np.argsort(fxmin[narrow], kind="stable")]
+            idx = self._rw = (fxmin[narrow], fxmax[narrow], fr[narrow], fxmin[wide], fxmax[wide], fr[wide])
+        nmin, nmax, nfr, wmin, wmax, wfr = idx
+        # étroite qui touche [x0, x1] : X min entre x0 - 2 largeurs (marge d'arrondi) et x1 ; même test ensuite
+        a = np.searchsorted(nmin, x0 - 2.0 * self.R_WITHIN_WIDTH, "left")
+        b = np.searchsorted(nmin, x1, "right")
+        best = -float("inf")
+        sel = (nmax[a:b] >= x0) & (nmin[a:b] <= x1)
+        if sel.any():
+            best = float(nfr[a:b][sel].max())
+        sel = (wmax >= x0) & (wmin <= x1)
+        if sel.any():
+            best = max(best, float(wfr[sel].max()))
+        return best
 
     def _rotated(self, theta, dy):
         """Pièce amenée à l'angle ``theta`` (point à θ au sommet, +Z : rotation de -θ) et recentrée sur la fraise

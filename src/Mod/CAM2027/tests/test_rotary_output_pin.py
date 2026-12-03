@@ -112,6 +112,39 @@ class TestTiltedWritersPinned(unittest.TestCase):
         self.assertEqual(got, PINNED_TILTED)
 
 
+class TestRWithinSameAsScan(unittest.TestCase):
+    """Nuit 7 E : ``RotaryModel.r_within`` (tranche triée + facettes larges à part) rend exactement le plus grand rayon
+    du balayage de toutes les facettes d'avant, facettes larges (zones interdites) et bornes vides comprises."""
+
+    def test_random_ranges(self):
+        import numpy as np
+
+        from tests.test_gpu_rotary import _bumpy_model
+
+        m = _bumpy_model(60, 40)
+        rng = np.random.default_rng(7)
+        # facettes longues (cylindre d'une zone interdite, triangle étiré) et une facette de largeur nulle
+        extra_v = np.array([[-30.0, 20.0, 0.0], [-2.0, 20.0, 0.5], [-30.0, 19.0, 1.0], [10.0, 0.0, 30.0],
+                            [55.0, 0.0, 30.5], [30.0, 1.0, 29.0], [40.0, 3.0, 3.0], [40.0, 3.5, 3.0],
+                            [40.0, 3.0, 3.5]])
+        base = len(m.v)
+        m.v = np.vstack([m.v, extra_v])
+        m.f = np.vstack([m.f, np.array([[0, 1, 2], [3, 4, 5], [6, 7, 8]]) + base])
+        m.y, m.z = m.v[:, 1], m.v[:, 2]
+        fr = np.hypot(m.y, m.z)[m.f].max(axis=1)
+        fx = m.v[:, 0][m.f]
+        fxmin, fxmax = fx.min(axis=1), fx.max(axis=1)
+        queries = [(-100.0, -50.0), (-31.0, -29.0), (40.0, 40.0), (39.9999, 40.0), (70.0, 80.0), (0.0, 0.0),
+                   (float("nan"), 3.0)]
+        queries += [tuple(sorted(rng.uniform(-40.0, 70.0, 2))) for _ in range(400)]
+        queries += [(float(a), float(a) + float(w)) for a, w in zip(rng.uniform(-35.0, 65.0, 400),
+                                                                   rng.uniform(0.0, 3.0, 400))]
+        for x0, x1 in queries:
+            sel = (fxmax >= x0) & (fxmin <= x1)
+            want = float(fr[sel].max()) if sel.any() else -float("inf")
+            self.assertEqual(m.r_within(x0, x1), want, (x0, x1))
+
+
 class TestEdgeRisePinned(unittest.TestCase):
     """Nuit 7 E : bord des fraises (``_fine_rise``, ``_rise_table`` : ``_edge_rise`` par OpenCamLib) figé au bit
     près, relevé avec ``BatchDropCutter`` avant le passage à la chute directe sur la facette."""
