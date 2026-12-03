@@ -30,6 +30,16 @@ class _GpuOn(_Env):
         return self
 
 
+def _naive_hypot():
+    """``numpy.hypot`` calculé comme ``sqrt(x*x + y*y)`` (cas de numpy 1.26 sous Windows) : le noyau GPU fait de
+    même, ses cartes sont alors identiques au bit près à celles du CPU."""
+    import numpy as np
+
+    rng = np.random.RandomState(0)
+    x, y = rng.uniform(-60, 60, 200000), rng.uniform(-60, 60, 200000)
+    return bool((np.hypot(x, y) == np.sqrt(x * x + y * y)).all())
+
+
 def _profiles():
     from cam2027.project import sim
 
@@ -148,6 +158,8 @@ class TestZMapGpu(unittest.TestCase):
             np.testing.assert_array_equal(np.isfinite(cpu.top), np.isfinite(gpu.top))
             diff = float(np.abs(cpu.top - gpu.top).max())
             self.assertLessEqual(diff, TOL, (prof.kind, prof.tip_radius, diff))
+            if _naive_hypot():  # numpy.hypot = sqrt(x² + y²) (Windows) : la carte est identique au bit près
+                self.assertEqual(int((cpu.top != gpu.top).sum()), 0, (prof.kind, prof.tip_radius, diff))
             self.assertLess(float(cpu.top.min()), -0.4, prof.kind)  # la carte a bien été creusée
 
     def test_sweep_fine_grid_long_batch(self):

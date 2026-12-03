@@ -25,6 +25,9 @@ KERNEL = r"""
 inline double npmax(double a, double b) { return isnan(a) ? a : (isnan(b) ? b : (a >= b ? a : b)); }
 inline double npmin(double a, double b) { return isnan(a) ? a : (isnan(b) ? b : (a <= b ? a : b)); }
 inline double npclip(double x, double lo, double hi) { return npmin(npmax(x, lo), hi); }
+/* numpy.hypot de Fraiz (numpy 1.26, Windows) = sqrt(x*x + y*y) au bit près (vérifié sur 10 M couples) ; sqrt
+   double correctement arrondi en OpenCL, sans contraction : même valeur. hypot d'OpenCL : jusqu'à 1 ulp d'écart */
+inline double nphypot(double x, double y) { return sqrt(x * x + y * y); }
 
 /* prm : 0 r, 1 r + 1e-9, 2 rc, 3 rayon de pointe (méplat), 4 r - rc, 5 tan(demi-angle), 6 dt, 7 k cône,
    8 pointe², 9 g (section dorée), 10 r*r, 11 rc*rc */
@@ -55,7 +58,7 @@ inline double lift(double d, int kind, __global const double* prm)
 inline double fz(double tt, double X, double Y, double x0, double y0, double z0, double dx, double dy, double dz,
                  int kind, __global const double* prm)
 {
-    double dd = hypot(X - (x0 + tt * dx), Y - (y0 + tt * dy));
+    double dd = nphypot(X - (x0 + tt * dx), Y - (y0 + tt * dy));
     return z0 + tt * dz + lift(npmin(dd, prm[0]), kind, prm);
 }
 
@@ -64,7 +67,7 @@ double slope_bottom(double X, double Y, double x0, double y0, double z0, double 
                     double L2s, int vertical, double t_foot, int kind, __global const double* prm)
 {
     double r = prm[0];
-    double d_perp = hypot(X - (x0 + t_foot * dx), Y - (y0 + t_foot * dy));
+    double d_perp = nphypot(X - (x0 + t_foot * dx), Y - (y0 + t_foot * dy));
     double hw = sqrt(npmax(prm[10] - d_perp * d_perp, 0.0)) / sqrt(L2s);
     double a = vertical ? 0.0 : npmax(t_foot - hw, 0.0);
     double b = vertical ? 1.0 : npmin(t_foot + hw, 1.0);
@@ -136,13 +139,13 @@ __kernel void zsweep(__global const double* seg, __global const int* smode, __gl
         double Y = ys[j];
         double t_foot = ((X - x0) * dx + (Y - y0) * dy) / L2s;
         double t = vertical ? 0.0 : npclip(t_foot, 0.0, 1.0);
-        double d = hypot(X - (x0 + t * dx), Y - (y0 + t * dy));
+        double d = nphypot(X - (x0 + t * dx), Y - (y0 + t * dy));
         if (!(d <= prm[1])) continue;
         double z;
         if (mode == 0) {  /* à plat (_sweep_ball_level) */
             z = z0 + lift(npmin(d, r), kind, prm);
         } else if (kind <= 1) {  /* plate et boule en pente (_under) */
-            double d_perp = hypot(X - (x0 + t_foot * dx), Y - (y0 + t_foot * dy));
+            double d_perp = nphypot(X - (x0 + t_foot * dx), Y - (y0 + t_foot * dy));
             double reach = sqrt(npmax(prm[10] - d_perp * d_perp, 0.0));
             double hw = reach / sqrt(L2s);
             double lo = npmax(t_foot - hw, 0.0);
@@ -151,7 +154,7 @@ __kernel void zsweep(__global const double* seg, __global const int* smode, __gl
             if (kind == 0) t_low = dz < 0 ? hi : lo;
             else t_low = npclip(t_foot - dz / sqrt(L2s) * reach / sqrt(L2s + dz * dz), lo, hi);
             t_low = vertical ? 0.0 : t_low;
-            double d_low = vertical ? d : hypot(X - (x0 + t_low * dx), Y - (y0 + t_low * dy));
+            double d_low = vertical ? d : nphypot(X - (x0 + t_low * dx), Y - (y0 + t_low * dy));
             double z_tip = vertical ? npmin(z0, z1) : z0 + t_low * dz;
             z = z_tip + lift(npmin(d_low, r), kind, prm);
         } else {  /* torique, conique, coniques à bout rond en pente */
