@@ -252,9 +252,9 @@ def wanted(model, jobs, cutter):
         return False
     from . import drop
 
-    # torique : pas plus rapide que le CPU (solveur d'ellipse par arête, banc du 02/12 : x0,8 à x2,1) ; noyau
-    # gardé et testé, activé seulement par ``CAM2027_GPU_BULL=1`` tant qu'il n'est pas optimisé
-    if shape[0] == drop.KINDS["bull"] and os.environ.get("CAM2027_GPU_BULL") != "1":
+    # torique : sur la carte par défaut depuis le noyau en deux passes (``drop_bull``) ; ``CAM2027_GPU_BULL=0`` la
+    # renvoie sur le CPU
+    if shape[0] == drop.KINDS["bull"] and os.environ.get("CAM2027_GPU_BULL") == "0":
         return False
     try:
         mini = int(os.environ.get("CAM2027_GPU_MIN", MIN_TRIANGLE_ANGLES))
@@ -552,3 +552,214 @@ def _await_prestart(tick=None):
     _STATE["prestart"] = None
     if _STATE["disabled"]:
         raise RuntimeError(_STATE["disabled"])
+#: contrôle matière 4 axes : en dessous (couples position-cellule candidats d'une tranche), le CPU suffit
+#: (``CAM2027_GPU_CELLS_MIN``)
+MIN_CELL_CANDIDATES = 200000
+
+
+def cells_wanted(win):
+    """Le contrôle matière 4 axes de la tranche ``win`` (``RadialStock._windows``) passe-t-il par la carte
+    graphique ? (interrupteur, pas d'échec dans la session, assez de couples, constantes du noyau)."""
+    if _STATE["disabled"] or _STATE.get("starting") or not enabled():
+        return False
+    try:
+        mini = int(os.environ.get("CAM2027_GPU_CELLS_MIN", MIN_CELL_CANDIDATES))
+    except ValueError:
+        mini = MIN_CELL_CANDIDATES
+    tot = int(win[8].sum())
+    if not tot or tot < mini:
+        return False
+    from ..project import sim_rotary
+
+    return (sim_rotary.SAMPLES, sim_rotary.BISECT, sim_rotary.PEAK) == (8, 14, 30)  # constantes du noyau
+
+
+def _gpu_failed(e):
+    _stop()
+    _STATE["disabled"] = "%s: %s" % (type(e).__name__, e)
+    _warn("disabled for this session, computing on the processor: %s" % _STATE["disabled"])
+
+
+def _gui_tick():
+    gui = False
+    try:
+        import FreeCAD
+
+        gui = bool(FreeCAD.GuiUp)
+    except Exception:
+        pass
+    return lambda: _keep_alive(gui)
+
+
+def cells_submit(stock, win, a, b, profile):
+    """Envoie au processus GPU les positions ``a..b`` de la tranche ``win`` contre la surface ``r`` du moment
+    (``rotary_cells.pack``), sans attendre : la carte calcule pendant que le CPU applique la vague d'avant.
+    Ticket pour ``cells_fetch`` ; None : calcul CPU (fraise non prise en charge, échec : coupé pour la session)."""
+    import numpy as np
+
+    from ..project import sim_rotary
+    from . import rotary_cells as rc
+
+    if _STATE["disabled"]:
+        return None
+    try:
+        data = rc.pack(stock, win, a, b, profile, sim_rotary.SAMPLES)
+    except Exception as e:
+        _gpu_failed(e)
+        return None
+    if data is None:
+        return None if rc.profile_params(profile) is None else {"empty": True, "a": a}
+    tick = _gui_tick()
+    try:
+        _ensure(tick)
+        proc = _STATE["proc"]
+        _STATE["files"] += 1
+        task = os.path.join(_tmp(), "cells%d.npz" % _STATE["files"])
+        np.savez(task, **data)
+        if os.environ.get("CAM2027_GPU_TEST_CORRUPT") == "cells":  # essai du repli : tâche illisible
+            with open(task, "wb") as f:
+                f.write(b"broken")
+        proc.stdin.write(task + "\n")
+        proc.stdin.flush()
+        ticket = _STATE["sent"]
+        _STATE["sent"] += 1
+        return {"ticket": ticket, "proc": proc, "task": task, "a": a, "t0": time.time()}
+    except Exception as e:
+        _gpu_failed(e)
+        return None
+    except BaseException:  # « Arrêter le calcul »
+        _stop()
+        raise
+
+
+def cells_fetch(handle):
+    """Réponse d'un ``cells_submit`` : dictionnaire ``pe`` (indice dans la tranche), ``cell``, ``sb``, ``smin``,
+    ``key`` (sur-ensemble trié, voir ``RadialStock._gpu_wave``) ; None : calcul CPU (échec : coupé pour la
+    session)."""
+    import numpy as np
+
+    if handle is None:
+        return None
+    if handle.get("empty"):
+        z = np.zeros(0)
+        return {"pe": np.zeros(0, dtype=np.int64), "cell": np.zeros(0, dtype=np.int64), "sb": z, "smin": z,
+                "key": z}
+    tick = _gui_tick()
+    ticket, proc = handle["ticket"], handle["proc"]
+    try:
+        q = _STATE["lines"]
+        answers = _STATE["answers"]
+        while ticket not in answers:
+            if _STATE["proc"] is not proc:
+                raise RuntimeError("the GPU process was stopped during another computation")
+            line = _next(q, _stall_s(), tick, lambda: ticket in answers or _STATE["proc"] is not proc)
+            if line is None or line.startswith("P "):
+                continue
+            answers[_STATE["recv"]] = line
+            _STATE["recv"] += 1
+        line = answers.pop(ticket)
+        if not line.startswith("D "):
+            raise RuntimeError(line[2:] if line.startswith("E ") else line)
+        with np.load(line[2:]) as z:
+            out = {k: z[k] for k in ("pe", "cell", "sb", "smin", "key")}
+        out["pe"] = out["pe"] + handle["a"]
+        for f in (handle["task"], line[2:]):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+        return out
+    except Exception as e:  # tout échec du GPU : calcul CPU (même résultat)
+        _gpu_failed(e)
+        return None
+    except BaseException:  # « Arrêter le calcul »
+        _stop()
+        raise
+
+
+
+
+# -- contrôle matière 3 axes (carte de hauteur, ``heightmap.py``) ----------------------------------------------------
+
+#: en dessous (paires segment-cellule, ou cellules × forme de fraise), le CPU suffit : une requête au processus GPU
+#: coûte quelques dizaines de ms (fichiers d'échange), son démarrage 2 à 5 s
+ZMAP_MIN_WORK = 3000000
+
+
+def heightmap_wanted(work):
+    """Calcul de carte de hauteur de ``work`` unités confié au GPU ? Même interrupteur et même préférence que la
+    finition rotative ; seuil ``CAM2027_GPU_ZMAP_MIN`` (sinon ``ZMAP_MIN_WORK``)."""
+    if _STATE["disabled"] or not enabled():
+        return False
+    try:
+        mini = float(os.environ.get("CAM2027_GPU_ZMAP_MIN", ZMAP_MIN_WORK))
+    except ValueError:
+        mini = ZMAP_MIN_WORK
+    return work >= mini
+
+
+def heightmap_task(fields):
+    """Tâche ``fields`` (``task`` : ``zsweep`` / ``zclose``, voir ``heightmap.py``) au processus GPU : tableau
+    résultat, ou None (calcul CPU ; GPU en échec, coupé pour la session comme ``rotary_heights``)."""
+    if _STATE.get("starting"):
+        _log("nested call while the GPU process starts: computing on the processor")
+        return None
+    import numpy as np
+
+    gui = False
+    try:
+        import FreeCAD
+
+        gui = bool(FreeCAD.GuiUp)
+    except Exception:
+        pass
+
+    def tick():
+        _keep_alive(gui)
+
+    t0 = time.time()
+    task = None
+    try:
+        _ensure(tick)
+        q, proc = _STATE["lines"], _STATE["proc"]
+        _STATE["files"] += 1
+        task = os.path.join(_tmp(), "task%d.npz" % _STATE["files"])
+        np.savez(task, **fields)
+        proc.stdin.write(task + "\n")
+        proc.stdin.flush()
+        ticket = _STATE["sent"]
+        _STATE["sent"] += 1
+        answers = _STATE["answers"]
+        while ticket not in answers:
+            if _STATE["proc"] is not proc:  # arrêté par un calcul imbriqué pendant l'attente
+                raise RuntimeError("the GPU process was stopped during another computation")
+            line = _next(q, _stall_s(), tick, lambda: ticket in answers or _STATE["proc"] is not proc)
+            if line is None or line.startswith("P "):
+                continue
+            answers[_STATE["recv"]] = line  # réponse de la plus ancienne requête : la nôtre ou une autre
+            _STATE["recv"] += 1
+        line = answers.pop(ticket)
+        if not line.startswith("D "):
+            raise RuntimeError(line[2:] if line.startswith("E ") else line)
+        out = np.load(line[2:])
+        for f in (task, line[2:]):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+        _STATE["zmap_tasks"] = _STATE.get("zmap_tasks", 0) + 1
+        _log("%s in %.3f s" % (fields.get("task"), time.time() - t0))
+        return out
+    except Exception as e:  # tout échec du GPU : calcul CPU, GPU coupé pour la session
+        _stop()
+        _STATE["disabled"] = "%s: %s" % (type(e).__name__, e)
+        _warn("disabled for this session, computing on the processor: %s" % _STATE["disabled"])
+        if task:
+            try:
+                os.remove(task)
+            except OSError:
+                pass
+        return None
+    except BaseException:  # « Arrêter le calcul » : le processus GPU est arrêté, l'arrêt remonte
+        _stop()
+        raise

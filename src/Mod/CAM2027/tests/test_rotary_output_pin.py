@@ -60,6 +60,16 @@ class TestWrapWritersPinned(unittest.TestCase):
 
 
 class TestRotaryMovesPinned(unittest.TestCase):
+    def setUp(self):
+        # empreintes des sorties du calcul CPU (OpenCamLib) : le GPU donne les mêmes hauteurs à ~1e-13 mm, pas au
+        # bit près (comparaison CPU/GPU : test_gpu_rotary, test_gpu_cutters) ; ici le CPU, même si CAM2027_GPU=1
+        import os
+
+        old = os.environ.get("CAM2027_GPU")
+        os.environ["CAM2027_GPU"] = "0"
+        self.addCleanup(lambda: os.environ.__setitem__("CAM2027_GPU", old) if old is not None
+                        else os.environ.pop("CAM2027_GPU", None))
+
     def test_rotary_moves(self):
         from cam2027.project import rotary
         from tests.test_rotary_speed import _mesh_project

@@ -366,8 +366,15 @@ class RadialStock(object):
             pe, cell, sb, smin = pe[order], cell[order], sb[order], smin[order]
         if not len(pe):
             return none
+        return self._part_terms(p[pe], cell, sb, smin)
+
+    def _part_terms(self, pe, cell, sb, smin):
+        """``(position, cellule, s_sortie, s_min, s_pièce, pen, spi, peni)`` des entrées ``(pe, cell, sb, smin)``
+        (non vides) : ce qu'elles font aux intervalles pleins de la pièce (``set_part``)."""
+        np = _np()
+        ki = 0 if self.inner_lo is None else self.inner_lo.shape[0]
         if self.floor is None:
-            return p[pe], cell, sb, smin, smin, np.zeros(len(pe)), np.zeros((len(pe), ki)), np.zeros((len(pe), ki))
+            return pe, cell, sb, smin, smin, np.zeros(len(pe)), np.zeros((len(pe), ki)), np.zeros((len(pe), ki))
         # la fraise (convexe) coupe le rayon sur [s_min, s_sortie], la pièce sur [plancher, dessus] : par le dessus
         # (s_sortie au-dessus du dessus, ou pièce pleine jusqu'à l'axe), son plus bas point dans la pièce est
         # max(s_min, plancher) ; sinon (sous la pièce ou dedans), elle en enlève s_sortie - max(s_min, plancher)
@@ -387,7 +394,45 @@ class RadialStock(object):
             lowk = np.maximum(smin, flk)
             spi[:, k] = np.where(touch & abovek, lowk, np.inf)
             peni[:, k] = np.where(touch & ~abovek, np.maximum(exit_ - lowk, 0.0), 0.0)
-        return p[pe], cell, sb, smin, sp, pen, spi, peni
+        return pe, cell, sb, smin, sp, pen, spi, peni
+
+    def _gpu_wave(self, gpu, win, a, b):
+        """Entrées des positions ``a..b`` de la fenêtre ``win`` (comme ``_cells``) tirées de celles de la carte
+        graphique (``gpu``, sur-ensemble calculé contre une surface plus haute, celle d'avant la vague précédente) :
+        celles dont la clé est sous la surface du moment, soit exactement celles du CPU."""
+        np = _np()
+        pe = gpu["pe"]
+        lo, hi = np.searchsorted(pe, a), np.searchsorted(pe, b)
+        cell = gpu["cell"][lo:hi]
+        keep = gpu["key"][lo:hi] < self.r.reshape(-1)[cell]
+        if not keep.any():
+            ki = 0 if self.inner_lo is None else self.inner_lo.shape[0]
+            return (np.zeros(0, dtype=np.int64),) * 2 + (np.zeros(0),) * 4 + (np.zeros((0, ki)),) * 2
+        return self._part_terms(win[0][pe[lo:hi][keep]], cell[keep], gpu["sb"][lo:hi][keep],
+                                gpu["smin"][lo:hi][keep])
+
+    @staticmethod
+    def _gpu_wanted(win):
+        """La tranche ``win`` passe-t-elle par la carte graphique (``gpu.runner.cells_wanted``) ?"""
+        try:
+            from ..gpu import runner
+        except Exception:
+            return False
+        return runner.cells_wanted(win)
+
+    def _gpu_submit(self, win, wave, profile):
+        """Vague ``wave`` (morceaux de positions de ``win``) envoyée à la carte contre la surface du moment ;
+        ticket ou None (CPU)."""
+        from ..gpu import runner
+
+        return runner.cells_submit(self, win, wave[0][0], wave[-1][1], profile)
+
+    @staticmethod
+    def _gpu_fetch(ticket):
+        """Entrées d'une vague envoyée (``_gpu_submit``) ; None : CPU."""
+        from ..gpu import runner
+
+        return runner.cells_fetch(ticket)
 
     def _side_cells(self, profile, side, pe, cell, dx, sd, cd, Y, H, sa, sb, rb):
         """Entrées ``(position, cellule, s_sortie, s_min)`` des rayons qui descendent ou restent horizontaux
@@ -498,8 +543,13 @@ class RadialStock(object):
                             peni[part], rapid, tolerance, record, buried_record)
             return True
 
-        # par cellule, dans l'ordre des positions (tri stable)
-        order = np.argsort(cell, kind="stable")
+        # par cellule, dans l'ordre des positions (tri stable : même ordre que le tri rapide des clés uniques
+        # cellule x n + rang, ~3 fois plus rapide)
+        n = len(cell)
+        if int(cell.max()) < (1 << 62) // max(n, 1):
+            order = np.argsort(cell * n + np.arange(n))
+        else:
+            order = np.argsort(cell, kind="stable")
         pe_s, cell_s, sb_s, smin_s = pe[order], cell[order], sb[order], smin[order]
         first = np.ones(len(cell_s), dtype=bool)
         first[1:] = cell_s[1:] != cell_s[:-1]
@@ -875,10 +925,20 @@ class RadialStock(object):
             group = (np.cumsum(cnt) - cnt) // BATCH
             edges = np.concatenate([[0], np.nonzero(group[1:] != group[:-1])[0] + 1, [len(cnt)]]).tolist()
             pieces = list(zip(edges[:-1], edges[1:]))
-            for w0 in range(0, len(pieces), WORKERS):
-                wave = pieces[w0:w0 + WORKERS]
-                got = [self._cells(win, wave[0][0], wave[0][1], profile)] if len(wave) == 1 else \
-                    self._parallel(win, wave, profile)
+            waves = [pieces[w0:w0 + WORKERS] for w0 in range(0, len(pieces), WORKERS)]
+            # carte graphique (si voulue) : mêmes vagues que le CPU ; la suivante est envoyée avant d'appliquer
+            # celle-ci (contre la surface d'avant, plus haute : sur-ensemble trié par ``_gpu_wave``)
+            gpu = self._gpu_submit(win, waves[0], profile) if self._gpu_wanted(win) else None
+            for wi, wave in enumerate(waves):
+                res = self._gpu_fetch(gpu) if gpu is not None else None
+                gpu = None
+                if res is not None and wi + 1 < len(waves):
+                    gpu = self._gpu_submit(win, waves[wi + 1], profile)
+                if res is not None:
+                    got = [self._gpu_wave(res, win, wave[0][0], wave[-1][1])]
+                else:
+                    got = [self._cells(win, wave[0][0], wave[0][1], profile)] if len(wave) == 1 else \
+                        self._parallel(win, wave, profile)
                 pe, cell, sb, smin, sp, pen, spi, peni = (np.concatenate([g[i] for g in got]) for i in range(8))
                 self._apply(pe, cell, sb, smin, sp, pen, spi, peni, rapid[seg], tolerance, record, buried)
         if on_done is not None:

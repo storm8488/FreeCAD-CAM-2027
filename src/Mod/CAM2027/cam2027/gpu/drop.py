@@ -83,8 +83,19 @@ inline real cyl_edge(real x, real R, real ax, real ay, real az, real bx, real by
 /* BullCutter (rayon R, anneau r1, coin r2) : arête horizontale (|dz| < 1e-7) à part ; sinon ellipse décalée
    d'OpenCamLib (section du cylindre de rayon r2 autour de l'arête au niveau de l'anneau, décalée de r1) : point de
    la demi-ellipse basse dont le point décalé tombe sur la ligne du point (même solution que son solveur de Brent,
-   trouvée ici par dichotomie : la fonction est monotone), centre de l'ellipse du côté le plus haut. */
-inline real bull_edge(real x, real R, real r1, real r2, real ax, real ay, real az, real bx, real by, real bz) {
+   trouvée ici par Newton, voir plus bas), centre de l'ellipse du côté le plus haut.
+   Rapide : borne de la pointe (point le plus haut de la partie de l'arête à moins de R de l'axe en XY, moins la
+   hauteur de la fraise au rayon d) comparée à ``lb`` (meilleure pointe déjà trouvée pour ce point) : si elle ne
+   peut pas la dépasser (marge 1e-6 mm), le solveur est sauté (maximum inchangé). Solveur : avec w = sin(φ)
+   l'équation devient g(w) = w (eb + r1 ea / sqrt(eb² + k w²)) = d (k = ea² - eb² = r2² L² / dz²), g croissante et
+   concave sur [0, 1] : Newton depuis 0 monte sans dépasser la racine (arrêt quand w ne monte plus), sans
+   trigonométrie (coûteuse en double sur la carte). */
+inline real bull_h(real q, real r1, real r2) {
+    return q <= r1 ? 0.0 : r2 - sqrt(fmax(r2 * r2 - (q - r1) * (q - r1), 0.0));
+}
+
+inline real bull_edge(real x, real R, real r1, real r2, real ax, real ay, real az, real bx, real by, real bz,
+                      real lb) {
     real ex = bx - ax, ey = by - ay;
     if (fabs(ex) < OCL_TOL && fabs(ey) < OCL_TOL) return -INFINITY;   /* arête verticale : OpenCamLib la saute */
     real L = sqrt(ex * ex + ey * ey);
@@ -94,22 +105,33 @@ inline real bull_edge(real x, real R, real r1, real r2, real ax, real ay, real a
     real dz = bz - az;
     if (fabs(dz) < OCL_TOL) {
         if (u0 < 0.0 || u0 > L) return -INFINITY;
-        real h = d <= r1 ? 0.0 : r2 - sqrt(fmax(r2 * r2 - (d - r1) * (d - r1), 0.0));
-        return az - h;
+        return az - bull_h(d, r1, r2);
     }
-    real ea = fabs(r2 / sin(atan(dz / L))), eb = r2;
-    real lo = 0.0, hi = 1.5707963267948966, s, t, N;
-    for (int it = 0; it < 56; ++it) {
-        real ph = 0.5 * (lo + hi);
-        s = cos(ph); t = -sin(ph);
-        N = sqrt(eb * eb * s * s + ea * ea * t * t);
-        if (d + eb * t + r1 * ea * t / N > 0.0) lo = ph; else hi = ph;
-    }
-    real ph = 0.5 * (lo + hi);
-    s = cos(ph); t = -sin(ph);
-    N = sqrt(eb * eb * s * s + ea * ea * t * t);
-    real X = ea * s + r1 * eb * s / N;
     real m = dz / L;
+    {   /* rejet : contact en u (e = u - u0, côté montant de l'arête) à moins de R de l'axe, rayon q >= max(d, |e|) :
+           pointe <= F(e) = z(u0) + |m| e - h(max(d, |e|)), concave pour e >= 0, maximum en e* = r1 + r2 |m| / sqrt(1 + m²)
+           (h'(e) = |m|) ou en d ; croissante pour e <= 0 */
+        real sR = sqrt(fmax(R * R - d * d, 0.0));
+        real ua = fmax(u0 - sR, 0.0), ub = fmin(u0 + sR, L);
+        if (ua > ub + 1e-5) return -INFINITY;
+        real mm = fabs(m), elo = m > 0.0 ? ua - u0 : u0 - ub, ehi = m > 0.0 ? ub - u0 : u0 - ua;
+        real e = ehi;
+        if (ehi > 0.0) e = fmin(fmax(fmax(d, r1 + r2 * mm / sqrt(1.0 + mm * mm)), fmax(elo, 0.0)), ehi);
+        if (az + m * u0 + mm * e - bull_h(fmax(d, fabs(e)), r1, r2) + 1e-6 <= lb) return -INFINITY;
+    }
+    real ea = r2 * sqrt(L * L + dz * dz) / fabs(dz), eb = r2;
+    real k = (r2 * L / dz) * (r2 * L / dz), rea = r1 * ea, eb2 = eb * eb;
+    real w = 0.0, N = eb;
+    for (int it = 0; it < 100; ++it) {
+        N = sqrt(eb2 + k * w * w);
+        real g = w * (eb + rea / N), gp = eb + rea * eb2 / (N * N * N);
+        real wn = fmin(w + (d - g) / gp, 1.0);
+        if (!(wn > w)) break;
+        w = wn;
+    }
+    N = sqrt(eb2 + k * w * w);
+    real s = sqrt((1.0 - w) * (1.0 + w));
+    real X = ea * s + r1 * eb * s / N;
     real zp = az + m * (u0 - X), zn = az + m * (u0 + X);
     real uc, zc, sx;
     if (zp >= zn) { uc = u0 - X; zc = zp; sx = s; } else { uc = u0 + X; zc = zn; sx = -s; }
@@ -230,9 +252,9 @@ inline real contact(real x, real R, int kind, const real *P, real ax, real ay, r
         best = fmax(best, cyl_edge(x, R, bx, by, bz, cx, cy, cz, &rho));
         best = fmax(best, cyl_edge(x, R, cx, cy, cz, ax, ay, az, &rho));
     } else {
-        best = fmax(best, bull_edge(x, R, P[0], P[1], ax, ay, az, bx, by, bz));
-        best = fmax(best, bull_edge(x, R, P[0], P[1], bx, by, bz, cx, cy, cz));
-        best = fmax(best, bull_edge(x, R, P[0], P[1], cx, cy, cz, ax, ay, az));
+        best = fmax(best, bull_edge(x, R, P[0], P[1], ax, ay, az, bx, by, bz, -INFINITY));
+        best = fmax(best, bull_edge(x, R, P[0], P[1], bx, by, bz, cx, cy, cz, -INFINITY));
+        best = fmax(best, bull_edge(x, R, P[0], P[1], cx, cy, cz, ax, ay, az, -INFINITY));
     }
     return best;
 }
@@ -321,6 +343,122 @@ void drop(__global const real *tri, __global const real *txmin,
         barrier(CLK_LOCAL_MEM_FENCE);
     }
     /* pointe jamais au-delà de l'axe (rotary._drop : np.maximum(z, 0)) ; rien trouvé : NaN */
+    if (lid < np) {
+        real b = red[lid * WG];
+        out[p0 + lid] = isinf(b) ? NAN : fmax(b, 0.0);
+    }
+}
+
+/* torique en deux passes (même découpage en groupes, mêmes facettes que ``drop``) : 1) sommets et plans des facettes
+   (bon marché) ; maximum du groupe par point mis en commun (mémoire locale) ; 2) arêtes (solveur d'ellipse), avec
+   ce maximum comme borne : une arête (ou une facette entière, par son plus haut sommet) qui ne peut pas le dépasser
+   saute le solveur. Le maximum final est celui de ``drop`` (borne = un contact réel, rejet à 1e-6 mm de marge). */
+#define BULL_TRIANGLE(T, PASS)                                                                                \
+    {                                                                                                         \
+        __global const real *p = tri + 9 * (long)(T);                                                        \
+        real ax = p[0], ay = p[1] * c - p[2] * s - dy, az = p[1] * s + p[2] * c;                              \
+        real bx = p[3], by = p[4] * c - p[5] * s - dy, bz = p[4] * s + p[5] * c;                              \
+        real cx = p[6], cy = p[7] * c - p[8] * s - dy, cz = p[7] * s + p[8] * c;                              \
+        if (fmax(az, fmax(bz, cz)) > zcut                                                                     \
+            && !(fmin(ax, fmin(bx, cx)) > xhi + R || fmax(ax, fmax(bx, cx)) < xlo - R)                        \
+            && !(fmin(ay, fmin(by, cy)) > R || fmax(ay, fmax(by, cy)) < -R)) {                               \
+            if (PASS == 0) {                                                                                  \
+                real ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;      \
+                real nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;                  \
+                real nl = sqrt(nx * nx + ny * ny + nz * nz);                                                  \
+                int face = 0;                                                                                 \
+                if (nl > 0.0) {                                                                               \
+                    nx /= nl; ny /= nl; nz /= nl;                                                             \
+                    if (nz < 0.0) { nx = -nx; ny = -ny; nz = -nz; }                                           \
+                    face = nz >= OCL_TOL;                                                                     \
+                }                                                                                             \
+                for (int q = 0; q < GP; ++q)                                                                  \
+                    if (q < np) {                                                                             \
+                        real x = xs[q], v, rho;                                                               \
+                        v = sqrt((x - ax) * (x - ax) + ay * ay);                                              \
+                        if (v <= R) best[q] = fmax(best[q], az - bull_h(v, P[0], P[1]));                     \
+                        v = sqrt((x - bx) * (x - bx) + by * by);                                              \
+                        if (v <= R) best[q] = fmax(best[q], bz - bull_h(v, P[0], P[1]));                     \
+                        v = sqrt((x - cx) * (x - cx) + cy * cy);                                              \
+                        if (v <= R) best[q] = fmax(best[q], cz - bull_h(v, P[0], P[1]));                     \
+                        if (face)                                                                             \
+                            best[q] = fmax(best[q], facet_tip(x, P[0], P[1], P[1], ax, ay, az, bx, by, cx, cy, \
+                                                              nx, ny, nz, &rho));                             \
+                    }                                                                                         \
+            } else {                                                                                          \
+                real zt = fmax(az, fmax(bz, cz)) + 1e-6;                                                      \
+                for (int q = 0; q < GP; ++q)                                                                  \
+                    if (q < np && zt > best[q]) {                                                             \
+                        real x = xs[q];                                                                       \
+                        best[q] = fmax(best[q], bull_edge(x, R, P[0], P[1], ax, ay, az, bx, by, bz, best[q])); \
+                        best[q] = fmax(best[q], bull_edge(x, R, P[0], P[1], bx, by, bz, cx, cy, cz, best[q])); \
+                        best[q] = fmax(best[q], bull_edge(x, R, P[0], P[1], cx, cy, cz, ax, ay, az, best[q])); \
+                    }                                                                                         \
+            }                                                                                                 \
+        }                                                                                                     \
+    }
+
+__kernel __attribute__((reqd_work_group_size(WG, 1, 1)))
+void drop_bull(__global const real *tri, __global const real *txmin,
+               __global const int *s_start, __global const int *s_ids, __global const int *l_start,
+               __global const int *l_ids, const real L0,
+               __global const real *px, __global const int *pjob, __global const int *gstart,
+               __global const int *gcount, __global const real *jc, __global const real *js, __global const real *jdy,
+               __global const int *jsec, const real R, const int kind, __global const real *cp, const real zcut,
+               const int goff, __global real *out) {
+    __local real red[WG * GP];
+    real P[8];
+    for (int i = 0; i < 8; ++i) P[i] = cp[i];
+    int g = get_group_id(0) + goff;
+    int lid = get_local_id(0);
+    int p0 = gstart[g], np = gcount[g];
+    int j = pjob[p0];
+    real xs[GP], best[GP];
+    real xlo = INFINITY, xhi = -INFINITY;
+    for (int q = 0; q < GP; ++q) {
+        xs[q] = px[p0 + (q < np ? q : 0)];
+        best[q] = -INFINITY;
+        xlo = fmin(xlo, xs[q]); xhi = fmax(xhi, xs[q]);
+    }
+    real c = jc[j], s = js[j], dy = jdy[j];
+    int sec = jsec[j];
+    real lo = xlo - R - L0, hi = xhi + R;
+    int a = s_start[sec], b = s_start[sec + 1];
+    while (a < b) {
+        int m = a + ((b - a) >> 1);
+        if (txmin[s_ids[m]] < lo) a = m + 1; else b = m;
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass == 1) {   /* maximum du groupe (sommets et plans) : borne de départ de chaque fil */
+            for (int q = 0; q < GP; ++q) red[q * WG + lid] = best[q];
+            barrier(CLK_LOCAL_MEM_FENCE);
+            for (int h = WG / 2; h > 0; h >>= 1) {
+                if (lid < h)
+                    for (int q = 0; q < GP; ++q) red[q * WG + lid] = fmax(red[q * WG + lid], red[q * WG + lid + h]);
+                barrier(CLK_LOCAL_MEM_FENCE);
+            }
+            for (int q = 0; q < GP; ++q) best[q] = red[q * WG];
+            barrier(CLK_LOCAL_MEM_FENCE);
+        }
+        int k1 = s_start[sec + 1];
+        for (int k = a + lid; k < k1; k += WG) {
+            int t = s_ids[k];
+            if (txmin[t] > hi) break;
+            BULL_TRIANGLE(t, pass)
+        }
+        k1 = l_start[sec + 1];
+        for (int k = l_start[sec] + lid; k < k1; k += WG) {
+            int t = l_ids[k];
+            BULL_TRIANGLE(t, pass)
+        }
+    }
+    for (int q = 0; q < GP; ++q) red[q * WG + lid] = best[q];
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for (int h = WG / 2; h > 0; h >>= 1) {
+        if (lid < h)
+            for (int q = 0; q < GP; ++q) red[q * WG + lid] = fmax(red[q * WG + lid], red[q * WG + lid + h]);
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
     if (lid < np) {
         real b = red[lid * WG];
         out[p0 + lid] = isinf(b) ? NAN : fmax(b, 0.0);
@@ -490,6 +628,7 @@ class Engine(object):
         self.queue = cl.CommandQueue(self.ctx)
         self.prg = cl.Program(self.ctx, KERNEL).build()
         self.kernel = cl.Kernel(self.prg, "drop")
+        self.kernel_bull = cl.Kernel(self.prg, "drop_bull")  # torique : deux passes (borne commune)
         self.rate = None  # tests facette-point par seconde (mesuré)
         self.model_key = None
         self.grids = {}
@@ -613,9 +752,10 @@ class Engine(object):
             b = int(np.searchsorted(cum, (cum[a - 1] if a else 0) + budget, "right"))
             b = min(ng, max(b, a + 1))
             t0 = time.perf_counter()
-            self.kernel(self.queue, ((b - a) * 64,), (64,), self.tri_buf, self.txmin_buf, g["s_start_buf"],
-                        g["s_ids_buf"], g["l_start_buf"], g["l_ids_buf"], np.float64(g["L0"]), *bufs,
-                        np.float64(R), np.int32(kind), cbuf, np.float64(zcut), np.int32(a), obuf)
+            kern = self.kernel_bull if kind == KINDS["bull"] else self.kernel  # torique : noyau en deux passes
+            kern(self.queue, ((b - a) * 64,), (64,), self.tri_buf, self.txmin_buf, g["s_start_buf"],
+                 g["s_ids_buf"], g["l_start_buf"], g["l_ids_buf"], np.float64(g["L0"]), *bufs,
+                 np.float64(R), np.int32(kind), cbuf, np.float64(zcut), np.int32(a), obuf)
             self.queue.finish()
             dt = time.perf_counter() - t0
             work = float(cum[b - 1] - (cum[a - 1] if a else 0))
@@ -703,6 +843,12 @@ def _serve(site):
             time.sleep(3600)
         try:
             t = np.load(task)
+            if "task" in t.files:  # autres tâches : ``cells`` (rotary_cells, contrôle 4 axes), sinon heightmap.py (3 axes)
+                if str(t["task"]) == "cells":
+                    _serve_task(eng, t, task, say)
+                else:
+                    say("D %s" % _heightmap_task(eng, t, task, say))
+                continue
             mpath = str(t["model"])
             m = models.get(mpath)
             if m is None:
@@ -736,6 +882,67 @@ def _serve(site):
         except Exception as e:
             say("E %s: %s" % (type(e).__name__, str(e).replace("\n", " ")))
     return 0
+
+
+def _serve_task(eng, t, task, say):
+    """Tâche nommée (``task`` dans le .npz) du processus GPU : ``cells`` (``rotary_cells.CellsEngine``, même
+    contexte OpenCL). Réponse ``D`` : .npz des tableaux rendus."""
+    import numpy as np
+
+    kind = str(t["task"])
+    if kind != "cells":
+        raise ValueError("unknown GPU task %r" % kind)
+    cells = getattr(eng, "cells_engine", None)
+    if cells is None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "cam2027_gpu_rotary_cells", os.path.join(os.path.dirname(os.path.abspath(__file__)), "rotary_cells.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cells = eng.cells_engine = mod.CellsEngine(eng)
+    last = [0.0]
+
+    def report(done, total):
+        now = time.time()
+        if now - last[0] > 0.2:
+            last[0] = now
+            say("P %d %d" % (done, total))
+
+    res = cells.run(t, report, THROTTLE_TARGET_S, THROTTLE_PAUSE, MAX_LAUNCH_S)
+    out = task[:-4] + ".out.npz"
+    with open(out + ".part", "wb") as f:
+        np.savez(f, **res)
+    os.replace(out + ".part", out)
+    say("D %s" % out)
+
+
+def _heightmap_task(eng, t, task, say):
+    """Tâche ``heightmap.serve`` (module voisin chargé par chemin : ``-I`` n'ajoute pas ce dossier à
+    ``sys.path``) ; chemin du résultat (.npy)."""
+    import importlib.util
+
+    import numpy as np
+
+    mod = sys.modules.get("cam2027_gpu_heightmap")
+    if mod is None:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "heightmap.py")
+        spec = importlib.util.spec_from_file_location("cam2027_gpu_heightmap", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        sys.modules["cam2027_gpu_heightmap"] = mod
+    last = [0.0]
+
+    def report(done, total):
+        now = time.time()
+        if now - last[0] > 0.2:
+            last[0] = now
+            say("P %d %d" % (done, total))
+
+    out = task[:-4] + ".out.npy"
+    np.save(out + ".part.npy", mod.serve(eng, t, report))
+    os.replace(out + ".part.npy", out)
+    return out
 
 
 if __name__ == "__main__":
