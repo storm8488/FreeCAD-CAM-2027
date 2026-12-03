@@ -481,6 +481,20 @@ class TestGpuFallback(unittest.TestCase):
             self.assertIsNone(runner.rotary_heights(self.model, _jobs(), ocl_module().ConeCutter(6.0, 0.5, 50.0)))
             self.assertEqual(runner.status(), (False, "not started"))  # ni processus lancé, ni GPU coupé
 
+    def test_model_without_mesh_stays_on_cpu(self):
+        """Modèle sans maillage (modèle factice des tests, autre modèle) : CPU, sans exception et sans couper le GPU
+        pour la session (avant : AttributeError ``f`` dans ``wanted``, test_rot_k1 avec la carte)."""
+        from cam2027.gpu import runner
+
+        class Fake(object):
+            def heights(self, *a, **k):
+                return []
+
+        with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0"):
+            self.assertFalse(runner.wanted(Fake(), _jobs(), self.cutter))
+            self.assertIsNone(runner.rotary_heights(Fake(), _jobs(), self.cutter))
+            self.assertIsNone(runner._STATE["disabled"])
+
     def test_time_given_to_the_gui_is_not_a_stall(self):
         """Un calcul relancé par l'interface pendant l'attente (``tick``) peut durer : ce temps ne compte pas dans le
         délai de blocage du processus GPU (sinon le GPU serait coupé à tort au retour)."""

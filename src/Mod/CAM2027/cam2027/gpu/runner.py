@@ -246,8 +246,18 @@ def cutter_shape(cutter):
 
 
 def wanted(model, jobs, cutter):
+    try:
+        return _wanted(model, jobs, cutter)
+    except Exception as e:  # modèle ou fraise inattendus : CPU, sans couper le GPU pour la session
+        _log("not for the GPU (%s: %s): computing on the processor" % (type(e).__name__, e))
+        return False
+
+
+def _wanted(model, jobs, cutter):
     if _STATE["disabled"] or not jobs or not enabled():
         return False
+    if any(getattr(model, k, None) is None for k in ("v", "f", "y", "z", "_r_all")):
+        return False  # pas un maillage RotaryModel (modèle factice, autre modèle) : CPU
     shape = cutter_shape(cutter)
     if shape is None:  # boule, plate, torique, boule-cône (T11) ; autres fraises : CPU
         return False
