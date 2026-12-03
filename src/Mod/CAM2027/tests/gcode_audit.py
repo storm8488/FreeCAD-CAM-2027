@@ -139,10 +139,11 @@ def run_case(case, args):
             os.remove(p)
     home = tempfile.mkdtemp(prefix="fraiz-gcode-home-")
     env = dict(os.environ, FREECAD_USER_HOME=home, CAM2027_GCODE_CASE=spec, CAM2027_LANG="en",
-               CAM2027_GPU=args.gpu, OPENBLAS_NUM_THREADS="1")
+               CAM2027_GPU=args.gpu, OPENBLAS_NUM_THREADS="1", CAM2027_GCODE_MOD=args.mod,
+               PYTHONDONTWRITEBYTECODE="1")  # never write __pycache__ into an audited installed version
     t0 = time.time()
     log = open(os.path.join(args.out, case["id"] + ".log"), "w", encoding="utf-8", errors="replace")
-    proc = subprocess.Popen([args.freecadcmd, "-M", args.mod, os.path.join(args.mod, "tests", "gcode_case.py")],
+    proc = subprocess.Popen([args.freecadcmd, "-M", args.mod, os.path.join(HERE, "gcode_case.py")],
                             env=env, stdout=log, stderr=log)
     try:
         proc.wait(timeout=args.timeout_heavy if case["heavy"] else args.timeout)

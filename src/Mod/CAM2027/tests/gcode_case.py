@@ -20,9 +20,9 @@ import time
 import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MOD = os.path.dirname(HERE)
-if MOD not in sys.path:
-    sys.path.insert(0, MOD)
+# code audited: CAM2027_GCODE_MOD (an installed version, final pass), else this tree
+MOD = os.environ.get("CAM2027_GCODE_MOD") or os.path.dirname(HERE)
+sys.path.insert(0, MOD)
 
 import FreeCAD  # noqa: E402
 
@@ -70,10 +70,15 @@ def dome_step(tmp):
 
 
 def plate_step(tmp):
-    from tests.test_pipeline import make_part
+    """Plate of test_pipeline: 80 x 60 x 10, pocket, island, 6.8 mm through hole (M8 tap drill)."""
+    import Part
 
+    plate = Part.makeBox(80, 60, 10)
+    pocket = Part.makeBox(50, 30, 6, V(15, 15, 4))
+    island = Part.makeCylinder(6, 6, V(40, 30, 4))
+    hole = Part.makeCylinder(3.4, 10, V(72.0, 8.0, 0))
     path = os.path.join(tmp, "plate.step")
-    make_part(path)
+    plate.cut(pocket).fuse(island).cut(hole).exportStep(path)
     return path
 
 
