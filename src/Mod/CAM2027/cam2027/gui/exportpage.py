@@ -56,6 +56,7 @@ class ExportPage(Page):
         form.addRow(tr("Arguments"), self.args)
         default_out = proj.job.PostProcessorOutputFile or os.path.join(self._default_dir(), (proj.doc.Label or "program") + ".nc")
         self.out = PathEdit(default_out)
+        self.out.textChanged.connect(self._remember_output_path)
         browse = QtWidgets.QPushButton(tr("Browse..."))
         browse.clicked.connect(self._pick)
         row = QtWidgets.QHBoxLayout()
@@ -95,6 +96,9 @@ class ExportPage(Page):
         """Dossier d'un nom de fichier sans chemin : celui du projet, sinon le dossier de l'utilisateur."""
         name = self.proj.doc.FileName
         return os.path.dirname(name) if name else os.path.expanduser("~")
+
+    def _remember_output_path(self, path):
+        self.proj.job.PostProcessorOutputFile = path
 
     def _pick(self):
         p, _f = QtWidgets.QFileDialog.getSaveFileName(self, tr("Output file"), self.out.text(), "G-code (*.nc *.gcode *.ngc)")
