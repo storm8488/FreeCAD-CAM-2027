@@ -16,13 +16,14 @@ TEMPLATES = {"bug": "1-cam2027-bug.yml", "idea": "2-cam2027-idea.yml"}
 
 
 def environment():
-    """« CAM2027 0.1.3 alpha, FreeCAD 1.1.4, Windows 10.0.26300 » : versions utiles au tri d'un bug (Python
+    """« Fraiz 0.3.0, FreeCAD 1.1.4, Windows 10.0.26300 » : versions utiles au tri d'un bug (Python
     nomme « Windows-10 » aussi Windows 11 : le numéro de build, lui, les distingue)."""
     import FreeCAD
 
     v = FreeCAD.Version()
     system = "Windows %s" % platform.version() if platform.system() == "Windows" else platform.platform()
-    return "Fraiz %s %s, FreeCAD %s.%s.%s, %s" % (__version__, RELEASE_STAGE, v[0], v[1], v[2], system)
+    name = " ".join(part for part in ("Fraiz", __version__, RELEASE_STAGE) if part)
+    return "%s, FreeCAD %s.%s.%s, %s" % (name, v[0], v[1], v[2], system)
 
 
 def issue_url(kind):

@@ -43,7 +43,7 @@ Source : `src/Mod/CAM2027/Resources/branding/`.
 |---|---|
 | `Application`, `WindowTitle` | Fraiz |
 | `ExeName`, `ExeVendor` | Fraiz (identifiant interne, nom du dossier de réglages) |
-| `ExeVersion` | version de `cam2027/version.py` (titre « Fraiz 0.2.0 alpha ») |
+| `ExeVersion` | version de `cam2027/version.py` (titre « Fraiz 0.3.0 ») |
 | `WindowIcon`, `ProgramLogo`, `SplashScreen`, `AboutImage` | PNG de `branding/` : symbole, petit logo, écran de démarrage clair |
 | `StartWorkbench` | `CAM2027Workbench` |
 | `AppDataSkipVendor` | dossier de réglages `%APPDATA%\Fraiz` |

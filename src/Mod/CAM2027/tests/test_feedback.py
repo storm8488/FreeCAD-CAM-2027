@@ -22,14 +22,14 @@ class TestFeedback(unittest.TestCase):
             query = parse_qs(url.query)
             self.assertEqual(query["template"], [feedback.TEMPLATES[kind]])
             env = query["environment"][0]
-            self.assertIn("Fraiz %s %s" % (__version__, RELEASE_STAGE), env)
+            self.assertIn("Fraiz %s, " % __version__, env)  # 0.3.0 : plus de mention « alpha »
             self.assertIn("FreeCAD %s.%s.%s" % tuple(FreeCAD.Version()[:3]), env)  # 1.1.4, ou 27.1.0 (hebdo)
 
     def test_alpha_stage(self):
         from cam2027.gui import standalone
 
-        self.assertEqual(RELEASE_STAGE, "alpha")
-        self.assertEqual(standalone.window_title(), "Fraiz %s alpha" % __version__)
+        self.assertEqual(RELEASE_STAGE, "")  # 0.3.0 : « Fraiz 0.3.0 », sans « alpha » (décision du 03/12)
+        self.assertEqual(standalone.window_title(), "Fraiz %s" % __version__)
 
     @unittest.skipUnless(os.path.isdir(TEMPLATES_DIR), "module installed without the repository")
     def test_templates_exist_with_environment_field(self):

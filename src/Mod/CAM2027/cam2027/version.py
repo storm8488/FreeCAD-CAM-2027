@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 """Version de l'atelier CAM2027 et des formats de données."""
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 #: phase de test : affichée dans le titre de la fenêtre, la barre d'état et « À propos »
-RELEASE_STAGE = "alpha"
+RELEASE_STAGE = ""  # 0.3.0 : plus de mention « alpha » (vide = rien affiché)
 #: dépôt public : formulaires de bug et d'idée (``cam2027.feedback``)
 REPOSITORY_URL = "https://github.com/storm8488/FreeCAD-CAM-2027"
 #: soutien du projet (menu Aide > Soutenir le projet)

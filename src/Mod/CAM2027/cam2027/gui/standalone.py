@@ -68,7 +68,7 @@ def load_gui_modules():
 def window_title():
     from ..version import __version__, RELEASE_STAGE
 
-    return "%s %s %s" % (APP_NAME, __version__, RELEASE_STAGE)
+    return " ".join(part for part in (APP_NAME, __version__, RELEASE_STAGE) if part)
 
 
 def _freecad_version():
@@ -77,7 +77,7 @@ def _freecad_version():
 
 
 def fix_title(title):
-    """« Projet - CAM2027 1.1.4 » -> « Projet - CAM2027 0.1.3 alpha » (version de FreeCAD remplacée)."""
+    """« Projet - CAM2027 1.1.4 » -> « Projet - Fraiz 0.3.0 » (version de FreeCAD remplacée)."""
     for name in (APP_NAME, APP_ID):
         wrong = "%s %s" % (name, _freecad_version())
         if wrong in title:
