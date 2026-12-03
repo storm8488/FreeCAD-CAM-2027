@@ -313,6 +313,36 @@ def add_decor(proj, kind, asm_id, preset_id, drawings):
     return [(v_op, v_rec)]
 
 
+def add_special(proj, kind, asm_id, preset_id, models, drawings, tmp):
+    """Indexed 3+1 engraving, probing before a contour, photo V-carving."""
+    import Part
+
+    if kind == "indexed":  # line engraved on the cylinder turned to A90 (round stock R22, part R20)
+        line = proj.doc.addObject("Part::Feature", "IndexDrawing")
+        line.Shape = Part.makePolygon([V(5, 0, 0), V(50, 0, 0)])
+        proj.doc.recompute()
+        return [proj.add_operation("engrave", "indexed", asm_id, preset_id, base=[(line, ["Edge1"])], index_deg=90.0,
+                                   params={"StartDepth": 22.0, "FinalDepth": 21.0, "StepDown": 1.0})]
+    if kind == "probe":
+        from cam2027.project import probe
+
+        probe.add_probe(proj, "z")
+        return add_3axis(proj, "contour2027", asm_id, preset_id, models, drawings)
+    if kind == "photo":
+        from PySide import QtGui
+        from cam2027.project import bitmap
+
+        png = os.path.join(tmp, "photo.png")
+        img = QtGui.QImage(80, 50, QtGui.QImage.Format_RGB32)
+        for y in range(50):
+            for x in range(80):
+                v = int(255 * math.exp(-((x - 40) ** 2 + (y - 25) ** 2) / 300.0))
+                img.setPixel(x, y, QtGui.qRgb(v, v, v))
+        img.save(png)
+        return [bitmap.add_photo_vcarve(proj, "photo", asm_id, preset_id, png, width=60.0, max_depth=1.5)]
+    raise ValueError(kind)
+
+
 def tool_ids(proj, number):
     lib = proj.library
     for asm in lib.assemblies.values():
@@ -361,6 +391,8 @@ def run():
     kind = CASE["kind"]
     if kind in DECOR:
         ops = add_decor(proj, kind, asm_id, preset_id, drawings)
+    elif kind in ("indexed", "probe", "photo"):
+        ops = add_special(proj, kind, asm_id, preset_id, models, drawings, tmp)
     elif kind.startswith("rotary") or kind.startswith("wrap"):
         ops = add_4axis(proj, kind, asm_id, preset_id, drawings)
     else:

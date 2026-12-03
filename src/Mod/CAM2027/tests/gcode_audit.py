@@ -73,6 +73,11 @@ MATRIX = [
     ("sign", "moulding", [3], None, False),
     ("sign", "inlay", [5], None, False),
     ("sign", "flatclear", [5], None, False),
+    ("sign", "photo", [5], None, False),
+    ("tray", "probe", [1], {"_machine": {"probe": {"present": True, "tip_diameter_mm": 2.0, "plate_thickness_mm": 10.0,
+                                                   "feed_mm_min": 100.0, "travel_mm": 20.0, "tool_number": 99}}},
+     False),
+    ("cyl4", "indexed", [5, 6], None, False),
     ("figurine3", "rough3d", [1], None, True),
     ("figurine3", "stockrough", [3], None, True),
     ("figurine3", "surface3d", [3, 11], None, True),
@@ -114,6 +119,7 @@ KIND_FR = {
     "rotary4_finish": "Finition 4 axes", "rotary4_rest": "Reprise 4 axes",
     "texture": "Texture", "prism": "Prisme", "fluting": "Cannelures", "moulding": "Moulure",
     "inlay": "Incrustation (femelle)", "flatclear": "V-carving + fond plat",
+    "photo": "Photo V-carve", "probe": "Palpage + contour", "indexed": "Gravure indexée A90 (3+1)",
 }
 PART_FR = {"tray": "plateau (STEP)", "plate": "plaque percée (STEP)", "dome": "dôme (STEP)", "sign": "enseigne (SVG)",
            "figurine3": "figurine 3 axes", "carpe3": "carpe 3 axes", "cyl4": "cylindre 4 axes",
@@ -126,7 +132,7 @@ def cases(args):
         for t in tools:
             cid = "%s__%s__T%d" % (part, kind, t)
             if params and params.get("_machine"):
-                cid += "__" + "_".join(str(v) for v in params["_machine"].values())
+                cid += "__" + "_".join(k if isinstance(v, dict) else str(v) for k, v in params["_machine"].items())
             if args.only and not re.search(args.only, cid):
                 continue
             if heavy and args.skip_heavy:
