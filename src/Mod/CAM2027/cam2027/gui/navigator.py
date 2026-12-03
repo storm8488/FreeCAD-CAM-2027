@@ -667,10 +667,15 @@ class Navigator(QtWidgets.QWidget):
         self.rows["model"].set_state(bool(models), ", ".join(models) if models else tr("import STEP, STL, SVG or DXF"))
         if proj.has_job:
             sb = proj.stock_bounds()
+            from ..project import modelplace
             from ..project.stock import clamps
 
             n_clamps = len(clamps(proj.doc))
-            stock_text = "%.1f x %.1f x %.1f mm" % (sb["length"], sb["width"], sb["height"])
+            if modelplace.round_stock(proj.job.Stock) is not None:
+                # C170: use the declared cylinder dimensions, as in the compact summary below.
+                stock_text = tr("{size} mm", size=modelplace.stock_size_text(proj.job.Stock, sb, lambda v: "%g" % round(v, 1)))
+            else:
+                stock_text = "%.1f x %.1f x %.1f mm" % (sb["length"], sb["width"], sb["height"])
             self._steps["stock"] = True
             fixture = " ".join(proj.job.Fixtures) or "?"
             origin = tr("{wcs}, Z 0 at the stock top", wcs=fixture) \
