@@ -486,23 +486,42 @@ def _prestart_wanted():
     return _DETECT["state"] == "ok"
 
 
+def _prestart_auto():
+    """Mode automatique (ni variable ni préférence) sans détection faite pour ce dossier de pyopencl : le
+    démarrage anticipé la lance d'abord (décision du 03/12)."""
+    if os.environ.get(ENV_SWITCH) in ("0", "1") or preference() is not None:
+        return False
+    return _DETECT["state"] in ("idle", "checking") or _DETECT["site"] != site_dir()
+
+
 def prestart():
     """Démarre le processus GPU dans un fil (Python, pyopencl, contexte OpenCL, auto-test : ~0,9 s), sans attendre,
     quand le GPU est voulu : le premier calcul le trouve prêt (``_ensure`` attend la fin d'un démarrage en cours au
-    lieu d'en lancer un second). Un échec coupe le GPU pour la session, comme au premier calcul. True : lancé."""
+    lieu d'en lancer un second). En automatique, la détection de la carte passe d'abord (dans ce fil) ; carte non
+    reconnue : rien. Un échec coupe le GPU pour la session, comme au premier calcul. True : lancé."""
     p, t = _STATE["proc"], _STATE.get("prestart")
     if (p is not None and p.poll() is None) or (t is not None and t.is_alive()) or _STATE["disabled"]:
         return False
-    if not _prestart_wanted():
+    detect = _prestart_auto()
+    if not detect and not _prestart_wanted():
         return False
     site = site_dir()
     exe = _python()
     if exe is None or (site and not os.path.isdir(os.path.join(site, "pyopencl"))):
         return False
+    if detect:  # automatique, carte pas encore vue : détection en fond (~1 s), puis démarrage si reconnue
+        start_detection()
+        detect = _DETECT["thread"]
+    else:
+        detect = None
 
     def run():
         from ..project import workers
 
+        if detect is not None:
+            detect.join()
+            if _DETECT["state"] != "ok":  # carte absente ou inutilisable : calcul CPU, ce n'est pas un échec
+                return
         proc = None
         try:
             here = os.path.dirname(os.path.abspath(__file__))

@@ -102,6 +102,80 @@ class TestPrestartHook(unittest.TestCase):
             FreeCAD.GuiUp = old_gui
 
 
+class TestPrestartAuto(unittest.TestCase):
+    """Mode automatique (préférence non choisie, décision du 03/12) : ``prestart`` lance la détection de la carte
+    sans attendre, puis démarre le processus GPU si elle est reconnue ; rien sinon, rien avec ``CAM2027_GPU=0``."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+
+        from cam2027.gpu import runner
+        from cam2027.project import workers
+
+        self.site = tempfile.mkdtemp(prefix="gpu-auto-")
+        os.makedirs(os.path.join(self.site, "pyopencl"))  # pyopencl « installé » : la sonde est simulée
+        self.addCleanup(shutil.rmtree, self.site, True)
+        self.probes, self.starts = [], []
+        old_probe, old_start = runner._probe, workers.start
+        self.addCleanup(setattr, runner, "_probe", old_probe)
+        self.addCleanup(setattr, workers, "start", old_start)
+
+        def start(*a, **kw):  # aucun vrai processus : démarrage compté puis refusé
+            self.starts.append(a)
+            raise RuntimeError("fake start")
+
+        workers.start = start
+
+    def _probe(self, ok):
+        from cam2027.gpu import runner
+
+        def probe(site):
+            self.probes.append(site)
+            time.sleep(0.3)  # sonde lente (~1 s en vrai) : ``prestart`` ne l'attend pas
+            return (True, "Fake GPU 9000", "") if ok else (False, "no_gpu", "no double precision")
+
+        runner._probe = probe
+
+    def test_detects_then_starts_when_card_found(self):
+        from cam2027.gpu import runner
+
+        self._probe(True)
+        with _Pref(None), _Env(CAM2027_GPU=None, CAM2027_GPU_SITE=self.site):
+            t0 = time.perf_counter()
+            self.assertTrue(runner.prestart())
+            self.assertLess(time.perf_counter() - t0, 0.25)  # ne bloque pas
+            self.assertEqual(runner.detection()["state"], "checking")
+            self.assertTrue(_join())
+            self.assertEqual(runner.detection()["state"], "ok")
+            self.assertEqual(len(self.probes), 1)
+            self.assertEqual(len(self.starts), 1)  # processus GPU lancé après la détection
+
+    def test_no_start_when_card_not_usable(self):
+        from cam2027.gpu import runner
+
+        self._probe(False)
+        with _Pref(None), _Env(CAM2027_GPU=None, CAM2027_GPU_SITE=self.site):
+            self.assertTrue(runner.prestart())
+            self.assertTrue(_join())
+            self.assertEqual(runner.detection()["state"], "none")
+            self.assertEqual(self.starts, [])
+            self.assertIsNone(runner._STATE["disabled"])  # pas un échec : le CPU, comme avant
+            self.assertFalse(runner.prestart())  # détection faite : rien de plus
+
+    def test_nothing_with_switch_off_or_user_choice(self):
+        from cam2027.gpu import runner
+
+        self._probe(True)
+        with _Pref(None), _Env(CAM2027_GPU="0", CAM2027_GPU_SITE=self.site):
+            self.assertFalse(runner.prestart())
+            self.assertEqual(runner.detection()["state"], "idle")
+        with _Pref(False), _Env(CAM2027_GPU=None, CAM2027_GPU_SITE=self.site):
+            self.assertFalse(runner.prestart())
+            self.assertEqual(runner.detection()["state"], "idle")
+        self.assertEqual((self.probes, self.starts), ([], []))
+
+
 @unittest.skipUnless(_gpu_available(), "pyopencl (CAM2027_GPU_SITE) or an OpenCL GPU with double precision missing")
 class TestPrestartGpu(unittest.TestCase):
     def setUp(self):
@@ -173,6 +247,22 @@ class TestPrestartGpu(unittest.TestCase):
         finally:
             runner._keep_alive = old
         self.assertIn(nested, ([], [None]))  # [] : démarrage fini avant la première attente
+
+    def test_auto_mode_detects_then_starts(self):
+        """Automatique (préférence non choisie) : la vraie détection puis le processus GPU, en fond."""
+        from cam2027.gpu import runner
+
+        with _Pref(None), _Env(CAM2027_GPU=None, CAM2027_GPU_MIN="0"):
+            t0 = time.perf_counter()
+            self.assertTrue(runner.prestart())
+            self.assertLess(time.perf_counter() - t0, 0.5)
+            self.assertTrue(_join())
+            self.assertEqual(runner.detection()["state"], "ok")
+            self.assertTrue(runner.status()[0])
+            proc = runner._STATE["proc"]
+            self.assertIsNotNone(proc)
+            self.assertIsNotNone(runner.rotary_heights(self.model, _jobs()[:1], self.cutter))
+            self.assertIs(runner._STATE["proc"], proc)  # réutilisé
 
 
 if __name__ == "__main__":
