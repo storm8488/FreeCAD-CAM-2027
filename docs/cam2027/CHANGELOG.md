@@ -16,6 +16,13 @@ Titre de la fenêtre « Fraiz 0.3.0 » (plus « alpha » dans le titre ; le rep�
 - **Finition 4 axes : hauteur de crête par défaut 0,001 mm** au lieu de 0,01 mm (grain d'Aspire sur un relief fin,
   environ 3 fois plus de lignes et de durée d'usinage) ; les opérations existantes gardent leur réglage, la finition
   3D rotative reste à 0,01 mm. Test `test_n6_scallop`.
+- **Finition 4 axes plus fine** : les parois raides sont suivies par des droites vérifiées au lieu de marches de la
+  largeur de l'échantillon (carpe koï, T11 : marches jusqu'à 0,55 mm, 0 % au-dessus de 0,02 mm après), les creux
+  entre deux points sont suivis à 0,01 mm, les descentes raides se font à l'avance de plongée (révision GEN4 5 :
+  les anciens parcours 4 axes sont recalculés une fois). Test `test_finish4_detail`.
+- **Marge renforcée près du mandrin** : une descente raide gardée en droite près du mandrin ou de la contre-pointe
+  reste à 0,5 mm de plus que la marge de 2 mm tout le long, sinon la marche d'avant est gardée. Le contrôle du test
+  du mandrin se fait le long de chaque segment. Tests `test_fc_keepout`.
 - **Carte graphique automatique** (OpenCL) pour les calculs lourds, avec repli sur le processeur.
 - **Réouverture sans recalcul** : un projet 4 axes rouvert garde ses parcours enregistrés ; seules les opérations
   périmées sont recalculées, une seule fois. Test `test_n7_reopen`.
