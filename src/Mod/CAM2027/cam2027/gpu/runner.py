@@ -675,3 +675,91 @@ def cells_fetch(handle):
     except BaseException:  # « Arrêter le calcul »
         _stop()
         raise
+
+
+
+
+# -- contrôle matière 3 axes (carte de hauteur, ``heightmap.py``) ----------------------------------------------------
+
+#: en dessous (paires segment-cellule, ou cellules × forme de fraise), le CPU suffit : une requête au processus GPU
+#: coûte quelques dizaines de ms (fichiers d'échange), son démarrage 2 à 5 s
+ZMAP_MIN_WORK = 3000000
+
+
+def heightmap_wanted(work):
+    """Calcul de carte de hauteur de ``work`` unités confié au GPU ? Même interrupteur et même préférence que la
+    finition rotative ; seuil ``CAM2027_GPU_ZMAP_MIN`` (sinon ``ZMAP_MIN_WORK``)."""
+    if _STATE["disabled"] or not enabled():
+        return False
+    try:
+        mini = float(os.environ.get("CAM2027_GPU_ZMAP_MIN", ZMAP_MIN_WORK))
+    except ValueError:
+        mini = ZMAP_MIN_WORK
+    return work >= mini
+
+
+def heightmap_task(fields):
+    """Tâche ``fields`` (``task`` : ``zsweep`` / ``zclose``, voir ``heightmap.py``) au processus GPU : tableau
+    résultat, ou None (calcul CPU ; GPU en échec, coupé pour la session comme ``rotary_heights``)."""
+    if _STATE.get("starting"):
+        _log("nested call while the GPU process starts: computing on the processor")
+        return None
+    import numpy as np
+
+    gui = False
+    try:
+        import FreeCAD
+
+        gui = bool(FreeCAD.GuiUp)
+    except Exception:
+        pass
+
+    def tick():
+        _keep_alive(gui)
+
+    t0 = time.time()
+    task = None
+    try:
+        _ensure(tick)
+        q, proc = _STATE["lines"], _STATE["proc"]
+        _STATE["files"] += 1
+        task = os.path.join(_tmp(), "task%d.npz" % _STATE["files"])
+        np.savez(task, **fields)
+        proc.stdin.write(task + "\n")
+        proc.stdin.flush()
+        ticket = _STATE["sent"]
+        _STATE["sent"] += 1
+        answers = _STATE["answers"]
+        while ticket not in answers:
+            if _STATE["proc"] is not proc:  # arrêté par un calcul imbriqué pendant l'attente
+                raise RuntimeError("the GPU process was stopped during another computation")
+            line = _next(q, _stall_s(), tick, lambda: ticket in answers or _STATE["proc"] is not proc)
+            if line is None or line.startswith("P "):
+                continue
+            answers[_STATE["recv"]] = line  # réponse de la plus ancienne requête : la nôtre ou une autre
+            _STATE["recv"] += 1
+        line = answers.pop(ticket)
+        if not line.startswith("D "):
+            raise RuntimeError(line[2:] if line.startswith("E ") else line)
+        out = np.load(line[2:])
+        for f in (task, line[2:]):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+        _STATE["zmap_tasks"] = _STATE.get("zmap_tasks", 0) + 1
+        _log("%s in %.3f s" % (fields.get("task"), time.time() - t0))
+        return out
+    except Exception as e:  # tout échec du GPU : calcul CPU, GPU coupé pour la session
+        _stop()
+        _STATE["disabled"] = "%s: %s" % (type(e).__name__, e)
+        _warn("disabled for this session, computing on the processor: %s" % _STATE["disabled"])
+        if task:
+            try:
+                os.remove(task)
+            except OSError:
+                pass
+        return None
+    except BaseException:  # « Arrêter le calcul » : le processus GPU est arrêté, l'arrêt remonte
+        _stop()
+        raise
