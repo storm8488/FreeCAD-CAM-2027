@@ -703,6 +703,9 @@ def _serve(site):
             time.sleep(3600)
         try:
             t = np.load(task)
+            if "task" in t.files:  # autres tâches (carte de hauteur 3 axes : heightmap.py)
+                say("D %s" % _heightmap_task(eng, t, task, say))
+                continue
             mpath = str(t["model"])
             m = models.get(mpath)
             if m is None:
@@ -736,6 +739,34 @@ def _serve(site):
         except Exception as e:
             say("E %s: %s" % (type(e).__name__, str(e).replace("\n", " ")))
     return 0
+
+
+def _heightmap_task(eng, t, task, say):
+    """Tâche ``heightmap.serve`` (module voisin chargé par chemin : ``-I`` n'ajoute pas ce dossier à
+    ``sys.path``) ; chemin du résultat (.npy)."""
+    import importlib.util
+
+    import numpy as np
+
+    mod = sys.modules.get("cam2027_gpu_heightmap")
+    if mod is None:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "heightmap.py")
+        spec = importlib.util.spec_from_file_location("cam2027_gpu_heightmap", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        sys.modules["cam2027_gpu_heightmap"] = mod
+    last = [0.0]
+
+    def report(done, total):
+        now = time.time()
+        if now - last[0] > 0.2:
+            last[0] = now
+            say("P %d %d" % (done, total))
+
+    out = task[:-4] + ".out.npy"
+    np.save(out + ".part.npy", mod.serve(eng, t, report))
+    os.replace(out + ".part.npy", out)
+    return out
 
 
 if __name__ == "__main__":

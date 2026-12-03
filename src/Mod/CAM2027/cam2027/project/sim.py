@@ -197,7 +197,8 @@ class ZMap(object):
                 sel = P0[:, 2] == z
                 self._sweep_flat_level(P0[sel], P1[sel], float(z), tool.radius)
             P0, P1 = rest0, rest1
-        elif len(P0):  # boule, torique, conique : à plat, le point le plus proche est le plus bas (profil croissant)
+        levels = []  # paquets de segments horizontaux de même hauteur (``_sweep_ball_level``)
+        if tool.kind != "flat" and len(P0):  # boule, torique, conique : à plat, le point le plus proche est le plus bas
             level = P0[:, 2] == P1[:, 2]
             H0, H1 = P0[level], P1[level]
             # groupes de même hauteur par un seul tri (stable : chaque groupe dans l'ordre du lot), pas un
@@ -207,10 +208,82 @@ class ZMap(object):
             for sel in np.split(order, cuts) if len(order) else []:
                 for s0 in range(0, len(sel), BALL_LEVEL_SEGMENTS):
                     k = sel[s0:s0 + BALL_LEVEL_SEGMENTS]
-                    self._sweep_ball_level(H0[k], H1[k], tool)
+                    levels.append((H0[k], H1[k]))
             P0, P1 = P0[~level], P1[~level]
-        for s0 in range(0, len(P0), PAIR_SEGMENTS):
-            self._sweep_pairs(P0[s0:s0 + PAIR_SEGMENTS], P1[s0:s0 + PAIR_SEGMENTS], tool)
+        pairs = [(P0[s0:s0 + PAIR_SEGMENTS], P1[s0:s0 + PAIR_SEGMENTS]) for s0 in range(0, len(P0), PAIR_SEGMENTS)]
+        if (levels or pairs) and self._sweep_gpu(levels, pairs, tool):  # carte graphique (repli : CPU ci-dessous)
+            return
+        for H0, H1 in levels:
+            self._sweep_ball_level(H0, H1, tool)
+        for Q0, Q1 in pairs:
+            self._sweep_pairs(Q0, Q1, tool)
+
+    def _sweep_gpu(self, levels, pairs, tool):
+        """Paquets ``levels`` (``_sweep_ball_level``) et ``pairs`` (``_sweep_pairs``) balayés par la carte graphique
+        (``gpu.heightmap``) : mêmes paires (segment, colonne) et mêmes lignes que le CPU, mêmes formules ; True si
+        c'est fait. False (rien n'est modifié) : GPU coupé, travail trop petit, forme de fraise inconnue, échec."""
+        np = _np()
+        kind = _GPU_KINDS.get(tool.kind)
+        if kind is None:
+            return False
+        r = tool.radius
+        res = self.res
+        # travail estimé sans préparer les paires (CPU inchangé quand le GPU n'est pas voulu)
+        est = 0.0
+        for A, B in levels + pairs:
+            est += float((((np.abs(B[:, 0] - A[:, 0]) + 2 * r) / res + 2) * ((np.abs(B[:, 1] - A[:, 1]) + 2 * r) / res + 2)).sum())
+        from ..gpu import runner
+
+        if not runner.heightmap_wanted(est):
+            return False
+        segs, modes, pseg, pcol, pjlo, pcnt, wins = [], [], [], [], [], [], []
+        base = 0
+        for mode, groups in ((0, levels), (1, pairs)):
+            for A, B in groups:
+                win = self._window(min(A[:, 0].min(), B[:, 0].min()) - r, max(A[:, 0].max(), B[:, 0].max()) + r,
+                                   min(A[:, 1].min(), B[:, 1].min()) - r, max(A[:, 1].max(), B[:, 1].max()) + r,
+                                   grid=False)
+                if win is None:
+                    continue
+                i0, i1, j0, j1, _grid = win
+                seg, cols, lo, hi, ok = self._capsule_columns(A, B, r, i0, i1)
+                seg, cols, lo, hi = seg[ok], cols[ok], lo[ok], hi[ok]
+                jlo = np.clip(np.ceil((lo - self.y0) / res - 0.5) - 1, j0, j1 - 1).astype(int)
+                jhi = np.clip(np.floor((hi - self.y0) / res - 0.5) + 1, j0, j1 - 1).astype(int)
+                counts = np.maximum(jhi - jlo + 1, 0)
+                used = counts > 0
+                pseg.append(seg[used] + base)
+                pcol.append(cols[used])
+                pjlo.append(jlo[used])
+                pcnt.append(counts[used])
+                segs.append(np.hstack([A, B]))
+                modes.append(np.full(len(A), mode, dtype=np.int32))
+                wins.append((i0, i1, j0, j1))
+                base += len(A)
+        if not wins:
+            return True  # rien sur la carte, comme sur le CPU
+        I0, I1 = min(w[0] for w in wins), max(w[1] for w in wins)
+        J0, J1 = min(w[2] for w in wins), max(w[3] for w in wins)
+        half = math.radians(tool.included_angle_deg / 2.0) if tool.included_angle_deg else 0.0
+        rc, f = tool.corner_radius, tool.tip_radius
+        dt = 0.0
+        if tool.kind == "taperball":
+            dt = rc * math.cos(half)
+        elif tool.kind == "taperbull":
+            dt = f + rc * math.cos(half)
+        prm = np.array([r, r + 1e-9, rc, f, r - rc, math.tan(half) if half else 1.0, dt,
+                        1.0 / math.tan(half) if half else 1.0, f ** 2, (math.sqrt(5.0) - 1.0) / 2.0, r * r, rc * rc])
+        out = runner.heightmap_task({
+            "task": np.array("zsweep"), "golden": np.array(_GOLDEN_STEPS), "kind": np.array(kind), "prm": prm,
+            "seg": np.vstack(segs), "smode": np.concatenate(modes),
+            "pseg": np.concatenate(pseg).astype(np.int32), "pcol": np.concatenate(pcol).astype(np.int32),
+            "pjlo": np.concatenate(pjlo).astype(np.int32), "pcnt": np.concatenate(pcnt).astype(np.int32),
+            "xs": self.xs, "ys": self.ys, "i0": np.array(I0), "j0": np.array(J0),
+            "win": self.top[I0:I1, J0:J1]})
+        if out is None or out.shape != (I1 - I0, J1 - J0):
+            return False
+        self.top[I0:I1, J0:J1] = out
+        return True
 
     def _sweep_ball_level(self, P0, P1, tool):
         """Boule, segments horizontaux de même hauteur : seules les cellules de la capsule de chaque segment
@@ -560,6 +633,9 @@ class ZMap(object):
     def removed_volume(self):
         return float((self.initial - self.top).sum() * self.res * self.res)
 
+
+#: formes de fraise du noyau GPU de la carte de hauteur (``gpu/heightmap.py``)
+_GPU_KINDS = {"flat": 0, "ball": 1, "bull": 2, "cone": 3, "taperball": 4, "taperbull": 5}
 
 #: paquets vectorisés : segments × cellules de la fenêtre commune au plus (~100 Mo de tableaux temporaires)
 CHUNK_CELLS = 1_500_000
@@ -1536,25 +1612,51 @@ def reachable_heights(zmap, heights, profiles):
     np = _np()
     H = np.where(np.isfinite(heights), heights, -np.inf)
     nx, ny = H.shape
-    best = np.full(H.shape, np.inf)
+    shapes = []
     for prof in profiles:
         n = int(math.floor(prof.radius / zmap.res + 1e-9))
         ii, jj = np.mgrid[-n:n + 1, -n:n + 1]
         dist = np.hypot(ii, jj) * zmap.res
         keep = dist <= prof.radius + 1e-9
-        offs = list(zip(ii[keep].tolist(), jj[keep].tolist(), prof.lift(np.minimum(dist[keep], prof.radius)).tolist()))
-        # pointe la plus basse de la fraise centrée sur chaque nœud (grille élargie de n : fraise hors de la carte)
-        Hp = np.pad(H, 2 * n, constant_values=-np.inf)
-        tip = np.full((nx + 2 * n, ny + 2 * n), -np.inf)
-        for a, b, lift in offs:
-            np.maximum(tip, Hp[n + a:n + a + nx + 2 * n, n + b:n + b + ny + 2 * n] - lift, out=tip)
-        reach = np.full(H.shape, np.inf)
-        for a, b, lift in offs:
-            np.minimum(reach, tip[n + a:n + a + nx, n + b:n + b + ny] + lift, out=reach)
-        np.minimum(best, reach, out=best)
+        shapes.append((n, list(zip(ii[keep].tolist(), jj[keep].tolist(),
+                                   prof.lift(np.minimum(dist[keep], prof.radius)).tolist()))))
+    best = _reachable_gpu(H, shapes) if shapes else None  # carte graphique : même résultat au bit près
+    if best is None:
+        best = np.full(H.shape, np.inf)
+        for n, offs in shapes:
+            # pointe la plus basse de la fraise centrée sur chaque nœud (grille élargie de n : fraise hors de la carte)
+            Hp = np.pad(H, 2 * n, constant_values=-np.inf)
+            tip = np.full((nx + 2 * n, ny + 2 * n), -np.inf)
+            for a, b, lift in offs:
+                np.maximum(tip, Hp[n + a:n + a + nx + 2 * n, n + b:n + b + ny + 2 * n] - lift, out=tip)
+            reach = np.full(H.shape, np.inf)
+            for a, b, lift in offs:
+                np.minimum(reach, tip[n + a:n + a + nx, n + b:n + b + ny] + lift, out=reach)
+            np.minimum(best, reach, out=best)
     if not profiles:
         best = H
     return np.where(np.isfinite(heights), np.maximum(best, H), -np.inf)
+
+
+def _reachable_gpu(H, shapes):
+    """``best`` de ``reachable_heights`` (minimum sur les fraises ``shapes`` [(n, [(a, b, lift)])]) par la carte
+    graphique (``gpu.heightmap``, tâche ``zclose``) ; None : calcul CPU."""
+    np = _np()
+    from ..gpu import runner
+
+    nx, ny = H.shape
+    work = float(sum(((nx + 2 * n) * (ny + 2 * n) + nx * ny) * len(offs) for n, offs in shapes))
+    if not runner.heightmap_wanted(work):
+        return None
+    oa = np.array([a for _n, offs in shapes for a, _b, _l in offs], dtype=np.int32)
+    ob = np.array([b for _n, offs in shapes for _a, b, _l in offs], dtype=np.int32)
+    ol = np.array([lift for _n, offs in shapes for _a, _b, lift in offs], dtype=float)
+    out = runner.heightmap_task({"task": np.array("zclose"), "H": H, "oa": oa, "ob": ob, "ol": ol,
+                                 "sizes": np.array([len(offs) for _n, offs in shapes], dtype=np.int64),
+                                 "ns": np.array([n for n, _offs in shapes], dtype=np.int64)})
+    if out is None or out.shape != H.shape:
+        return None
+    return out
 
 
 def compare(zmap, heights, tolerance=0.02, gouge_heights=None, reachable=None):
