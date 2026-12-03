@@ -90,6 +90,18 @@ def _run(name):
     FreeCADGui.runCommand(name)
 
 
+def _toolpath_object(doc, op):
+    """Objet qui dessine le parcours de ``op`` dans la vue : l'aperçu « (preview) » d'une opération 4 axes / enroulée
+    (``Project._wrap_preview`` ; son parcours brut reste masqué, la vue de FreeCAD ignore A), sinon l'opération."""
+    preview = doc.getObject(op.Name + "_Preview")
+    return preview if preview is not None else op
+
+
+def _toolpath_shown(doc, op):
+    vo = _toolpath_object(doc, op).ViewObject
+    return bool(vo.Visibility) if vo is not None else True
+
+
 class TaskRow(QtWidgets.QFrame):
     """Ligne du navigateur : état (✔ / ○), titre, détail sur une ligne (…), bouton d'action."""
 
@@ -780,7 +792,7 @@ class Navigator(QtWidgets.QWidget):
                 item.setCheckState(COL_NAME, QtCore.Qt.Checked if base.Active else QtCore.Qt.Unchecked)
             shown = True
             try:
-                shown = bool(op.ViewObject.Visibility) if op.ViewObject is not None else True
+                shown = _toolpath_shown(proj.doc, op)
             except Exception:
                 pass
             item.setIcon(COL_SHOW, theme.icon("visibility") if shown else theme.icon("visibility-off"))
@@ -1076,10 +1088,13 @@ class Navigator(QtWidgets.QWidget):
         if proj is None:
             return
         op = proj.doc.getObject(item.data(COL_NAME, QtCore.Qt.UserRole))
-        if op is None or op.ViewObject is None:
+        if op is None:
+            return
+        drawn = _toolpath_object(proj.doc, op)
+        if drawn.ViewObject is None:
             return
         shown = not bool(item.data(COL_SHOW, QtCore.Qt.UserRole))
-        op.ViewObject.Visibility = shown  # affichage seul : l'export ne change pas
+        drawn.ViewObject.Visibility = shown  # affichage seul : l'export ne change pas
         item.setData(COL_SHOW, QtCore.Qt.UserRole, shown)
         item.setIcon(COL_SHOW, theme.icon("visibility") if shown else theme.icon("visibility-off"))
         item.setToolTip(COL_SHOW, tr("Toolpath shown") if shown else tr("Toolpath hidden (still exported if included)"))
