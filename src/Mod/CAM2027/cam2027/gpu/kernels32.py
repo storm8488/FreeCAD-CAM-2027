@@ -39,7 +39,7 @@ def float_helpers(kernel):
     ``float``, constantes en ``f``, noms suffixés ``_f``."""
     a = kernel.index("inline real inside_xy")
     b = kernel.index("#define GP")
-    src = kernel[a:b]
+    src = re.sub(r"/\*.*?\*/", "", kernel[a:b], flags=re.S)  # commentaires du noyau double : pas recopiés
     src = "\n".join(line for line in src.split("\n") if not line.lstrip().startswith("#"))
     src = re.sub(r"\breal\b", "float", src)
     src = re.sub(r"\bOCL_TOL\b", "1e-7f", src)
