@@ -282,6 +282,37 @@ def add_4axis(proj, kind, asm_id, preset_id, drawings):
     return [(op, rec)]
 
 
+DECOR = ("texture", "prism", "fluting", "moulding", "inlay", "flatclear")
+
+
+def add_decor(proj, kind, asm_id, preset_id, drawings):
+    """Aspire-like operations on the sign drawing (rectangle, circle, triangle)."""
+    from cam2027.project import decor
+
+    rect = [d for d in drawings if len(d.Shape.Edges) == 4][0]
+    circle = [d for d in drawings if len(d.Shape.Edges) == 1][0]
+    if kind == "texture":
+        return [decor.add_texture(proj, "texture", asm_id, preset_id, rect)]
+    if kind == "prism":
+        return [decor.add_prism(proj, "prism", asm_id, preset_id, circle)]
+    if kind == "fluting":
+        return [decor.add_fluting(proj, "fluting", asm_id, preset_id, [rect], depth=2.0)]
+    if kind == "moulding":
+        return [decor.add_moulding(proj, "moulding", asm_id, preset_id, rect, width=6.0, depth=4.0)]
+    flat_asm, flat_pre = tool_ids(proj, 2)  # 3 mm flat for the floors
+    if kind == "inlay":
+        res = proj.create_inlay(circle, asm_id, preset_id, flat_asm, flat_pre, female_depth=4.0,
+                                male_start_depth=1.0, male_flat_depth=3.0)
+        result["inlay"] = str(res)[:300]
+        return []
+    # flatclear: V-carving of the rectangle then the flat-bottom clearing with the 3 mm flat
+    v_op, v_rec = proj.add_operation("vcarve", "vcarve", asm_id, preset_id,
+                                     base=[(proj.drawing_clone(rect, face=True), ["Face1"])],
+                                     params={"FinalDepth": -3.0})
+    proj.add_flat_clearing(v_op, flat_asm, flat_pre)  # (pocket, outline, corners) operations
+    return [(v_op, v_rec)]
+
+
 def tool_ids(proj, number):
     lib = proj.library
     for asm in lib.assemblies.values():
@@ -328,7 +359,9 @@ def run():
     step("setup")
     asm_id, preset_id = tool_ids(proj, CASE["tool"])
     kind = CASE["kind"]
-    if kind.startswith("rotary") or kind.startswith("wrap"):
+    if kind in DECOR:
+        ops = add_decor(proj, kind, asm_id, preset_id, drawings)
+    elif kind.startswith("rotary") or kind.startswith("wrap"):
         ops = add_4axis(proj, kind, asm_id, preset_id, drawings)
     else:
         ops = add_3axis(proj, kind, asm_id, preset_id, models, drawings)
