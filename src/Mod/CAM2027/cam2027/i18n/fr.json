@@ -1,5 +1,6 @@
 {
   "_comment": "Catalogue français de CAM2027. Clé = chaîne source anglaise du code.",
+  "{size} mm": "{size} mm",
   "New project": "Nouveau projet",
   "Create a Fraiz project document with a frozen copy of the tool library": "Créer un document projet Fraiz avec une copie figée de la bibliothèque d'outils",
   "Project name": "Nom du projet",
