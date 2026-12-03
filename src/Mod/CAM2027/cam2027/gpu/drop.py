@@ -813,15 +813,26 @@ class Engine(object):
 
 
 def _serve(site):
-    """Processus GPU : tâches lues sur l'entrée (chemin d'un .npz par ligne), réponses sur la sortie
-    (``P fait total`` : avancement ; ``D chemin`` : résultat ; ``E message`` : échec ; ``R nom`` : prêt)."""
+    """Processus GPU : tâches lues sur l'entrée binaire (``T taille`` puis le .npz de la tâche, par le tube : pas de
+    fichier d'échange, dont la première ouverture coûte 0,05 à 0,64 s avec l'antivirus), réponses sur la sortie
+    binaire (``P fait total`` : avancement ; ``D taille`` puis le .npy / .npz du résultat ; ``E message`` : échec ;
+    ``R nom`` : prêt). La pièce (``model``) n'est envoyée qu'une fois, avec sa première tâche (``m_*``)."""
     if site:
         sys.path.insert(0, site)
+    import io
+
     import numpy as np
 
+    out_stream, in_stream = sys.stdout.buffer, sys.stdin.buffer
+
     def say(line):
-        sys.stdout.write(line + "\n")
-        sys.stdout.flush()
+        out_stream.write((line + "\n").encode("utf-8", "replace"))
+        out_stream.flush()
+
+    def send(data):
+        out_stream.write(b"D %d\n" % len(data))
+        out_stream.write(data)
+        out_stream.flush()
 
     if os.environ.get("CAM2027_GPU_TEST_CRASH") == "start":
         os._exit(3)
@@ -833,27 +844,43 @@ def _serve(site):
         return 2
     say("R %s" % eng.name())
     models = {}
-    for line in sys.stdin:
-        task = line.strip()
-        if not task:
+    while True:
+        line = in_stream.readline()
+        if not line:
+            break
+        line = line.strip()
+        if not line:
             continue
+        payload = None
+        if line.startswith(b"T "):
+            try:
+                n = int(line[2:])
+            except ValueError:
+                n = -1
+            if n >= 0:
+                payload = in_stream.read(n)
+                if len(payload) < n:  # entrée fermée en cours de tâche
+                    break
         if os.environ.get("CAM2027_GPU_TEST_CRASH") == "task":
             os._exit(3)
         if os.environ.get("CAM2027_GPU_TEST_HANG") == "task":
             time.sleep(3600)
         try:
-            t = np.load(task)
+            if payload is None:
+                raise ValueError("bad task header %r" % line[:40])
+            t = np.load(io.BytesIO(payload))
             if "task" in t.files:  # autres tâches : ``cells`` (rotary_cells, contrôle 4 axes), sinon heightmap.py (3 axes)
                 if str(t["task"]) == "cells":
-                    _serve_task(eng, t, task, say)
+                    send(_serve_task(eng, t, say))
                 else:
-                    say("D %s" % _heightmap_task(eng, t, task, say))
+                    send(_heightmap_task(eng, t, say))
                 continue
             mpath = str(t["model"])
             m = models.get(mpath)
             if m is None:
-                d = np.load(mpath)
-                m = models[mpath] = (d["v"][:, 0].copy(), d["y"], d["z"], d["f"], float(d["r_all"]))
+                if "m_v" not in t.files:
+                    raise KeyError("model %s not sent" % mpath)
+                m = models[mpath] = (t["m_v"][:, 0].copy(), t["m_y"], t["m_z"], t["m_f"], float(t["m_r_all"]))
                 if len(models) > 2:
                     models.pop(next(iter(models)))
             eng.set_model(mpath, m[0], m[1], m[2], m[3])
@@ -875,18 +902,19 @@ def _serve(site):
             kind = int(t["kind"]) if "kind" in t.files else 0
             params = t["params"].tolist() if "params" in t.files else ()
             zs = eng.heights(jobs, float(t["R"]), bodies, m[4], report, kind, params)
-            out = task[:-4] + ".out.npy"
-            np.save(out + ".part.npy", np.concatenate(zs) if zs else np.zeros(0))
-            os.replace(out + ".part.npy", out)
-            say("D %s" % out)
+            buf = io.BytesIO()
+            np.save(buf, np.concatenate(zs) if zs else np.zeros(0))
+            send(buf.getvalue())
         except Exception as e:
             say("E %s: %s" % (type(e).__name__, str(e).replace("\n", " ")))
     return 0
 
 
-def _serve_task(eng, t, task, say):
+def _serve_task(eng, t, say):
     """Tâche nommée (``task`` dans le .npz) du processus GPU : ``cells`` (``rotary_cells.CellsEngine``, même
-    contexte OpenCL). Réponse ``D`` : .npz des tableaux rendus."""
+    contexte OpenCL). Contenu de la réponse ``D`` : .npz des tableaux rendus."""
+    import io
+
     import numpy as np
 
     kind = str(t["task"])
@@ -910,17 +938,16 @@ def _serve_task(eng, t, task, say):
             say("P %d %d" % (done, total))
 
     res = cells.run(t, report, THROTTLE_TARGET_S, THROTTLE_PAUSE, MAX_LAUNCH_S)
-    out = task[:-4] + ".out.npz"
-    with open(out + ".part", "wb") as f:
-        np.savez(f, **res)
-    os.replace(out + ".part", out)
-    say("D %s" % out)
+    buf = io.BytesIO()
+    np.savez(buf, **res)
+    return buf.getvalue()
 
 
-def _heightmap_task(eng, t, task, say):
+def _heightmap_task(eng, t, say):
     """Tâche ``heightmap.serve`` (module voisin chargé par chemin : ``-I`` n'ajoute pas ce dossier à
-    ``sys.path``) ; chemin du résultat (.npy)."""
+    ``sys.path``) ; contenu du résultat (.npy)."""
     import importlib.util
+    import io
 
     import numpy as np
 
@@ -939,10 +966,9 @@ def _heightmap_task(eng, t, task, say):
             last[0] = now
             say("P %d %d" % (done, total))
 
-    out = task[:-4] + ".out.npy"
-    np.save(out + ".part.npy", mod.serve(eng, t, report))
-    os.replace(out + ".part.npy", out)
-    return out
+    buf = io.BytesIO()
+    np.save(buf, mod.serve(eng, t, report))
+    return buf.getvalue()
 
 
 # -- noyau « float32 + double » (kernels32.py) : boule, plate, boule-cône et corps ; même résultat que le noyau

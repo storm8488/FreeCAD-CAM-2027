@@ -264,6 +264,21 @@ class TestPrestartGpu(unittest.TestCase):
             self.assertIsNotNone(runner.rotary_heights(self.model, _jobs()[:1], self.cutter))
             self.assertIs(runner._STATE["proc"], proc)  # réutilisé
 
+    def test_exchanges_through_the_pipes(self):
+        """Tâches et résultats passent par les tubes du processus GPU : aucun fichier d'échange dans le dossier
+        temporaire (première ouverture d'un fichier neuf : 0,05 à 0,64 s avec l'antivirus)."""
+        import tempfile
+
+        from cam2027.gpu import runner
+
+        tmp = tempfile.gettempdir()
+        before = {n for n in os.listdir(tmp) if n.startswith("cam2027-gpu-")}
+        with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0"):
+            for _ in range(2):  # pièce envoyée avec la première tâche, puis gardée par le processus
+                self.assertIsNotNone(runner.rotary_heights(self.model, _jobs()[:2], self.cutter))
+            self.assertTrue(runner.status()[0])
+        self.assertEqual({n for n in os.listdir(tmp) if n.startswith("cam2027-gpu-")}, before)
+
 
 if __name__ == "__main__":
     unittest.main()
