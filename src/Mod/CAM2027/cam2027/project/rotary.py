@@ -1312,11 +1312,12 @@ def finish_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
     return _plunge_steps(moves), info
 
 
-def _plunge_steps(moves):
-    """Marches verticales (``_stairs``) qui descendent : à l'avance de plongée (``plunge``), pas de coupe."""
+def _plunge_steps(moves, include_rises=False):
+    """Use plunge feed for descending stairs, or both axial directions for rotary3d."""
     out, prev = [], None
     for m in moves:
-        if (m[0] == "cut" and prev is not None and prev[0] != "rapid" and m[3] < prev[3] - 1e-9
+        if (m[0] == "cut" and prev is not None and prev[0] != "rapid"
+                and (m[3] < prev[3] - 1e-9 or (include_rises and m[3] > prev[3] + 1e-9))
                 and abs(m[1] - prev[1]) < 1e-12 and abs(m[2] - prev[2]) < 1e-12 and m[4:] == prev[4:]):
             m = ("plunge",) + tuple(m[1:])
         out.append(m)
@@ -2243,7 +2244,10 @@ def _generate(project, op):
         if hit is None:
             moves, info = rotary_moves(model, radius, cutter_from_spec(spec), tool_r, step, p["sample"], safe,
                                        step_down=p["step_down"], leave=p["leave"], spiral=bool(p.get("spiral")),
-                                       spec=spec, flute=flute)
+                                       spec=spec, flute=flute, refine=True)
+            # Refinement can introduce vertical stairs in either direction.
+            # Classify them before caching/export so G93 uses the axial feed.
+            moves = _plunge_steps(moves, include_rises=True)
             info.update(computed_stepover=step, scallop_radius=r_max, stepover_mode=p["stepover_mode"],
                         scallop_height=p.get("scallop_height", 0.01))
             del model
@@ -2669,9 +2673,9 @@ def check_bodies_clear_stock(moves, bodies, stock_radius, start, stickout=None):
         _refuse_body(*worst, stickout)
 
 
-#: révision du calcul 4 axes dans l'empreinte : un parcours d'une version d'avant (liaisons des bouts de ligne) est
+#: révision du calcul 4 axes dans l'empreinte : un parcours d'une version d'avant (avances des marches rotary3d) est
 #: « à recalculer », l'export le refuse
-GEN4 = 2
+GEN4 = 4
 
 
 _MODEL_FP_MEMO = {}
