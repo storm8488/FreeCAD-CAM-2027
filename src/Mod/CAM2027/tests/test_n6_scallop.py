@@ -102,8 +102,9 @@ class TestScallopSettings(unittest.TestCase):
     def test_defaults_and_legacy_manual_override(self):
         from cam2027.project.rotary_scallop import resolve_stepover
         spec = ("drop", 6., 3., 20.)
-        for kind in ("rotary3d", "rotary4_finish"):
-            self.assertEqual(rotary.defaults(kind)["scallop_height"], 0.01)
+        # 0.3.0 : finition 4 axes à 0,001 mm par défaut (grain d'Aspire, ~3x plus long) ; 3D rotative inchangée
+        for kind, height in (("rotary3d", 0.01), ("rotary4_finish", 0.001)):
+            self.assertEqual(rotary.defaults(kind)["scallop_height"], height)
             self.assertEqual(rotary.defaults(kind)["stepover_mode"], "scallop")
         for p in ({"stepover": 1.23}, {"stepover": 1.23, "stepover_mode": "manual", "scallop_height": 0.01}):
             self.assertEqual(resolve_stepover(spec, p, 25.), 1.23)
@@ -121,7 +122,7 @@ class TestScallopSettings(unittest.TestCase):
         self.addCleanup(proj.close)
         dlg = RotaryDialog(proj, kind="rotary4_finish")
         self.addCleanup(dlg.deleteLater)
-        self.assertEqual(dlg.scallop.value(), 0.01)
+        self.assertEqual(dlg.scallop.value(), 0.001)  # 0.3.0 : défaut de la finition 4 axes (était 0,01)
         self.assertFalse(dlg.manual_stepover.isChecked())
         self.assertFalse(dlg.stepover.isEnabled())
         auto = dlg.stepover.value()
@@ -222,7 +223,8 @@ class TestScallopOperations(unittest.TestCase):
                                             params={"sample": 2., "tilt": False})
             self.assertEqual(rec["params"]["stepover_mode"], "scallop")
             info = rec["info"]
-            self.assertAlmostEqual(info["computed_stepover"], stepover(rotary.cutter_spec(ball)[0], 0.01, 5.), places=7)
+            height = rotary.defaults(kind)["scallop_height"]  # 0.3.0 : 0,001 en finition 4 axes, 0,01 en 3D rotative
+            self.assertAlmostEqual(info["computed_stepover"], stepover(rotary.cutter_spec(ball)[0], height, 5.), places=7)
             expected = math.ceil(2 * math.pi * 5. / info["computed_stepover"])
             self.assertEqual(info["lines"], expected)
             first = list(op.Gcode)

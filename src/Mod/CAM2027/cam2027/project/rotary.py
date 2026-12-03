@@ -2113,7 +2113,8 @@ def defaults(kind):
                 "rest_threshold": REST_THRESHOLD, "excess_min": EXCESS_MIN, "resolution": REST4_RESOLUTION,
                 "safe_margin": 5.0}
     if kind in ("rotary3d", "rotary4_finish"):
-        base.update(stepover_mode="scallop", scallop_height=0.01)
+        # 0.3.0 : finition 4 axes à 0,001 mm (grain d'Aspire, environ 3 fois plus long) ; 3D rotative à 0,01 mm
+        base.update(stepover_mode="scallop", scallop_height=0.001 if kind == "rotary4_finish" else 0.01)
     if kind in ("rotary3d",) + tuple(KINDS4):
         base["mesh_tol"] = meshlod.DEFAULT_TOL  # maillage importé allégé à cet écart près pour le calcul (mm)
     return base
