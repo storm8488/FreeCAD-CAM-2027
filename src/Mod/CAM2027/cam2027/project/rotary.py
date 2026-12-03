@@ -1496,7 +1496,7 @@ def _tiled(stock, a, fill):
 
 def rest4_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, stock, excess,
                 excess_min=EXCESS_MIN, tilt=True, tilt_deg=TILT_DEG, rest_threshold=REST_THRESHOLD, spec=None,
-                bodies=None, stock_x=None):
+                bodies=None, stock_x=None, stickout=None):
     """Reprise 4 axes : finition (``finish_moves`` : passe radiale, reprise inclinée si ``tilt``) de la fraise fine,
     gardée seulement là où son empreinte (rayon ``tool_radius`` autour de la pointe, en X et le long de l'arc)
     couvre une cellule où les opérations d'avant laissent plus de ``excess_min`` sur la pièce.
@@ -1585,8 +1585,8 @@ def rest4_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe
                     w0, w1, v0, v1 = _windows(stock, x[idx], theta[idx], rr, rb)
                     a0b, a1b, b0b, b1b = int(w0.min()), int(w1.max()), int(v0.min()), int(v1.max())
                     if a1b > a0b and b1b > b0b and float(surface[a0b:a1b, b0b:b1b].max()) > float(rr.min()) + 1e-6:
-                        raise UserError("4-axis machining: the tool holder or shank (radius {r:.1f} mm, {a:.1f} mm above the tip) would rub the stock left around the tool, down to {d:.1f} mm from the axis: lengthen the tool stickout, or rough with a bigger tool first",  # noqa: E501
-                                        r=rb, a=above, d=float(rr.min()))
+                        _refuse_body(rb, above, float(rr.min()),
+                                     float(surface[a0b:a1b, b0b:b1b].max()) - float(rr.min()), stickout)
                 first, last = moves[line[run[0]]], moves[line[run[-1]]]
                 extra = tuple(first[4:])
                 down = min(safe_z, max(top - stock_radius + 1.0, first[3] + 1.0))
@@ -2433,6 +2433,12 @@ def memo_hit(project, op):
     return key is not None and key in _MEMO
 
 
+def _stickout(project, rec):
+    """Sortie d'outil (mm) de l'assemblage de l'opération, ou None : au-dessus, les corps sont le porte-outil."""
+    asm = project.library.resolve_assembly(rec["assembly_id"])[0]
+    return getattr(asm, "stickout", None) or None
+
+
 def _compute4(project, op, rec, center, radius, zones):
     """Parcours 4 axes (mémoire des calculs) : ``(moves, info, memo trouvé, brut laissé ou None)``. Contrôles
     (mandrin, contre-pointe, corps contre la matière restante) faits avant toute mise en mémoire."""
@@ -2466,7 +2472,8 @@ def _compute4(project, op, rec, center, radius, zones):
     elif kind == "rotary4_rest":
         moves, info = rest4_moves(model, radius, cutter, tool_r, p["stepover"], p["sample"], safe, left, excess,
                                   excess_min=p["excess_min"], tilt=bool(p.get("tilt", True)), tilt_deg=p["tilt_deg"],
-                                  rest_threshold=p["rest_threshold"], spec=spec, bodies=bodies, stock_x=stock_x)
+                                  rest_threshold=p["rest_threshold"], spec=spec, bodies=bodies, stock_x=stock_x,
+                                  stickout=_stickout(project, rec))
         stock, top = None, None  # corps contrôlés contre la matière restante locale (``rest4_moves``)
         del left, excess
     else:
@@ -2486,8 +2493,11 @@ def _compute4(project, op, rec, center, radius, zones):
     moves = _lift_rapids(moves, zones, radius, safe, max([tool_r] + [rb for rb, _a in bodies]))
     moves = _clear_entry(moves, zones, radius, safe)
     check_keepout(moves, zones, radius, tool_r, bodies, cutter=cutter)
-    if top is not None:
-        check_bodies_clear(moves, bodies, radius, top)
+    stickout = _stickout(project, rec)
+    if start is not None and kind == "rotary4_finish":
+        check_bodies_clear_stock(moves, bodies, radius, start, stickout=stickout)  # matière autour du corps (C156)
+    elif top is not None:
+        check_bodies_clear(moves, bodies, radius, top, stickout=stickout)
     if key is not None:
         _MEMO[key] = ((), moves, dict(info), stock)
         while len(_MEMO) > MEMO_MAX:
@@ -2548,11 +2558,29 @@ def _clear_entry(moves, zones, radius, safe):
             + [("rapid", last[1], last[2], max(clear, last[3])) + tuple(last[4:])])
 
 
-def check_bodies_clear(moves, bodies, stock_radius, top=0.0):
+#: refus : porte-outil (au-dessus de la sortie d'outil) contre la matière restante ; {e} : mm à sortir en plus
+BODIES_HOLDER_REFUSAL = "4-axis machining: the tool holder (radius {r:.1f} mm, {a:.1f} mm above the tip) would rub the stock left around the tool, down to {d:.1f} mm from the axis: lengthen the tool stickout by at least {e} mm, or rough with a bigger tool first"  # noqa: E501
+#: refus : queue de l'outil (sous la sortie d'outil : la sortir ne la remonte pas) ; {e} : mm de partie utile en plus
+BODIES_SHANK_REFUSAL = "4-axis machining: the tool shank (radius {r:.1f} mm, {a:.1f} mm above the tip) would rub the stock left around the tool, down to {d:.1f} mm from the axis: use a tool with at least {e} mm more reach (longer cutting length or neck), or rough with a bigger tool first"  # noqa: E501
+#: marge ajoutée aux mm manquants du message de refus des corps, avant l'arrondi au mm au-dessus
+BODIES_EXTRA_MARGIN = 0.5
+
+
+def _refuse_body(rb, above, d, missing, stickout):
+    """Refus d'un corps (rayon ``rb``, ``above`` mm au-dessus de la pointe) descendu à ``d`` de l'axe, à ``missing``
+    mm sous la matière : le message dit combien de mm il faut gagner (marge comprise, arrondi au mm au-dessus).
+    Porte-outil (au-dessus de ``stickout``) : sortir l'outil d'autant ; queue : une partie utile plus longue."""
+    e = max(1, int(math.ceil(missing + BODIES_EXTRA_MARGIN - 1e-9)))
+    holder = stickout is not None and above >= float(stickout) - 1e-6
+    raise UserError(BODIES_HOLDER_REFUSAL if holder else BODIES_SHANK_REFUSAL, r=rb, a=above, d=d, e=e)
+
+
+def check_bodies_clear(moves, bodies, stock_radius, top=0.0, stickout=None):
     """Refuse (``UserError``) un parcours où un corps au-dessus de la pointe (queue plus large, porte-outil) descend
     sous la matière restante la plus haute (rayon ``stock_radius + top``) pendant une coupe ou une plongée : le corps
     frotterait le brut que la fraise, plus étroite, n'a pas enlevé autour de lui. Distance au plus court (hauteur de
-    la pointe dans le repère tourné)."""
+    la pointe dans le repère tourné). ``stickout`` : sortie d'outil (corps au-dessus = porte-outil), pour le
+    message."""
     np = _np()
     cuts = [m[3] for m in moves if m[0] != "rapid"]
     if not cuts or not bodies:
@@ -2560,8 +2588,61 @@ def check_bodies_clear(moves, bodies, stock_radius, top=0.0):
     low = float(np.min(cuts)) + stock_radius
     for rb, above in bodies:
         if low + above < stock_radius + top - 1e-6:
-            raise UserError("4-axis machining: the tool holder or shank (radius {r:.1f} mm, {a:.1f} mm above the tip) would rub the stock left around the tool, down to {d:.1f} mm from the axis: lengthen the tool stickout, or rough with a bigger tool first",  # noqa: E501
-                            r=rb, a=above, d=low + above)
+            _refuse_body(rb, above, low + above, stock_radius + top - (low + above), stickout)
+
+
+def check_bodies_clear_stock(moves, bodies, stock_radius, start, stickout=None):
+    """Comme ``check_bodies_clear``, contre la matière laissée par l'ébauche ``start`` (``RotaryStock``) AUTOUR du
+    corps, pas la plus haute de tout le brut (C156 : finition de la figurine refusée parce qu'il restait du brut
+    entier loin de la fraise). Pour chaque coupe ou plongée dont le corps descend sous la matière la plus haute :
+    lignes radiales de l'ébauche à moins du rayon du corps en X ; une ligne (matière pleine de l'axe à son rayon)
+    gêne si elle monte au-dessus du bas du corps dans la bande de sa largeur (repère tourné : corps vertical au
+    décalage ``dy``). Hors des X de l'ébauche : brut entier."""
+    np = _np()
+    feed = [m for m in moves if m[0] != "rapid"]
+    if not feed or not bodies:
+        return
+    x = np.array([m[1] for m in feed], dtype=float)
+    psi = np.array([m[2] for m in feed], dtype=float) / stock_radius  # angle de A (repère tourné)
+    h = np.array([m[3] for m in feed], dtype=float) + stock_radius
+    dy = np.array([m[4] if len(m) > 4 else 0.0 for m in feed], dtype=float)
+    top = stock_radius + start.top()
+    zs = np.minimum(start.z + start.across, 0.0)
+    xs, thetas = start.xs, start.thetas
+    dx = float(np.min(np.diff(xs))) if len(xs) > 1 else 1.0
+    worst = None
+    for rb, above in bodies:
+        hb = h + above  # bas du corps, le long de l'axe de la fraise
+        sus = np.flatnonzero(np.hypot(dy, hb) < top - 1e-6)
+        if not len(sus):
+            continue
+        # matière la plus haute de chaque ligne à moins de ``rb`` (plus un pas) en X du corps
+        w = int(math.ceil(rb / max(dx, 1e-9))) + 1
+        zmax = zs.copy()
+        for s in range(1, w + 1):
+            zmax[:, s:] = np.maximum(zmax[:, s:], zs[:, :-s])
+            zmax[:, :-s] = np.maximum(zmax[:, :-s], zs[:, s:])
+        for c in range(0, len(sus), 2000):
+            q = sus[c:c + 2000]
+            i = np.clip(np.searchsorted(xs, x[q]), 0, len(xs) - 1)
+            out = (x[q] - rb < xs[0] - start.reach - 1e-9) | (x[q] + rb > xs[-1] + start.reach + 1e-9)
+            rs = stock_radius + np.where(out[:, None], 0.0, zmax[:, i].T)  # (coupes, lignes)
+            phi = thetas[None, :] - psi[q, None]
+            cs, sn = np.cos(phi), np.sin(phi)
+            b = hb[q, None]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                r1 = np.where(cs > 1e-9, b / cs, np.inf)  # la ligne entre sous le bas du corps à ce rayon
+            y0, y1 = r1 * sn, rs * sn
+            d = dy[q, None]
+            hit = (cs > 1e-9) & (rs > r1) & (np.minimum(y0, y1) <= d + rb) & (np.maximum(y0, y1) >= d - rb)
+            if not hit.any():
+                continue
+            miss = np.where(hit, rs * cs - b, -np.inf).max(axis=1)
+            k = int(np.argmax(miss))
+            if worst is None or miss[k] > worst[3]:
+                worst = (rb, above, float(np.hypot(dy[q[k]], hb[q[k]])), float(miss[k]))
+    if worst is not None:
+        _refuse_body(*worst, stickout)
 
 
 #: révision du calcul 4 axes dans l'empreinte : un parcours d'une version d'avant (liaisons des bouts de ligne) est
