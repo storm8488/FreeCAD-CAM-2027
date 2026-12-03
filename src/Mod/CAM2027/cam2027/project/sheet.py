@@ -236,7 +236,10 @@ def expand_drawing_base(doc, kind, base):
 
 
 def job_panel(job):
-    """Panneau (clone du job) d'un job « dessin 2D dans un panneau », ``None`` pour un autre job."""
+    """Panel or stock of a drawing-only job; None when the job contains a 3D part."""
+    from .importers import is_mesh_model
+
+    panel = None
     for clone in job.Model.Group:
         source = clone
         for attr in ("Objects", "Base"):
@@ -247,8 +250,15 @@ def job_panel(job):
                 source = inner
                 break
         if source.Name == SHEET_NAME:
-            return clone
-    return None
+            panel = clone
+            continue
+        # C281: stock-first projects have drawing clones and generated faces, but no CAM2027Sheet.
+        # A mesh surface (even flat) or a non-planar model must keep the part gouge check.
+        shape = getattr(clone, "Shape", None)
+        if (is_mesh_model(clone) or shape is None or shape.isNull() or shape.countElement("Solid")
+                or not shape.countElement("Edge") or shape.BoundBox.ZLength > 1e-6):
+            return None
+    return panel if panel is not None else (job.Stock if job.Model.Group else None)
 
 
 def cut_zone(zmap, base, reach):
@@ -261,6 +271,8 @@ def cut_zone(zmap, base, reach):
 
     np = sim._np()
     items = list(getattr(base, "Base", None) or [])
+    if not items:  # Engrave also accepts whole drawings through BaseShapes instead of selected edges.
+        items = [(obj, []) for obj in getattr(base, "BaseShapes", None) or []]
     if not items:
         return None
     faces, pts = [], []
