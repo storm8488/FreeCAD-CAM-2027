@@ -481,6 +481,20 @@ class TestGpuFallback(unittest.TestCase):
             self.assertIsNone(runner.rotary_heights(self.model, _jobs(), ocl_module().ConeCutter(6.0, 0.5, 50.0)))
             self.assertEqual(runner.status(), (False, "not started"))  # ni processus lancé, ni GPU coupé
 
+    def test_model_without_mesh_stays_on_cpu(self):
+        """Modèle sans maillage (modèle factice des tests, autre modèle) : CPU, sans exception et sans couper le GPU
+        pour la session (avant : AttributeError ``f`` dans ``wanted``, test_rot_k1 avec la carte)."""
+        from cam2027.gpu import runner
+
+        class Fake(object):
+            def heights(self, *a, **k):
+                return []
+
+        with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0"):
+            self.assertFalse(runner.wanted(Fake(), _jobs(), self.cutter))
+            self.assertIsNone(runner.rotary_heights(Fake(), _jobs(), self.cutter))
+            self.assertIsNone(runner._STATE["disabled"])
+
     def test_time_given_to_the_gui_is_not_a_stall(self):
         """Un calcul relancé par l'interface pendant l'attente (``tick``) peut durer : ce temps ne compte pas dans le
         délai de blocage du processus GPU (sinon le GPU serait coupé à tort au retour)."""
@@ -624,9 +638,25 @@ class TestGpuMatchesCpu(unittest.TestCase):
                 self.assertEqual(at_start, [None])
                 self.assertTrue(runner.status()[0], runner.status())
                 armed.append(1)
-                outer = runner.rotary_heights(self.model, jobs, self.cutter)
+                # l'interface n'est appelée qu'après 50 ms sans ligne du processus GPU : machine chargée, ce temps
+                # mort peut ne jamais venir ; la première attente de la requête (déjà envoyée) rend donc la main à
+                # l'interface tout de suite, une fois, comme un rafraîchissement livré à ce moment-là
+                real_next = runner._next
+
+                def next_(q, stall, tick=None, done=None):
+                    if tick is not None and not started:
+                        tick()
+                        if done is not None and done():
+                            return None
+                    return real_next(q, stall, tick, done)
+
+                runner._next = next_
+                try:
+                    outer = runner.rotary_heights(self.model, jobs, self.cutter)
+                finally:
+                    runner._next = real_next
                 self.assertIsNotNone(outer, runner.status())
-                self.assertTrue(inner and inner[0] is not None, runner.status())
+                self.assertTrue(inner and inner[0] is not None, (started, runner.status()))
         finally:
             runner._keep_alive = real
         for ref, got in ((cpu, outer), (cpu_in, inner[0])):

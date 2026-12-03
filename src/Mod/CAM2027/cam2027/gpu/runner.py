@@ -10,11 +10,11 @@ Activation : ``CAM2027_GPU=1`` / ``0`` impose (tests, essais) ; sinon la préfé
 auto-test réussi par la détection ci-dessous). ``CAM2027_GPU_SITE`` : dossier de pyopencl ; sinon celui installé par
 ``install.py`` (``install.default_site``)."""
 
+import io
 import os
 import queue
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
@@ -35,8 +35,9 @@ _DETECT = {"state": "idle", "site": None, "name": "", "code": "", "text": "", "t
 
 #: ``sent`` / ``recv`` / ``answers`` : requêtes numérotées au processus GPU, qui répond dans l'ordre ; un calcul
 #: lancé pendant l'attente d'un autre (interface rafraîchie, recalcul automatique) attend son tour sans prendre
-#: la réponse du premier. ``files`` : numéro des fichiers d'échange (jamais réutilisé).
-_STATE = {"proc": None, "lines": None, "device": None, "disabled": None, "tmp": None, "models": {},
+#: la réponse du premier. ``files`` : numéro des pièces envoyées (jamais réutilisé). Échanges par les tubes du
+#: processus (``_send`` / ``_reader``), sans fichier.
+_STATE = {"proc": None, "lines": None, "device": None, "disabled": None, "models": {},
           "sent": 0, "recv": 0, "answers": {}, "files": 0}
 
 
@@ -133,7 +134,7 @@ def _probe(site):
     p = None
     try:
         p = workers.start([exe, "-I", os.path.join(here, "drop.py"), site], stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         q = queue.Queue()
         threading.Thread(target=_reader, args=(p.stdout, q), daemon=True).start()
         line = q.get(timeout=_stall_s())
@@ -245,8 +246,18 @@ def cutter_shape(cutter):
 
 
 def wanted(model, jobs, cutter):
+    try:
+        return _wanted(model, jobs, cutter)
+    except Exception as e:  # modèle ou fraise inattendus : CPU, sans couper le GPU pour la session
+        _log("not for the GPU (%s: %s): computing on the processor" % (type(e).__name__, e))
+        return False
+
+
+def _wanted(model, jobs, cutter):
     if _STATE["disabled"] or not jobs or not enabled():
         return False
+    if any(getattr(model, k, None) is None for k in ("v", "f", "y", "z", "_r_all")):
+        return False  # pas un maillage RotaryModel (modèle factice, autre modèle) : CPU
     shape = cutter_shape(cutter)
     if shape is None:  # boule, plate, torique, boule-cône (T11) ; autres fraises : CPU
         return False
@@ -275,16 +286,77 @@ def _python():
     return sys.executable if os.path.basename(sys.executable).lower().startswith("python") else None
 
 
+class _Data(str):
+    """Ligne ``D taille`` du processus GPU ; ``data`` : contenu du résultat (.npy / .npz) lu à sa suite."""
+
+    data = b""
+
+
 def _reader(stream, q):
-    for line in iter(stream.readline, ""):
-        q.put(line.rstrip("\n"))
+    """Sortie binaire du processus GPU : lignes (texte) dans ``q`` ; ``D taille`` suivie du résultat : ``_Data``."""
+    try:
+        for raw in iter(stream.readline, b""):
+            line = raw.decode("utf-8", "replace").rstrip("\r\n")
+            if line.startswith("D "):
+                try:
+                    n = int(line[2:])
+                except ValueError:
+                    n = -1
+                if n >= 0:
+                    data = stream.read(n)
+                    if len(data) < n:  # sortie coupée : processus mort
+                        break
+                    line = _Data(line)
+                    line.data = data
+            q.put(line)
+    except (OSError, ValueError):
+        pass
     q.put(None)  # fin : processus mort
+
+
+def _writer(stream, q):
+    """Envoi des tâches dans l'ordre, sans bloquer l'appelant quand le processus GPU calcule (tube plein)."""
+    try:
+        while True:
+            item = q.get()
+            if item is None:
+                return
+            stream.write(item)
+            stream.flush()
+    except (OSError, ValueError):  # processus mort : vu par la lecture (fin de sortie)
+        pass
+
+
+def _send(proc, fields):
+    """Tâche ``fields`` (tableaux) au processus GPU par son entrée : ``T taille`` puis le .npz."""
+    import numpy as np
+
+    buf = io.BytesIO()
+    np.savez(buf, **fields)
+    data = buf.getvalue()
+    if os.environ.get("CAM2027_GPU_TEST_CORRUPT") == str(fields.get("task")):  # essai : message abîmé
+        data = b"broken"
+    out = getattr(proc, "fraiz_out", None)
+    if out is None:
+        out = proc.fraiz_out = queue.Queue()
+        threading.Thread(target=_writer, args=(proc.stdin, out), name="fraiz-gpu-send", daemon=True).start()
+    out.put(b"T %d\n" % len(data) + data)
+
+
+def _load(line):
+    """Résultat d'une ligne ``D`` : tableau (.npy) ou archive (.npz)."""
+    import numpy as np
+
+    return np.load(io.BytesIO(line.data))
 
 
 def _stop():
     p = _STATE["proc"]
     _STATE["proc"] = None
     if p is not None:
+        out = getattr(p, "fraiz_out", None)
+        if out is not None:
+            out.put(None)  # fin du fil d'envoi
         try:
             from ..project import workers
 
@@ -339,7 +411,7 @@ def _ensure(tick=None):
 
     here = os.path.dirname(os.path.abspath(__file__))
     p = workers.start([exe, "-I", os.path.join(here, "drop.py"), site], stdin=subprocess.PIPE,
-                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     q = queue.Queue()
     threading.Thread(target=_reader, args=(p.stdout, q), daemon=True).start()
     _STATE["proc"], _STATE["lines"] = p, q
@@ -356,29 +428,20 @@ def _ensure(tick=None):
     _log("device %s" % _STATE["device"])
 
 
-def _tmp():
-    if _STATE["tmp"] is None or not os.path.isdir(_STATE["tmp"]):
-        _STATE["tmp"] = tempfile.mkdtemp(prefix="cam2027-gpu-")
-        import atexit
-        import shutil
-
-        atexit.register(shutil.rmtree, _STATE["tmp"], True)
-    return _STATE["tmp"]
-
-
-def _model_path(model):
-    """Pièce écrite une fois par modèle (le processus la garde en mémoire)."""
+def _model_fields(model):
+    """Champs de la pièce pour une tâche : son nom, et ses tableaux (``m_*``) seulement la première fois (le
+    processus la garde en mémoire)."""
     import numpy as np
 
     key = id(model)
     hit = _STATE["models"].get(key)
     if hit is not None and hit[0] is model:
-        return hit[1]
+        return {"model": np.array(hit[1])}
     _STATE["files"] += 1
-    path = os.path.join(_tmp(), "model%d.npy.npz" % _STATE["files"])
-    np.savez(path, v=model.v, f=model.f, y=model.y, z=model.z, r_all=np.array(model._r_all()))
-    _STATE["models"] = {key: (model, path)}
-    return path
+    name = "model%d" % _STATE["files"]
+    _STATE["models"] = {key: (model, name)}
+    return {"model": np.array(name), "m_v": model.v, "m_f": model.f, "m_y": model.y, "m_z": model.z,
+            "m_r_all": np.array(model._r_all())}
 
 
 def _keep_alive(gui):
@@ -416,19 +479,15 @@ def rotary_heights(model, jobs, cutter, bodies=None):
     try:
         _ensure(tick)
         q, proc = _STATE["lines"], _STATE["proc"]
-        _STATE["files"] += 1
-        task = os.path.join(_tmp(), "task%d.npz" % _STATE["files"])
         xs = [np.asarray(j[1], dtype=float) for j in jobs]
         kind, radius, params = cutter_shape(cutter)
-        np.savez(task, model=np.array(_model_path(model)), R=np.array(radius), kind=np.array(kind),
-                 params=np.array(params, dtype=float),
-                 bodies=np.array([tuple(map(float, b)) for b in bodies or ()], dtype=float).reshape(-1, 2),
-                 thetas=np.array([j[0] for j in jobs], dtype=float),
-                 dys=np.array([j[2] if len(j) > 2 else 0.0 for j in jobs], dtype=float),
-                 sizes=np.array([len(x) for x in xs], dtype=np.int64),
-                 xs=np.concatenate(xs) if xs else np.zeros(0))
-        proc.stdin.write(task + "\n")
-        proc.stdin.flush()
+        _send(proc, dict(_model_fields(model), R=np.array(radius), kind=np.array(kind),
+                         params=np.array(params, dtype=float),
+                         bodies=np.array([tuple(map(float, b)) for b in bodies or ()], dtype=float).reshape(-1, 2),
+                         thetas=np.array([j[0] for j in jobs], dtype=float),
+                         dys=np.array([j[2] if len(j) > 2 else 0.0 for j in jobs], dtype=float),
+                         sizes=np.array([len(x) for x in xs], dtype=np.int64),
+                         xs=np.concatenate(xs) if xs else np.zeros(0)))
         ticket = _STATE["sent"]
         _STATE["sent"] += 1
         base = progress.current()["done"] if progress.active() else 0
@@ -451,12 +510,7 @@ def rotary_heights(model, jobs, cutter, bodies=None):
         line = answers.pop(ticket)
         if not line.startswith("D "):
             raise RuntimeError(line[2:] if line.startswith("E ") else line)
-        z = np.load(line[2:])
-        for f in (task, line[2:]):
-            try:
-                os.remove(f)
-            except OSError:
-                pass
+        z = _load(line)
         progress.advance(base + len(jobs))
         sizes = np.array([len(x) for x in xs], dtype=np.int64)
         out = np.split(z, np.cumsum(sizes)[:-1])
@@ -486,28 +540,47 @@ def _prestart_wanted():
     return _DETECT["state"] == "ok"
 
 
+def _prestart_auto():
+    """Mode automatique (ni variable ni préférence) sans détection faite pour ce dossier de pyopencl : le
+    démarrage anticipé la lance d'abord (décision du 03/12)."""
+    if os.environ.get(ENV_SWITCH) in ("0", "1") or preference() is not None:
+        return False
+    return _DETECT["state"] in ("idle", "checking") or _DETECT["site"] != site_dir()
+
+
 def prestart():
     """Démarre le processus GPU dans un fil (Python, pyopencl, contexte OpenCL, auto-test : ~0,9 s), sans attendre,
     quand le GPU est voulu : le premier calcul le trouve prêt (``_ensure`` attend la fin d'un démarrage en cours au
-    lieu d'en lancer un second). Un échec coupe le GPU pour la session, comme au premier calcul. True : lancé."""
+    lieu d'en lancer un second). En automatique, la détection de la carte passe d'abord (dans ce fil) ; carte non
+    reconnue : rien. Un échec coupe le GPU pour la session, comme au premier calcul. True : lancé."""
     p, t = _STATE["proc"], _STATE.get("prestart")
     if (p is not None and p.poll() is None) or (t is not None and t.is_alive()) or _STATE["disabled"]:
         return False
-    if not _prestart_wanted():
+    detect = _prestart_auto()
+    if not detect and not _prestart_wanted():
         return False
     site = site_dir()
     exe = _python()
     if exe is None or (site and not os.path.isdir(os.path.join(site, "pyopencl"))):
         return False
+    if detect:  # automatique, carte pas encore vue : détection en fond (~1 s), puis démarrage si reconnue
+        start_detection()
+        detect = _DETECT["thread"]
+    else:
+        detect = None
 
     def run():
         from ..project import workers
 
+        if detect is not None:
+            detect.join()
+            if _DETECT["state"] != "ok":  # carte absente ou inutilisable : calcul CPU, ce n'est pas un échec
+                return
         proc = None
         try:
             here = os.path.dirname(os.path.abspath(__file__))
             proc = workers.start([exe, "-I", os.path.join(here, "drop.py"), site], stdin=subprocess.PIPE,
-                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             q = queue.Queue()
             threading.Thread(target=_reader, args=(proc.stdout, q), daemon=True).start()
             line = _next(q, _stall_s())
@@ -613,17 +686,10 @@ def cells_submit(stock, win, a, b, profile):
     try:
         _ensure(tick)
         proc = _STATE["proc"]
-        _STATE["files"] += 1
-        task = os.path.join(_tmp(), "cells%d.npz" % _STATE["files"])
-        np.savez(task, **data)
-        if os.environ.get("CAM2027_GPU_TEST_CORRUPT") == "cells":  # essai du repli : tâche illisible
-            with open(task, "wb") as f:
-                f.write(b"broken")
-        proc.stdin.write(task + "\n")
-        proc.stdin.flush()
+        _send(proc, data)  # ``CAM2027_GPU_TEST_CORRUPT=cells`` : message abîmé (essai du repli)
         ticket = _STATE["sent"]
         _STATE["sent"] += 1
-        return {"ticket": ticket, "proc": proc, "task": task, "a": a, "t0": time.time()}
+        return {"ticket": ticket, "proc": proc, "a": a, "t0": time.time()}
     except Exception as e:
         _gpu_failed(e)
         return None
@@ -660,14 +726,9 @@ def cells_fetch(handle):
         line = answers.pop(ticket)
         if not line.startswith("D "):
             raise RuntimeError(line[2:] if line.startswith("E ") else line)
-        with np.load(line[2:]) as z:
+        with _load(line) as z:
             out = {k: z[k] for k in ("pe", "cell", "sb", "smin", "key")}
         out["pe"] = out["pe"] + handle["a"]
-        for f in (handle["task"], line[2:]):
-            try:
-                os.remove(f)
-            except OSError:
-                pass
         return out
     except Exception as e:  # tout échec du GPU : calcul CPU (même résultat)
         _gpu_failed(e)
@@ -691,6 +752,9 @@ def heightmap_wanted(work):
     finition rotative ; seuil ``CAM2027_GPU_ZMAP_MIN`` (sinon ``ZMAP_MIN_WORK``)."""
     if _STATE["disabled"] or not enabled():
         return False
+    p = _STATE["proc"]
+    if p is not None and p.poll() is None and "CAM2027_GPU_ZMAP_MIN" not in os.environ:
+        return True  # processus déjà démarré : même un petit calcul y gagne (03/12 : 1 mm ×1,2, 0,5 mm ×1,7)
     try:
         mini = float(os.environ.get("CAM2027_GPU_ZMAP_MIN", ZMAP_MIN_WORK))
     except ValueError:
@@ -718,15 +782,10 @@ def heightmap_task(fields):
         _keep_alive(gui)
 
     t0 = time.time()
-    task = None
     try:
         _ensure(tick)
         q, proc = _STATE["lines"], _STATE["proc"]
-        _STATE["files"] += 1
-        task = os.path.join(_tmp(), "task%d.npz" % _STATE["files"])
-        np.savez(task, **fields)
-        proc.stdin.write(task + "\n")
-        proc.stdin.flush()
+        _send(proc, fields)
         ticket = _STATE["sent"]
         _STATE["sent"] += 1
         answers = _STATE["answers"]
@@ -741,12 +800,7 @@ def heightmap_task(fields):
         line = answers.pop(ticket)
         if not line.startswith("D "):
             raise RuntimeError(line[2:] if line.startswith("E ") else line)
-        out = np.load(line[2:])
-        for f in (task, line[2:]):
-            try:
-                os.remove(f)
-            except OSError:
-                pass
+        out = _load(line)
         _STATE["zmap_tasks"] = _STATE.get("zmap_tasks", 0) + 1
         _log("%s in %.3f s" % (fields.get("task"), time.time() - t0))
         return out
@@ -754,11 +808,6 @@ def heightmap_task(fields):
         _stop()
         _STATE["disabled"] = "%s: %s" % (type(e).__name__, e)
         _warn("disabled for this session, computing on the processor: %s" % _STATE["disabled"])
-        if task:
-            try:
-                os.remove(task)
-            except OSError:
-                pass
         return None
     except BaseException:  # « Arrêter le calcul » : le processus GPU est arrêté, l'arrêt remonte
         _stop()
