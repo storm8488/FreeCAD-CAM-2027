@@ -5,6 +5,7 @@
 #     après avoir copié leurs bibliothèques d'outils dans Documents\CAM2027-library-backup\<profil> ;
 #   - avec -RemoveApp, supprime aussi le logiciel autonome (%USERPROFILE%\Fraiz et l'ancien %USERPROFILE%\CAM2027),
 #     sauf un dossier depuis lequel Fraiz tourne encore (message, dossier gardé).
+#     Le calcul GPU livre dans <Fraiz>\gpu part avec le logiciel ; celui du compte (%LOCALAPPDATA%\Fraiz\gpu) est gardé.
 # Les projets (.FCStd, .nc, bibliothèques exportées) ne sont jamais supprimés, ni aucun FreeCAD installé.
 # -App, -OldApp, -ShortcutDirs, -Profiles, -Backup : dossiers visés (par défaut ceux de l'utilisateur ; les tests passent des dossiers
 # temporaires).
