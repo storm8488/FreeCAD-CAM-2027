@@ -50,6 +50,11 @@ class TestFloatSource(unittest.TestCase):
             self.assertTrue(drop.fp32_wanted())
         with _Env(CAM2027_GPU_FP32="0"):
             self.assertFalse(drop.fp32_wanted())
+        with _Env(CAM2027_GPU_FP32="1"):
+            self.assertEqual(drop.fp32_kinds(), tuple(drop.KINDS[n] for n in drop.FP32_DEFAULT))
+        with _Env(CAM2027_GPU_FP32="ball, ballcone,bull,nope"):  # torique jamais, noms inconnus ignorés
+            self.assertEqual(drop.fp32_kinds(), (drop.KINDS["ball"], drop.KINDS["ballcone"]))
+        self.assertNotIn("bull", drop.FP32_DEFAULT)
 
 
 def _case(name, v, f, jobs, cutter, bodies=None):
@@ -236,6 +241,23 @@ class TestFp32MatchesCpu(unittest.TestCase):
                             worst = max(worst, d)
                             self.assertLessEqual(d, TOL)
         print("\nfp32 tangent cases, worst |GPU - CPU| (mm): %.2e" % worst)
+
+    def test_status_names_the_kernel(self):
+        """État du GPU dans Fraiz : `` + float32`` quand le noyau mixte tourne, rien avec ``CAM2027_GPU_FP32=0``."""
+        import numpy as np
+
+        from cam2027.gpu import runner
+        from cam2027.project import rotary
+
+        cutter = rotary.cutter_from_spec(("drop", 6.0, 3.0, 50.0))
+        m = _bumpy_model(40, 40)
+        for flag, suffix in (("1", True), ("0", False)):
+            with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0", CAM2027_GPU_FP32=flag):
+                self.assertIsNotNone(runner.rotary_heights(m, [(0.0, np.linspace(0.0, 60.0, 61), 0.0)], cutter),
+                                     runner.status())
+                ok, name = runner.status()
+                self.assertTrue(ok, name)
+                self.assertEqual(name.endswith(" + float32"), suffix, name)
 
     def test_ball_tangent_cases_against_cpu(self):
         import numpy as np

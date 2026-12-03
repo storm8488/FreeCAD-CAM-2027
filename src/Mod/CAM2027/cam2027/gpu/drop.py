@@ -754,8 +754,20 @@ def _kernels32():
     return kernels32
 
 
+#: fraises passées par le noyau mixte par défaut (plus rapide mesuré sur la carpe et la figurine)
+FP32_DEFAULT = ("ball", "cyl", "ballcone")
+
+
+def fp32_kinds():
+    """Fraises (``KINDS``) du noyau mixte : ``CAM2027_GPU_FP32`` = ``0`` (aucune), ``1`` (``FP32_DEFAULT``) ou
+    liste de noms (``ball,cyl,ballcone``)."""
+    v = os.environ.get("CAM2027_GPU_FP32", "1").strip()
+    names = FP32_DEFAULT if v == "1" else () if v == "0" else [n.strip() for n in v.split(",")]
+    return tuple(KINDS[n] for n in names if n in KINDS and n != "bull")
+
+
 def fp32_wanted():
-    return os.environ.get("CAM2027_GPU_FP32", "1") != "0"
+    return bool(fp32_kinds())
 
 
 _engine_init, _engine_drop = Engine.__init__, Engine.drop
@@ -767,6 +779,7 @@ def _init_mixed(self, device=None):
     if fp32_wanted():
         try:
             self.mixed = _kernels32().Mixed(self, KERNEL, self.kernel)
+            self.mixed.kinds = fp32_kinds()
             self.kernel = self.mixed
         except Exception as e:  # noyau mixte non compilé : noyau double seul (même résultat)
             self.mixed_error = "%s: %s" % (type(e).__name__, e)
@@ -778,7 +791,15 @@ def _drop_mixed(self, jobs, kind, *args, **kwargs):
     return _engine_drop(self, jobs, kind, *args, **kwargs)
 
 
-Engine.__init__, Engine.drop = _init_mixed, _drop_mixed
+_engine_name = Engine.name
+
+
+def _name_mixed(self):
+    """Nom de la carte, `` + float32`` quand le noyau mixte est actif (état du GPU dans Fraiz)."""
+    return _engine_name(self) + (" + float32" if getattr(self, "mixed", None) is not None else "")
+
+
+Engine.__init__, Engine.drop, Engine.name = _init_mixed, _drop_mixed, _name_mixed
 
 
 if __name__ == "__main__":

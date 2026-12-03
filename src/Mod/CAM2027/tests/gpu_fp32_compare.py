@@ -22,7 +22,7 @@ def main():
 
     os.environ["CAM2027_GPU_FP32"] = "0"
     e64 = drop.Engine()
-    os.environ["CAM2027_GPU_FP32"] = "1"
+    os.environ["CAM2027_GPU_FP32"] = "ball,cyl,ballcone,bull"  # toutes celles du noyau mixte (torique écartée)
     if len(sys.argv) > 4 and sys.argv[4] == "broken":
         k32 = drop._kernels32()
         k32.MIXED = k32.MIXED.replace("void drop_mix(", "void drop_mix(syntax error ")

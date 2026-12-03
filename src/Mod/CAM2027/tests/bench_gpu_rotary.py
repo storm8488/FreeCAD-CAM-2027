@@ -238,7 +238,7 @@ def _fp32_compare(calls, names):
     res = {}
     for name in ["ball"] + list(names):
         times, outs = {}, {}
-        for fp32 in ("0", "1"):
+        for fp32 in ("0", "ball,cyl,ballcone"):
             os.environ["CAM2027_GPU_FP32"] = fp32
             runner.reset()  # processus GPU relancé avec le réglage
             best, out = None, None
@@ -252,12 +252,12 @@ def _fp32_compare(calls, names):
                     out += rotary._heights(c["model"], c["jobs"], cutter, c["reach"], spec, c["bodies"])
                     t += time.perf_counter() - t0
                 best = t if best is None else min(best, t)
-            times[fp32], outs[fp32] = best, out
+            times[fp32[0]], outs[fp32[0]] = best, out
             status = runner.status()
         os.environ.pop("CAM2027_GPU_FP32", None)
         runner.reset()
         diff, nan_diff, same, pts = 0.0, 0, True, 0
-        for a, b in zip(outs["0"], outs["1"]):
+        for a, b in zip(outs["0"], outs["b"]):
             a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
             pts += len(a)
             nan_diff += int((np.isnan(a) != np.isnan(b)).sum())
@@ -266,8 +266,8 @@ def _fp32_compare(calls, names):
             if ok.any():
                 diff = max(diff, float(np.abs(a[ok] - b[ok]).max()))
         res[name] = dict(points=pts, gpu=status, identical=same and not nan_diff, max_diff_mm=diff, nan_diff=nan_diff,
-                         f64_s=round(times["0"], 3), mixed_s=round(times["1"], 3),
-                         gain=round(times["0"] / max(times["1"], 1e-9), 2))
+                         f64_s=round(times["0"], 3), mixed_s=round(times["b"], 3),
+                         gain=round(times["0"] / max(times["b"], 1e-9), 2))
         print("  fp32 %s %s" % (name, res[name]), flush=True)
     return res
 

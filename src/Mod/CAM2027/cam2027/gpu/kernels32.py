@@ -286,6 +286,7 @@ class Mixed(object):
         self.prg = cl.Program(eng.ctx, source(kernel_src)).build()
         self.kernel = cl.Kernel(self.prg, "drop_mix")
         self.kind = None  # fraise de l'appel en cours (Engine.drop)
+        self.kinds = MIXED_KINDS  # fraises passées par le noyau mixte (réglage, dans MIXED_KINDS)
         self.key = None
         self.stats = np.zeros(4, dtype=np.int32)
         self.stats_buf = cl.Buffer(eng.ctx, cl.mem_flags.READ_WRITE | cl.mem_flags.COPY_HOST_PTR,
@@ -313,7 +314,7 @@ class Mixed(object):
 
     def __call__(self, queue, gsize, lsize, *args):
         np = self.np
-        if self.kind not in MIXED_KINDS:
+        if self.kind not in MIXED_KINDS or self.kind not in self.kinds:
             return self.double(queue, gsize, lsize, *args)
         self._model()
         return self.kernel(queue, gsize, lsize, *(args + (self.tri32, np.float64(self.xc), np.float32(self.eps),
