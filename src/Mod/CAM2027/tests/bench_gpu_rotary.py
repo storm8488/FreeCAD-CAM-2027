@@ -16,7 +16,9 @@ entièrement sur le CPU (temps de l'opération complète, parcours comparés).
 Variables : ``BENCH_CASES`` (``carp_r3d,fig_r3d,fig_finish4`` par défaut), ``BENCH_OUT`` (JSON du résultat),
 ``BENCH_CARP``, ``BENCH_FIGURINE`` (fichiers STL, copiés : jamais modifiés), ``BENCH_CPU_FRACTION`` (1 par défaut),
 ``BENCH_FULL_CPU``, ``BENCH_NO_COMPARE=1`` (pas de rejeu CPU des hauteurs), ``BENCH_PROFILE`` (fichier cProfile
-de l'opération GPU chaude ; ``<fichier>.cold`` : la première), ``BENCH_DUMP`` (G-code de l'opération GPU chaude, pour comparer avant / après)."""
+de l'opération GPU chaude ; ``<fichier>.cold`` : la première), ``BENCH_DUMP`` (G-code de l'opération GPU chaude, pour comparer avant / après),
+``BENCH_FP32=1`` (mêmes appels avec le noyau double puis le noyau float32 + double : identiques ? gain ;
+``BENCH_FP32_CUTTERS`` : autres fraises, ``flat,t11`` par défaut)."""
 
 import json
 import os
@@ -225,6 +227,51 @@ def _cutters_compare(calls, names):
     return res
 
 
+def _fp32_compare(calls, names):
+    """Mêmes appels (boule, puis les fraises ``names``) sur le GPU, noyau double (``CAM2027_GPU_FP32=0``) puis
+    noyau « float32 + double » : résultats identiques au bit près (mêmes NaN), temps des hauteurs (meilleur de 2)."""
+    import numpy as np
+
+    from cam2027.gpu import runner
+    from cam2027.project import rotary
+
+    res = {}
+    for name in ["ball"] + list(names):
+        times, outs = {}, {}
+        for fp32 in ("0", "ball,cyl,ballcone"):
+            os.environ["CAM2027_GPU_FP32"] = fp32
+            runner.reset()  # processus GPU relancé avec le réglage
+            best, out = None, None
+            for _rep in range(2):
+                t, out = 0.0, []
+                for c in calls:
+                    cutter = c["cutter"] if name == "ball" else rotary.cutter_from_spec(CUTTERS[name])
+                    spec = c["spec"] if name == "ball" else CUTTERS[name]
+                    rotary._heights(c["model"], c["jobs"][:2], cutter, c["reach"], spec, c["bodies"])  # chauffe
+                    t0 = time.perf_counter()
+                    out += rotary._heights(c["model"], c["jobs"], cutter, c["reach"], spec, c["bodies"])
+                    t += time.perf_counter() - t0
+                best = t if best is None else min(best, t)
+            times[fp32[0]], outs[fp32[0]] = best, out
+            status = runner.status()
+        os.environ.pop("CAM2027_GPU_FP32", None)
+        runner.reset()
+        diff, nan_diff, same, pts = 0.0, 0, True, 0
+        for a, b in zip(outs["0"], outs["b"]):
+            a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+            pts += len(a)
+            nan_diff += int((np.isnan(a) != np.isnan(b)).sum())
+            ok = np.isfinite(a) & np.isfinite(b)
+            same = same and bool(np.array_equal(a[ok], b[ok]))
+            if ok.any():
+                diff = max(diff, float(np.abs(a[ok] - b[ok]).max()))
+        res[name] = dict(points=pts, gpu=status, identical=same and not nan_diff, max_diff_mm=diff, nan_diff=nan_diff,
+                         f64_s=round(times["0"], 3), mixed_s=round(times["b"], 3),
+                         gain=round(times["0"] / max(times["b"], 1e-9), 2))
+        print("  fp32 %s %s" % (name, res[name]), flush=True)
+    return res
+
+
 def run_case(tmp, name, src, kind, fraction, radius, length):
     from cam2027.gpu import runner
     from cam2027.project import rotary
@@ -269,6 +316,9 @@ def run_case(tmp, name, src, kind, fraction, radius, length):
     cutters = [c for c in os.environ.get("BENCH_CUTTERS", "").split(",") if c]
     if cutters:
         out["cutters"] = _cutters_compare(rec.calls, cutters)
+    if os.environ.get("BENCH_FP32") == "1":  # noyau float32 + double contre noyau double (mêmes appels)
+        out["fp32"] = _fp32_compare(rec.calls, [c for c in os.environ.get("BENCH_FP32_CUTTERS", "flat,t11").split(",")
+                                                 if c])
     if full:
         os.environ["CAM2027_GPU"] = "0"
         with Recorder() as rc:
