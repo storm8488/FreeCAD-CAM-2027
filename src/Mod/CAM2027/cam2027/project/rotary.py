@@ -785,18 +785,23 @@ def _above_floor(X, yr, zr, f, keep, tri_zmax, xs, R, rise=None):
 STEEP_SLOPE = 2.0
 
 
-def _stairs(run):
+def _stairs(run, straight=None):
     """Points d'une passe ``[(x, y, z)]`` avec une marche entre deux voisins très écartés en hauteur.
 
     Au bord d'une paroi (poche, épaulement), un point est sur l'arête (fraise posée sur le bord) et le suivant au
     pied de la paroi : la droite qui les relie entre dans l'arête. La marche reste à la plus haute des deux
     hauteurs jusqu'au-dessus de l'autre point, puis descend (ou monte) seule : entre deux points voisins, la
     surface ne dépasse pas la plus haute des deux de plus que la flèche d'une boule sur l'écart (< 0,003 mm à
-    0,25 mm)."""
+    0,25 mm).
+
+    ``straight`` (un booléen par point) : vrai si la droite qui arrive à ce point a été vérifiée par ``_refine``
+    (hauteurs exactes entre ses deux bouts sur la droite, ``detail``) : elle est gardée, sans marche."""
     out = run[:1]
-    for b in run[1:]:
+    for k, b in enumerate(run[1:], 1):
         a = out[-1]
-        if abs(b[2] - a[2]) > STEEP_SLOPE * math.hypot(b[0] - a[0], b[1] - a[1]) > 0.0:
+        if straight is not None and straight[k]:
+            pass
+        elif abs(b[2] - a[2]) > STEEP_SLOPE * math.hypot(b[0] - a[0], b[1] - a[1]) > 0.0:
             out.append((b[0], b[1], a[2]) if a[2] > b[2] else (a[0], a[1], b[2]))
         out.append(b)
     return out
@@ -850,6 +855,12 @@ def _heights(model, jobs, cutter, reach, spec, bodies=None):
 REFINE_TOL = 0.005
 #: subdivisions successives au plus (un pas d'échantillon de 0,5 mm descend à 0,03 mm)
 REFINE_LEVELS = 4
+#: finition 4 axes : matière tolérée au-dessus de la pièce entre deux points calculés d'une passe (mm) ; au-delà le
+#: point du milieu est inséré aussi (creux étroit, pied d'une paroi : détail que la droite ne suivait pas)
+DETAIL_TOL = 0.01
+#: finition 4 axes : niveaux de subdivision où un segment raide (``STEEP_SLOPE``) est toujours coupé en deux avant
+#: d'être gardé en droite (une droite raide n'est acceptée qu'avec ses deux bouts, son milieu et ses quarts exacts)
+STEEP_SPLIT = 1
 
 
 def _path_mid(za, zb, dx):
@@ -892,14 +903,25 @@ def _heights_pre(model, jobs, cutter, reach, spec, bodies, depth=None):
     return hs, ([d[1] for d in dense], hd, depth)
 
 
-def _refine(model, jobs, hs, cutter, reach, spec, bodies, tol=REFINE_TOL, levels=REFINE_LEVELS, pre=None):
+def _refine(model, jobs, hs, cutter, reach, spec, bodies, tol=REFINE_TOL, levels=REFINE_LEVELS, pre=None,
+            detail=None):
     """Passes ``jobs`` (``(theta, xs[, dy])``) de hauteurs ``hs`` subdivisées là où le parcours entre deux points
     calculés passerait sous la pièce : hauteur exacte au milieu de chaque segment (deux points connus), insérée si
     elle dépasse le parcours de plus de ``tol`` ; recommencé sur les deux moitiés, ``levels`` fois au plus.
     ``pre`` (``_heights_pre``) : milieux des premiers niveaux déjà calculés, relus au lieu d'être recalculés.
-    Retourne ``[(xs, hauteurs)]`` (X croissants)."""
+    Retourne ``[(xs, hauteurs)]`` (X croissants).
+
+    ``detail`` (mm, finition) : le parcours suit aussi la pièce par le dessus. Le milieu est inséré quand il est
+    plus de ``detail`` sous la droite qui relie les deux bouts (creux entre deux points), ou plus de ``tol``
+    au-dessus ; les quarts du segment sont contrôlés de même quand ``pre`` les donne (sans calcul de plus). Un
+    segment raide (``STEEP_SLOPE``) est comparé à sa droite, plus à sa marche : coupé d'office aux ``STEEP_SPLIT``
+    premiers niveaux, puis gardé en droite si son milieu est dessus (paroi inclinée suivie au lieu de marches de la
+    largeur de l'échantillon). Retourne alors ``[(xs, hauteurs, droites)]`` : ``droites[i]`` vrai si la droite qui
+    arrive au point ``i`` a été vérifiée (``_stairs`` n'y met pas de marche) ; un segment raide jamais vérifié
+    (dernier niveau) garde sa marche, large d'un seizième d'échantillon au plus."""
     np = _np()
     out = [(np.asarray(j[1], dtype=float), np.asarray(h, dtype=float)) for j, h in zip(jobs, hs)]
+    ok = [np.zeros(len(xs), dtype=bool) for xs, _h in out] if detail is not None else None
     todo = [None] * len(out)  # None : tous les segments ; sinon indices des segments à vérifier
     for _level in range(levels):
         asks, where = [], []
@@ -919,21 +941,52 @@ def _refine(model, jobs, hs, cutter, reach, spec, bodies, tol=REFINE_TOL, levels
         if mids is None:
             progress.phase("Refining the passes")
             mids = _heights(model, asks, cutter, reach, spec, bodies)
+        quarters = detail is not None and pre is not None and _level + 1 < pre[2]
         todo = [np.zeros(0, dtype=int)] * len(out)
         for (k, seg), (_t, xm, *_r), hm in zip(where, asks, mids):
             xs, h = out[k]
             hm = np.asarray(hm, dtype=float)
             dx = xs[seg + 1] - xs[seg]
-            bad = np.isfinite(hm) & (hm > _path_mid(h[seg], h[seg + 1], dx) + tol)
+            if detail is None:
+                bad = np.isfinite(hm) & (hm > _path_mid(h[seg], h[seg + 1], dx) + tol)
+            else:
+                za, dz = h[seg], h[seg + 1] - h[seg]
+                known = np.isfinite(hm)
+                with np.errstate(invalid="ignore"):
+                    off = hm - (za + dz / 2.0)
+                    bad = known & ((off > tol) | (off < -detail))
+                    if quarters:  # quarts du segment : milieux du niveau suivant, déjà calculés avec la ligne
+                        for w, xq in ((0.25, (xs[seg] + xm) / 2.0), (0.75, (xm + xs[seg + 1]) / 2.0)):
+                            hq = _pre_at(pre, k, xq)
+                            if hq is not None:
+                                off = hq - (za + dz * w)
+                                bad |= known & np.isfinite(hq) & ((off > tol) | (off < -detail))
+                    if _level < STEEP_SPLIT:
+                        bad |= known & (np.abs(dz) > STEEP_SLOPE * dx)
+                ok[k][seg[known & ~bad] + 1] = True
             if not bad.any():
                 continue
             ins = seg[bad] + 1  # inséré avant le point suivant du segment
             xs2, h2 = np.insert(xs, ins, xm[bad]), np.insert(h, ins, hm[bad])
+            if ok is not None:
+                ok[k] = np.insert(ok[k], ins, False)
             # segments à revoir : les deux moitiés de chaque segment coupé (indices dans le nouveau tableau)
             new_pos = ins + np.arange(len(ins))
             todo[k] = np.unique(np.r_[new_pos - 1, new_pos])
             out[k] = (xs2, h2)
+    if ok is not None:
+        return [(xs, h, o) for (xs, h), o in zip(out, ok)]
     return out
+
+
+def _pre_at(pre, k, x):
+    """Hauteurs de la ligne ``k`` aux ``x`` lues dans le pré-calcul ``pre`` ; None si un X n'y est pas exactement."""
+    np = _np()
+    dxs, dhs, _depth = pre
+    i = np.searchsorted(dxs[k], x)
+    if len(x) and (i.max() >= len(dxs[k]) or not np.array_equal(dxs[k][i], x)):
+        return None
+    return dhs[k][i]
 
 
 def _pre_mids(pre, level, where, asks):
@@ -959,7 +1012,7 @@ AIR_WARNING = ("Zones not machined (no part under the tool, the stock stays ther
 
 def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, step_down=0.0, leave=0.0,
                  x_range=None, spiral=False, spec=None, bodies=None, finish=True, start=None, refine=False,
-                 stock_x=None, flute=None):
+                 stock_x=None, flute=None, detail=None):
     """Lignes le long de l'axe (aller-retour), une par angle, en repère déroulé ; niveaux d'ébauche depuis le
     brut si ``step_down`` > 0 (pointe jamais sous ``max(modèle, niveau)``) ; ``leave`` : surépaisseur des niveaux
     d'ébauche, et de la finition seulement sans ébauche (``step_down`` = 0 : finition laissant une surépaisseur).
@@ -979,7 +1032,9 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
     finition part de là (liaisons au-dessus de cette matière, engagement mesuré depuis elle). Lignes : ``info``
     reçoit la grille des hauteurs (``grid`` : angles, X, profondeurs déroulées), le dernier niveau d'ébauche
     (``last_floor``) et ce que le bord de la fraise laisse entre deux lignes (``across``, infini si les lignes ne se
-    recouvrent pas). ``refine`` : lignes subdivisées là où le parcours passerait sous la pièce (``_refine``).
+    recouvrent pas). ``refine`` : lignes subdivisées là où le parcours passerait sous la pièce (``_refine``) ;
+    ``detail`` (mm, avec ``refine``) : aussi là où il resterait plus de ``detail`` au-dessus d'elle, parois raides
+    suivies en droites vérifiées au lieu de marches (finition).
 
     ``stock_x`` (X min, X max du brut, 4 axes) : au-delà des bouts des lignes, le brut n'est pas usiné ; la fraise qui
     s'y avance de son rayon (bout de ligne) passe d'une ligne à l'autre et y redescend au-dessus de la surface du
@@ -994,6 +1049,7 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
     x0, x1 = x_range or (model.x_min, model.x_max)
     near_end = _end_guard(x0, x1, tool_radius, stock_x)
     reach = tool_radius + 0.5
+    row_ok = None  # droites vérifiées de chaque ligne (``_refine`` avec ``detail``), dans l'ordre de parcours
     progress.phase("Radial passes")
     if spiral:
         # point i : u = i / n_a tours, angle 2 pi u, X = x0 + pas (u - 1) borné à [x0, x1]
@@ -1018,7 +1074,10 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
         rows = []
         if refine:
             all_z, pre = _heights_pre(model, [(t, xs) for t in thetas], cutter, reach, spec, bodies)
-            lines = _refine(model, [(t, xs) for t in thetas], all_z, cutter, reach, spec, bodies, pre=pre)
+            lines = _refine(model, [(t, xs) for t in thetas], all_z, cutter, reach, spec, bodies, pre=pre,
+                            detail=detail)
+            if detail is not None:
+                row_ok = []
         else:
             all_z = _heights(model, [(t, xs) for t in thetas], cutter, reach, spec, bodies)
             lines = [(xs, h) for h in all_z]
@@ -1026,6 +1085,8 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
             xk, z = lines[k][0], np.asarray(lines[k][1], dtype=float) - stock_radius
             order = slice(None) if k % 2 == 0 else slice(None, None, -1)
             rows.append((xk[order], np.full(len(xk), t * stock_radius), z[order]))
+            if row_ok is not None:
+                row_ok.append(lines[k][2] if k % 2 == 0 else _reversed_ok(lines[k][2]))
         info = {"lines": n_a, "samples": n_x, "grid": (thetas, xs, np.array(all_z, dtype=float) - stock_radius)}
         row_dy = 2.0 * math.pi * stock_radius / n_a  # écart des lignes voisines au rayon du brut
         rise = _rise_table(cutter)
@@ -1077,6 +1138,9 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
         # un niveau sur deux à l'envers (lignes de la dernière à la première, chacune retournée ; hélice retournée) :
         # le niveau suivant repart d'où le précédent s'arrête, A ne revient pas en arrière d'un tour
         seq = rows if level % 2 == 0 else [(xr[::-1], yr[::-1], g[::-1]) for xr, yr, g in reversed(rows)]
+        seq_ok = None
+        if row_ok is not None:
+            seq_ok = row_ok if level % 2 == 0 else [_reversed_ok(o) for o in reversed(row_ok)]
         for r, (xr, yr, base) in enumerate(seq):
             grid = base + level_leave
             zz = grid if floor is None else np.where(np.isfinite(grid), np.maximum(grid, floor), floor)
@@ -1138,7 +1202,8 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
                         down = max(za + above, top, 0.0 if near_end(xa) else -float("inf")) + 1.0
                         moves.append(("rapid", xa, ya, min(safe_z, down)))
                         moves.append(("plunge", xa, ya, za))
-                    moves.extend(("cut", xv, yv, zv) for xv, yv, zv in _stairs(run)[1:])
+                    straight = None if seq_ok is None else seq_ok[r][start:start + len(run)].tolist()
+                    moves.extend(("cut", xv, yv, zv) for xv, yv, zv in _stairs(run, straight)[1:])
                     if given is not None and floor is None:  # depuis le brut donné : sa matière au-dessus du point
                         pr = np.array(run)
                         engaged = max(engaged, float(np.max(given.at(pr[:, 1] / stock_radius, pr[:, 0]) - pr[:, 2])))
@@ -1167,6 +1232,12 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
             info["grid"] = (thetas, gxs, np.where(np.isfinite(gz) & (gz < glim), glim, gz))
     check_tip_above_axis(moves, stock_radius)
     return moves, info
+
+
+def _reversed_ok(ok):
+    """Droites vérifiées (``_refine``) d'une ligne parcourue à l'envers : ``ok[i]`` = droite qui arrive au point i."""
+    np = _np()
+    return np.r_[False, ok[:0:-1]] if len(ok) else ok
 
 
 def _end_guard(x0, x1, tool_radius, stock_x):
@@ -1295,7 +1366,8 @@ def finish_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
     (``dy`` : décalage Y machine, ``gcode_lines``). ``info`` : celui de la passe radiale, plus ``rest_segments``,
     ``rest_points``, ``rest_depth`` (profondeur la plus grande de la reprise sous la passe radiale), ``tilt_offset``."""
     moves, info = rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, safe_z, x_range=x_range,
-                               spec=spec, bodies=bodies, start=start, refine=True, stock_x=stock_x, flute=flute)
+                               spec=spec, bodies=bodies, start=start, refine=True, stock_x=stock_x, flute=flute,
+                               detail=DETAIL_TOL)
     grid = info.pop("grid")
     if tilt:
         xg = grid[1]
@@ -1309,16 +1381,22 @@ def finish_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
                 rinfo["flute_limit"] = flutelimit.merge(info.get("flute_limit"), rinfo["flute_limit"])
         info.update(rinfo)
         check_tip_above_axis(moves, stock_radius)
-    return _plunge_steps(moves), info
+    return _plunge_steps(moves, steep=True), info
 
 
-def _plunge_steps(moves, include_rises=False):
-    """Use plunge feed for descending stairs, or both axial directions for rotary3d."""
+def _plunge_steps(moves, include_rises=False, steep=False):
+    """Use plunge feed for descending stairs, or both axial directions for rotary3d.
+
+    ``steep``: also for a cut that goes down a slope steeper than ``STEEP_SLOPE`` (verified straight line along a
+    steep wall, ``_refine`` with ``detail``): it replaces a stair whose descent was made at the plunge feed."""
     out, prev = [], None
     for m in moves:
         if (m[0] == "cut" and prev is not None and prev[0] != "rapid"
                 and (m[3] < prev[3] - 1e-9 or (include_rises and m[3] > prev[3] + 1e-9))
                 and abs(m[1] - prev[1]) < 1e-12 and abs(m[2] - prev[2]) < 1e-12 and m[4:] == prev[4:]):
+            m = ("plunge",) + tuple(m[1:])
+        elif (steep and m[0] == "cut" and prev is not None and prev[0] != "rapid" and m[4:] == prev[4:]
+                and prev[3] - m[3] > STEEP_SLOPE * math.hypot(m[1] - prev[1], m[2] - prev[2])):
             m = ("plunge",) + tuple(m[1:])
         out.append(m)
         prev = m
@@ -2674,9 +2752,9 @@ def check_bodies_clear_stock(moves, bodies, stock_radius, start, stickout=None):
         _refuse_body(*worst, stickout)
 
 
-#: révision du calcul 4 axes dans l'empreinte : un parcours d'une version d'avant (avances des marches rotary3d) est
-#: « à recalculer », l'export le refuse
-GEN4 = 4
+#: révision du calcul 4 axes dans l'empreinte : un parcours d'une version d'avant (finition 4 axes en marches sur les
+#: parois raides, creux entre deux points non suivis) est « à recalculer », l'export le refuse
+GEN4 = 5
 
 
 _MODEL_FP_MEMO = {}
