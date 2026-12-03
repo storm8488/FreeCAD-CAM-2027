@@ -1214,7 +1214,8 @@ def material_report_text(rep):
         lines.append(tr("Approximation: {op}: {note}", op=label, note=tr_msg(note)))
     col = rep.get("collisions")
     if col:
-        words = {"ok": tr("OK"), "collision": tr("COLLISION"), "not_checked": tr("NOT CHECKED")}
+        words = {"ok": tr("OK"), "collision": tr("COLLISION"), "not_checked": tr("NOT CHECKED"),
+                 "warning": tr("WARNING")}
         for key, label in (("flute_length", tr("Flute length (shank rubbing)")), ("holder", tr("Tool holder")),
                            ("clamps", tr("Clamps")), ("rapids", tr("Rapid moves"))):
             lines.append("%s : %s" % (label, words[col[key]]))
@@ -1225,13 +1226,16 @@ def material_report_text(rep):
         kinds = {"flute_length": tr("material above the flute length"), "holder": tr("tool holder in the material"),
                  "clamp": tr("clamp"), "rapid": tr("rapid into the material"),
                  "undrilled": tr("thread milling in a hole that is not drilled (drill it first)")}
+        from ..project.sim_rotary import is_warning
+
         for e in col["events"]:
             x, y, z = e[3] if e[3] else (0.0, 0.0, 0.0)
             what = kinds[e[0]] + (" %s (%s)" % (e[5], e[6]) if e[0] == "clamp" else "")
             if e[0] in ("flute_length", "holder") and e[4] > 0:
                 what += " (%.2f mm)" % e[4]
-            lines.append(tr("COLLISION: {what} - {op}, command {n}, tip at X {x} Y {y} Z {z}",
-                            what=what, op=e[1], n=e[2], x="%.2f" % x, y="%.2f" % y, z="%.2f" % z))
+            at = dict(what=what, op=e[1], n=e[2], x="%.2f" % x, y="%.2f" % y, z="%.2f" % z)
+            lines.append(tr("WARNING: {what} - {op}, command {n}, tip at X {x} Y {y} Z {z}", **at) if is_warning(e)
+                         else tr("COLLISION: {what} - {op}, command {n}, tip at X {x} Y {y} Z {z}", **at))
     from . import twosided as tsgui
 
     lines += tsgui.report_lines(rep)

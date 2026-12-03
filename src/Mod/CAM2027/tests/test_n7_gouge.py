@@ -59,6 +59,20 @@ class TestBodiesAlongThePath(unittest.TestCase):
         self.assertIn("warning", levels)
         self.assertNotIn("error", levels)
 
+    def test_holder_in_the_stock_after_the_first_descent_is_a_collision(self):
+        # Short stickout (5 mm): the first descent is clear, the 7 mm plunge later puts the holder (R14 from 5 mm
+        # above the tip) 2 mm into the stock: a real collision, refused (error), not a warning.
+        proj, _source = project()
+        self.addCleanup(proj.close)
+        op = operation(proj, "rotary4_finish")
+        _program(proj, op, ["G0 X6 Y0 A0", "G1 Z9.8 F120", "G1 A90", "G0 Z60", "G0 X-6 A180", "G1 Z3", "G1 A200"],
+                 flute=4., stickout=5.)
+        col = _check(proj)["collisions"]
+        holder = [e for e in col["events"] if e[0] == "holder"]
+        self.assertEqual(col["holder"], "collision", col)
+        self.assertAlmostEqual(holder[0][3][0], -6., places=3)
+        self.assertIn("error", [level for level, _m in proj.collision_issues()])
+
     def test_stock_removed_earlier_in_the_operation_is_not_a_collision(self):
         # Flat 6 mm, 4 mm of flutes, levels 2 mm apart over a band wider than the shank: each level is plunged
         # into stock that the level above already removed; checked against the stock left at that move, not the

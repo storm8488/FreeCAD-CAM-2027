@@ -1567,6 +1567,11 @@ def _body_in_stock(np, stock, surface, x, dy, bottom, radius, phi, centers=False
     return float(depth.max())
 
 
+def is_warning(event):
+    """Shank rubbing found along the path (not on the first descent): a warning, not a collision (N7 Q4)."""
+    return event[0] == "flute_length" and len(event) > 5 and event[5] == "path"
+
+
 def body_parts(asm, tool, holder):
     """Parts of the assembly above the flutes, ``[(height above the tip, radius, kind)]``: the shank above the
     flute length (``flute_length``) and the holder (``holder``), as in ``first_approach_collisions``."""
@@ -1589,7 +1594,9 @@ def _range_max(values, i0, i1):
 def sweep_with_bodies(stock, label, states, numbers, profile, tolerance, parts, center, skip=(), on_done=None):
     """Sweep one operation (``RadialStock.sweep_states``) and check the parts above the flutes (``body_parts``)
     against the stock left at each move of the WHOLE path, not only the first descent. Returns the events
-    ``(kind, label, command, tip point, depth)``, the first one of each kind (none for the kinds in ``skip``).
+    ``(kind, label, command, tip point, depth, "path")``, the first one of each kind (none for the kinds in
+    ``skip``): shank rubbing (``flute_length``) is a warning, the holder in the material a collision (user
+    decision N7 Q4: refuse only on a real collision).
 
     Proof first: a move whose parts stay above the highest remaining stock (before the operation, all angles,
     over the X span of the move widened by the part radius) cannot touch it. The others are checked exactly
@@ -1666,7 +1673,8 @@ def sweep_with_bodies(stock, label, states, numbers, profile, tolerance, parts, 
             for kind, d in sorted(hit.items()):
                 found.add(kind)
                 x, dy, h, _phi = B[k]
-                events.append((kind, label, numbers[k] if numbers else k, (float(x), cy + dy, cz + h), float(d)))
+                events.append((kind, label, numbers[k] if numbers else k, (float(x), cy + dy, cz + h), float(d),
+                               "path"))
     sweep_to(n)
     return events
 
@@ -1737,9 +1745,13 @@ def material_check(project, resolution=None, tolerance=0.02):
     not_run = [label for label, _r in skipped]
 
     def body_status(kind, unchecked=()):
-        """Shank / holder against the stock left, checked along every simulated path (``sweep_with_bodies``)."""
-        if any(e[0] == kind for e in entry_events):
+        """Shank / holder against the stock left, checked along every simulated path (``sweep_with_bodies``):
+        shank rubbing found after the first descent is a warning, anything else a collision."""
+        found = [e for e in entry_events if e[0] == kind]
+        if any(not is_warning(e) for e in found):
             return "collision"
+        if found:
+            return "warning"
         return "ok" if checked and not not_run and not unchecked else "not_checked"
 
     report["collisions"] = {
