@@ -2243,7 +2243,7 @@ def _generate(project, op):
         if hit is None:
             moves, info = rotary_moves(model, radius, cutter_from_spec(spec), tool_r, step, p["sample"], safe,
                                        step_down=p["step_down"], leave=p["leave"], spiral=bool(p.get("spiral")),
-                                       spec=spec, flute=flute)
+                                       spec=spec, flute=flute, refine=True)
             info.update(computed_stepover=step, scallop_radius=r_max, stepover_mode=p["stepover_mode"],
                         scallop_height=p.get("scallop_height", 0.01))
             del model
@@ -2669,9 +2669,9 @@ def check_bodies_clear_stock(moves, bodies, stock_radius, start, stickout=None):
         _refuse_body(*worst, stickout)
 
 
-#: révision du calcul 4 axes dans l'empreinte : un parcours d'une version d'avant (liaisons des bouts de ligne) est
+#: révision du calcul 4 axes dans l'empreinte : un parcours d'une version d'avant (raffinement rotary3d) est
 #: « à recalculer », l'export le refuse
-GEN4 = 2
+GEN4 = 3
 
 
 _MODEL_FP_MEMO = {}
