@@ -479,6 +479,55 @@ def limit_rotary_sections(sections, machine):
     return [(name, limit_rotary_feed(gcode, machine.rotary)) for name, gcode in sections]
 
 
+def drop_null_moves(sections):
+    """Night 7: feed moves (G1) that go nowhere (same X, Y, Z, A as the known position: 1884 in a waterline
+    finishing of the figurine) are dropped; every other line is unchanged. In G94 an F written on a dropped line is
+    carried to the next feed move without one (the feed is modal). Only plain lines (G1 and axis / F words) with an
+    absolute known position are dropped. Returns ``(sections, dropped)``."""
+    out, dropped = [], 0
+    for name, gcode in sections:
+        lines = gcode.splitlines(True)
+        keep = []
+        pos = dict.fromkeys("XYZA")
+        inverse, relative, motion, carry = False, False, None, None
+        for raw in lines:
+            code = _COMMENT.sub("", raw).split(";")[0]
+            words = [(k.upper(), float(v)) for k, v in _WORD.findall(code)]
+            values = dict(words)
+            gs = [v for k, v in words if k == "G"]
+            for g in gs:
+                if g in (0, 1, 2, 3):
+                    motion = g
+                elif g in (93, 94):
+                    inverse = g == 93
+                elif g in (90, 91):
+                    relative = g == 91
+            unknown = any(g == int(g) and str(int(g)) in _NOT_POSITION_G for g in gs)
+            axes = [k for k in "XYZA" if k in values]
+            plain = all(k in "GXYZAF" for k, _v in words) and all(g == 1 for g in gs)
+            if (axes and motion == 1 and plain and not relative and not unknown
+                    and all(pos[k] is not None and abs(values[k] - pos[k]) < 1e-9 for k in axes)):
+                dropped += 1
+                if "F" in values and not inverse:
+                    carry = values["F"]
+                continue
+            if carry is not None and axes and motion in (1, 2, 3) and not inverse:
+                if "F" not in values:
+                    body = raw.rstrip("\r\n")
+                    raw = body + " F%s" % _fmt_feed(carry) + raw[len(body):]
+                carry = None
+            elif "F" in values:
+                carry = None
+            if unknown or relative:
+                pos = dict.fromkeys("XYZA")
+            else:
+                for k in axes:
+                    pos[k] = values[k]
+            keep.append(raw)
+        out.append((name, "".join(keep)))
+    return out, dropped
+
+
 def _plunge_feeds(job):
     """Tool number -> plunge feed (mm/min) of the job's tool controllers."""
     out = {}

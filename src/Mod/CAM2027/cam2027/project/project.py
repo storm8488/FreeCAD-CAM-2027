@@ -1750,6 +1750,7 @@ class Project(object):
         sections = exportmod.postprocess(job, post_processor, post_args)
         sections = exportmod.limit_rotary_sections(sections, self.machine)
         sections, capped = exportmod.limit_g93_plunges(sections, self.machine)
+        sections, _null = exportmod.drop_null_moves(sections)  # night 7: zero-length feed moves
         sections, feed_issues = exportmod.adjust_spindle_and_plunges(sections, self.machine, job)
         sections = exportmod.shorten_sections(sections, self.machine, job)
         text = "\n".join(g for _n, g in sections)
@@ -1814,6 +1815,7 @@ class Project(object):
         sections = exportmod.postprocess(self.job, post_processor, post_args)
         sections = exportmod.limit_rotary_sections(sections, self.machine)
         sections, capped = exportmod.limit_g93_plunges(sections, self.machine)
+        sections, _null = exportmod.drop_null_moves(sections)  # night 7: zero-length feed moves
         sections, feed_issues = exportmod.adjust_spindle_and_plunges(sections, self.machine, self.job)
         sections = exportmod.shorten_sections(sections, self.machine, self.job)
         text = "\n".join(g for _n, g in sections)
