@@ -11,6 +11,11 @@ Titre de la fenêtre « Fraiz 0.3.0 » (plus « alpha » dans le titre ; le rep�
   collision du porte-outil (« augmenter la sortie d'outil d'au moins {d} mm »). Test `test_n7_collision_advice`.
 - **Œil du navigateur sur les aperçus 4 axes** : il cache et montre vraiment le parcours 4 axes (objet
   « (aperçu) ») et lit la visibilité réelle, pas une icône périmée. Test `test_n7_oeil`.
+- **Export en .gcode** : le fichier proposé finit par `.gcode` au lieu de `.nc` (même G-code) ; `.nc` et `.ngc`
+  restent proposés et un chemin déjà choisi dans un projet est gardé. Test `test_n7_exppath`.
+- **Finition 4 axes : hauteur de crête par défaut 0,001 mm** au lieu de 0,01 mm (grain d'Aspire sur un relief fin,
+  environ 3 fois plus de lignes et de durée d'usinage) ; les opérations existantes gardent leur réglage, la finition
+  3D rotative reste à 0,01 mm. Test `test_n6_scallop`.
 - **Carte graphique automatique** (OpenCL) pour les calculs lourds, avec repli sur le processeur.
 - **Réouverture sans recalcul** : un projet 4 axes rouvert garde ses parcours enregistrés ; seules les opérations
   périmées sont recalculées, une seule fois. Test `test_n7_reopen`.
