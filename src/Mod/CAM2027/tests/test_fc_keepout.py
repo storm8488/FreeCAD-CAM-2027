@@ -196,18 +196,25 @@ class TestKeepoutToolShape(unittest.TestCase):
         prev = moves[0]
         for m in moves[1:]:
             lo, hi = min(m[1], prev[1]), max(m[1], prev[1])
-            gap = max(x0 - m_ - hi, lo - x1 - m_, 0.0)
-            if gap < radius:
+            if max(x0 - m_ - hi, lo - x1 - m_, 0.0) < radius:
                 near += 1
-                h = 20.0 + min(m[3], prev[3])
                 d0, d1 = (prev[4] if len(prev) > 4 else 0.0), (m[4] if len(m) > 4 else 0.0)
                 dy = min(abs(d0), abs(d1)) if d0 * d1 > 0 else 0.0
                 tilted += dy > 0
-                # dessous de la fraise (bord exact) à l'écart ``gap`` en X, point par point en Y
-                w = math.sqrt(max(radius * radius - gap * gap, 0.0)) * (1.0 - 1e-6)
-                low = min(math.hypot(dy + v, h + edge(math.hypot(gap, v)))
-                          for v in [w * (i / 16.0 - 1.0) for i in range(33)] + [max(-w, min(w, -dy))])
-                self.assertGreaterEqual(low, r + m_ - 0.1 - 1e-6, (prev, m))
+                # le long du segment (X et Z interpolés, 41 points) : à chaque point, écart en X au mandrin grossi
+                # et dessous de la fraise (bord exact) à cet écart, point par point en Y (descente raide en droite
+                # près du mandrin : sa pointe la plus basse n'est pas au bout le plus proche du mandrin)
+                for j in range(41):
+                    t = j / 40.0
+                    x = prev[1] + t * (m[1] - prev[1])
+                    gap = max(x0 - m_ - x, x - x1 - m_, 0.0)
+                    if gap >= radius:
+                        continue
+                    h = 20.0 + prev[3] + t * (m[3] - prev[3])
+                    w = math.sqrt(max(radius * radius - gap * gap, 0.0)) * (1.0 - 1e-6)
+                    low = min(math.hypot(dy + v, h + edge(math.hypot(gap, v)))
+                              for v in [w * (i / 16.0 - 1.0) for i in range(33)] + [max(-w, min(w, -dy))])
+                    self.assertGreaterEqual(low, r + m_ - 0.1 - 1e-6, (prev, m, t))
             prev = m
         self.assertGreater(near, 10)
 
