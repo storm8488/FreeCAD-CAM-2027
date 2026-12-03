@@ -1684,18 +1684,28 @@ class Project(object):
             self._save_registry(reg)
         self._renumber()
 
-    def compute(self, skip_failed=False):
+    def compute(self, skip_failed=False, only_stale=False):
         """Recalcule le document et retourne un résumé par opération. ``skip_failed`` (contrôle matière) : une
         opération enroulée / 4 axes dont le dernier calcul a échoué n'est pas recalculée (elle n'a aucun parcours
-        valide à contrôler, et son nouvel échec coûtait des minutes)."""
+        valide à contrôler, et son nouvel échec coûtait des minutes). ``only_stale`` (contrôle matière) : une
+        opération 4 axes à jour (même empreinte, parcours enregistré) n'est pas recalculée : rouverte, la mémoire
+        des calculs est vide et la figurine recalculait tout (4 588 s sur 4 764 s du contrôle, N7-REOPEN)."""
         with opsmod.computation():  # [S5] jamais lancé dans un rendu de main d'un autre calcul
-            return self._compute(skip_failed)
+            return self._compute(skip_failed, only_stale)
 
-    def _compute(self, skip_failed=False):
+    def _up_to_date4(self, op, rec):
+        """Opération 4 axes / finition 3D rotative dont le parcours enregistré est à jour : son empreinte (réglages,
+        outil, axe A, brut, pièce, ébauche) n'a pas changé depuis le calcul, ni FreeCAD ne la marque à recalculer."""
+        return bool(rec) and rec.get("kind") in (*_rotary().KINDS4, "rotary3d")             and self.operation_state(op) in ("computed", "warning", "inactive")
+
+    def _compute(self, skip_failed=False, only_stale=False):
         wrapped = self.wrapped_operations()
-        if skip_failed:
+        if skip_failed or only_stale:
             reg = self.registry
-            wrapped = [op for op in wrapped if not (reg.get(op.Name) or {}).get("failure_warning")]
+            if skip_failed:
+                wrapped = [op for op in wrapped if not (reg.get(op.Name) or {}).get("failure_warning")]
+            if only_stale:
+                wrapped = [op for op in wrapped if not self._up_to_date4(op, reg.get(op.Name))]
         with _rotary().batch_progress(self, wrapped) as batch:  # un temps restant pour tout le lot [C047]
             for op in wrapped:
                 batch.start(op)

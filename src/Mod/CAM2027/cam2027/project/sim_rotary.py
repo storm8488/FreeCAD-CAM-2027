@@ -1747,7 +1747,7 @@ def sweep_with_bodies(stock, label, states, numbers, profile, tolerance, parts, 
 
 
 def rotary_stock(project, resolution):
-    """Brut rond plein du job (carte de rayon), centre (cy, cz) de l'axe A et sens ; parcours recalculés."""
+    """Brut rond plein du job (carte de rayon), centre (cy, cz) de l'axe A et sens ; parcours périmés recalculés."""
     from .indexing import check_machine
     from . import wrap as wrapmod
 
@@ -1757,7 +1757,9 @@ def rotary_stock(project, resolution):
         raise UserError("material check on round stock: {error}", error=str(exc))
     radius = wrapmod.radius_of_stock(project.job)
     wrapmod.check_stock_axis(project.job, (cy, cz))
-    project.compute(skip_failed=True)  # une opération en échec n'a pas de parcours : ni recalculée ni contrôlée
+    # une opération en échec n'a pas de parcours : ni recalculée ni contrôlée ; une opération 4 axes à jour garde
+    # son parcours enregistré (projet rouvert : rien n'est recalculé sans raison)
+    project.compute(skip_failed=True, only_stale=True)
     bb = project.job.Stock.Shape.BoundBox
     return RadialStock(bb.XMin, bb.XMax, radius, resolution), (cy, cz), sign
 
