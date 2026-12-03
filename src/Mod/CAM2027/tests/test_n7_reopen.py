@@ -20,7 +20,7 @@ def _body(text):
 
 
 class TestReopenedMaterialCheck(unittest.TestCase):
-    def _reopened(self):
+    def _reopened(self, cleanup=True):
         """Ébauche + finition 4 axes calculées, enregistrées, fermées, rouvertes dans une « nouvelle session »
         (mémoire des calculs vidée) : ``(projet rouvert, noms, G-code d'avant)``."""
         from cam2027.project import rotary
@@ -35,7 +35,8 @@ class TestReopenedMaterialCheck(unittest.TestCase):
         proj.close()
         rotary._MEMO.clear()  # nouvelle session : rien en mémoire
         again = Project.open(path)
-        self.addCleanup(again.close)
+        if cleanup:
+            self.addCleanup(again.close)
         return again, names, text
 
     def _check_counting(self, proj):
@@ -76,6 +77,26 @@ class TestReopenedMaterialCheck(unittest.TestCase):
         _rep, done = self._check_counting(proj)
         self.assertEqual(sorted(done), sorted([rough, finish]))
         _rep, done = self._check_counting(proj)
+        self.assertEqual(done, [])
+
+    def test_older_generation_recomputed_once(self):
+        """Parcours enregistrés avec une révision de calcul 4 axes plus ancienne (``GEN4`` relevé) : recalculés une
+        fois au contrôle ; enregistré puis rouvert, le contrôle ne recalcule plus rien."""
+        from cam2027.project import rotary
+        from cam2027.project.project import Project
+
+        with mock.patch.object(rotary, "GEN4", rotary.GEN4 - 1):  # projet d'avant la révision actuelle
+            proj, names, _text = self._reopened(cleanup=False)
+            self.assertIn(proj.operation_state(proj.doc.getObject(names[1])), ("computed", "warning"))
+        _rep, done = self._check_counting(proj)
+        self.assertEqual(sorted(done), sorted(names))
+        path = os.path.join(tempfile.mkdtemp(prefix="cam2027-n7reopen-"), "again.FCStd")
+        proj.save(path)
+        proj.close()
+        rotary._MEMO.clear()
+        again = Project.open(path)
+        self.addCleanup(again.close)
+        _rep, done = self._check_counting(again)
         self.assertEqual(done, [])
 
     def test_changed_part_recomputes_its_operations(self):
