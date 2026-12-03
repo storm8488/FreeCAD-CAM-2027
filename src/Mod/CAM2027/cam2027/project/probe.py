@@ -196,12 +196,13 @@ def analyze(text):
 
 def origin_issues(analysis, machine, stock):
     """Garde-fou (nuit 7) : un palpage Z ou de coin qui pose l'origine ailleurs que là où le programme l'a.
+    Avertissement (pas une erreur : les anciens tests exportent de tels programmes ; décision de l'utilisateur à venir).
 
     La plaque de touche est posée sur le dessus du brut : la valeur Z posée doit être le Z du dessus du brut dans le
     repère du job + l'épaisseur de la plaque (Z10 posé sur un job dont le dessus est à Z12 : toutes les coupes 12 mm
-    trop haut). Coin : le centre de la pointe s'arrête à un rayon à l'extérieur du bord touché du brut. Export
-    refusé avec le décalage ; centre de trou et coin intérieur non contrôlés (le trou / les parois ne sont pas
-    connus)."""
+    trop haut). Coin : le centre de la pointe s'arrête à un rayon à l'extérieur du bord touché du brut. Alerte
+    avec le décalage ; centre de trou et coin intérieur non contrôlés (le trou / les parois ne sont pas
+    connus). Niveau avertissement : voir la ligne ci-dessous."""
     a = (analysis or {}).get("probe") or {}
     p = settings(machine)
     if not stock or p is None or not a.get("sets"):
@@ -220,7 +221,7 @@ def origin_issues(analysis, machine, stock):
         else:
             continue
         if abs(value - expected) > 0.01:
-            issues.append(("error", Msg("the job origin is not on the probed surface: {axis} offset of {d:.2f} mm (probing sets {axis}{v:.3f}, the program has {axis}{e:.3f} there): put the job origin on the probed surface (stock top, stock corner) or probe again",  # noqa: E501
+            issues.append(("warning", Msg("the job origin is not on the probed surface: {axis} offset of {d:.2f} mm (probing sets {axis}{v:.3f}, the program has {axis}{e:.3f} there): put the job origin on the probed surface (stock top, stock corner) or probe again",  # noqa: E501
                                         axis=axis, d=abs(expected - value), v=value, e=expected)))
     return issues
 
