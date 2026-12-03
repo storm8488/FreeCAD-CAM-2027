@@ -2424,5 +2424,7 @@
   "None found: every cut stays on its drawing (tolerance {t} mm)": "Aucune : chaque coupe reste sur son dessin (tolérance {t} mm)",
   "CUT OUTSIDE THE DRAWING: the tool cuts {d} mm into the panel outside its drawing (worst at X {x} Y {y}, {n} cells)": "COUPE HORS DU DESSIN : la fraise entre de {d} mm dans le panneau hors de son dessin (pire point X {x} Y {y}, {n} cellules)",
   "No cut outside the drawing: every cut stays on its drawing (tolerance {t} mm)": "Aucune coupe hors du dessin : chaque coupe reste sur son dessin (tolérance {t} mm)",
-  "material check: the tool cuts {d:.2f} mm into the panel outside its drawing (worst at X {x:.1f} Y {y:.1f})": "contrôle matière : la fraise entre de {d:.2f} mm dans le panneau hors de son dessin (pire point X {x:.1f} Y {y:.1f})"
+  "material check: the tool cuts {d:.2f} mm into the panel outside its drawing (worst at X {x:.1f} Y {y:.1f})": "contrôle matière : la fraise entre de {d:.2f} mm dans le panneau hors de son dessin (pire point X {x:.1f} Y {y:.1f})",
+  "spindle speed {s} rpm below the machine minimum: raised to {m:.0f} rpm": "vitesse de broche {s} tr/min sous le minimum de la machine : remontée à {m:.0f} tr/min",
+  "{n} vertical descent(s) written at the cutting feed: brought down to the tool's plunge feed": "{n} descente(s) verticale(s) écrite(s) à l'avance de coupe : ramenée(s) à l'avance de plongée de la fraise"
 }

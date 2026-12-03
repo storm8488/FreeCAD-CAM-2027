@@ -476,6 +476,102 @@ def limit_rotary_sections(sections, machine):
     return [(name, limit_rotary_feed(gcode, machine.rotary)) for name, gcode in sections]
 
 
+def _plunge_feeds(job):
+    """Tool number -> plunge feed (mm/min) of the job's tool controllers."""
+    out = {}
+    for tc in getattr(getattr(job, "Tools", None), "Group", []) or []:
+        try:
+            feed = float(tc.VertFeed.getValueAs("mm/min"))
+        except Exception:
+            continue
+        if feed > 0:
+            out[int(tc.ToolNumber)] = min(feed, out.get(int(tc.ToolNumber), feed))
+    return out
+
+
+_TOOL_CHANGE = re.compile(r"\bM0?6\s*T(\d+)|\bT(\d+)\s*M0?6\b", re.IGNORECASE)
+
+
+def adjust_spindle_and_plunges(sections, machine, job):
+    """Night 7 decisions D1 and D2, at export:
+
+    - a spindle speed below the machine minimum is raised to the minimum (never above the maximum);
+    - a pure Z descent (G1, G94, X / Y / A unchanged) faster than the tool's plunge feed goes out at the plunge feed
+      (FreeCAD 3D surface descends at the cutting feed); the cutting feed is written again on the next move.
+    Ramps, XY cuts and inverse-time (G93) moves are left as they are. Returns ``(sections, issues)``."""
+    lo, hi = machine.spindle_min_rpm, machine.spindle_max_rpm
+    raise_s = lo is not None and lo > 0 and (hi is None or lo <= hi)
+    plunges = _plunge_feeds(job)
+    raised, slowed = set(), 0
+    out = []
+    for name, gcode in sections:
+        lines = gcode.splitlines(True)
+        pos = dict.fromkeys("XYZA")
+        feed, inverse, relative, motion, tool, restore = None, False, False, None, None, None
+        for idx, raw in enumerate(lines):
+            m = _TOOL_CHANGE.search(raw)  # « ( M6 T1 ) » commented by the grbl post counts too
+            if m:
+                tool = int(m.group(1) or m.group(2))
+            code = _COMMENT.sub("", raw).split(";")[0]
+            words = [(k.upper(), float(v)) for k, v in _WORD.findall(code)]
+            values = dict(words)
+            line = raw
+            if raise_s and "S" in values and 0 < values["S"] < lo - 1e-9:
+                raised.add(values["S"])
+                line = _rewrite_code_words(line, {"S": "S%g" % lo})
+            gs = [v for k, v in words if k == "G"]
+            for g in gs:
+                if g in (0, 1, 2, 3):
+                    motion = g
+                elif g in (93, 94):
+                    inverse = g == 93
+                    feed = None
+                elif g in (90, 91):
+                    relative = g == 91
+            if any(g == int(g) and str(int(g)) in _NOT_POSITION_G for g in gs):
+                pos = dict.fromkeys("XYZA")
+                lines[idx] = line
+                continue
+            axes = [k for k in "XYZA" if k in values]
+            if axes and motion in (1, 2, 3) and restore is not None and not inverse:
+                if "F" not in values:  # cutting feed again after the plunge
+                    line = line.rstrip("\r\n") + " F%s\n" % _fmt_feed(restore)
+                    values["F"] = restore
+                restore = None
+            elif "F" in values or inverse:
+                restore = None
+            if "F" in values:
+                feed = values["F"]
+            if (axes and motion == 1 and not inverse and not relative and feed and tool in plunges
+                    and "Z" in values and pos["Z"] is not None and values["Z"] < pos["Z"] - 1e-9
+                    and all(pos[k] is not None and abs(values[k] - pos[k]) < 1e-9 for k in "XYA" if k in values)
+                    and feed > plunges[tool] + 1e-6):
+                restore = feed
+                plunge = plunges[tool]
+                if "F" in values:
+                    line = _rewrite_code_words(line, {"F": "F%s" % _fmt_feed(plunge)})
+                else:
+                    line = line.rstrip("\r\n") + " F%s\n" % _fmt_feed(plunge)
+                feed = plunge
+                slowed += 1
+            for k in axes:
+                pos[k] = None if relative else values[k]
+            lines[idx] = line
+        out.append((name, "".join(lines)))
+    issues = []
+    if raised:
+        issues.append(("warning", Msg("spindle speed {s} rpm below the machine minimum: raised to {m:.0f} rpm",
+                                      s=", ".join("%g" % s for s in sorted(raised)), m=lo)))
+    if slowed:
+        issues.append(("warning", Msg("{n} vertical descent(s) written at the cutting feed: brought down to the tool's plunge feed",
+                                      n=slowed)))
+    return out, issues
+
+
+def _fmt_feed(f):
+    return ("%.3f" % f).rstrip("0").rstrip(".")
+
+
 def limit_rotary_feed(gcode, rotary):
     """Retiming only: cap post-rounded G93 A speed and smooth signed block velocities.
 
