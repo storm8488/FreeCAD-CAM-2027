@@ -49,11 +49,15 @@ class TestBodiesAlongThePath(unittest.TestCase):
         rep = _check(proj)
         col = rep["collisions"]
         shank = [e for e in col["events"] if e[0] == "flute_length"]
-        self.assertEqual(col["flute_length"], "collision", col)
+        # user decision N7 Q4: shank rubbing is a warning (export not refused), only a real collision refuses
+        self.assertEqual(col["flute_length"], "warning", col)
         self.assertEqual(len(shank), 1, shank)
         self.assertAlmostEqual(shank[0][3][0], -6., places=3)  # at the deep plunge, not the first descent
         self.assertGreater(shank[0][4], 2.5)
         self.assertEqual(col["holder"], "ok")
+        levels = [level for level, _m in proj.collision_issues()]
+        self.assertIn("warning", levels)
+        self.assertNotIn("error", levels)
 
     def test_stock_removed_earlier_in_the_operation_is_not_a_collision(self):
         # Flat 6 mm, 4 mm of flutes, levels 2 mm apart over a band wider than the shank: each level is plunged
