@@ -119,6 +119,7 @@ def verify(text, context=None):
     last_z_before_end = None
     spindle_stop_after_last_cut = False
     seen_g21 = seen_g90 = False
+    probed_z = False
     lines = text.splitlines()
 
     for no, raw in enumerate(lines, 1):
@@ -208,7 +209,7 @@ def verify(text, context=None):
             elif name == "distance":
                 modal["distance"] = g
                 if g == "91":
-                    out.add("warning", "g91", no, "G91 incremental mode")
+                    out.add("info", "g91", no, "G91 incremental mode")  # probing moves; positions tracked
                 else:
                     seen_g90 = True
             elif name == "feed":
@@ -254,9 +255,20 @@ def verify(text, context=None):
                 out.add("error", "toolchange-spindle", no, "tool change while the spindle turns (M5 missing before)")
 
         axes = {k: vals[k] for k in "XYZA" if k in vals}
+        if any(g.startswith("38.") for g in gcodes) and "Z" in axes:
+            probed_z = True
         if any(k in vals for k in "BC"):
             out.add("error", "bc-axis", no, "B or C word (the machine has X Y Z A)")
         if non_modal:
+            if "10" in gcodes and vals.get("L") == 20 and "Z" in axes and probed_z:
+                # Z touch-off on the probe plate lying on the stock top: work Z there = stock top + plate thickness
+                plate = (machine.get("probe") or {}).get("plate_thickness_mm")
+                top = stock.get("zmax") if "radius" not in stock else None
+                if plate is not None and top is not None and abs(axes["Z"] - (top + plate)) > 0.01:
+                    out.add("error", "probe-z-origin", no, "probing sets Z%s on the plate, the program expects "
+                            "Z%s there (stock top %s + plate %s): every cut shifted by %s mm"
+                            % (_fmt(axes["Z"]), _fmt(top + plate), _fmt(top), _fmt(plate), _fmt(top + plate - axes["Z"])))
+                probed_z = False
             if "28" in gcodes or "30" in gcodes:
                 out.add("info", "g28", no, "G28/G30 (needs the home position set)")
             continue

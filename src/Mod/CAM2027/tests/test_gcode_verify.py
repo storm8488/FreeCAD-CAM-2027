@@ -105,5 +105,13 @@ class TestGcodeVerify(unittest.TestCase):
         self.assertNotIn("rapid-in-cylinder", codes(prog.format(z=27), ctx))
 
 
+    def test_probe_z_origin_matches_the_stock_top(self):
+        """Plate 10 mm on the stock top (Z 12 in the job): the touch-off must set Z22, not Z10."""
+        ctx = dict(CTX, machine=dict(MACHINE, probe={"plate_thickness_mm": 10.0}))
+        prog = "G21\nG90\nG91\nG38.2 Z-20 F100\nG10 L20 P1 Z{z}\nG0 Z2\nG90\n" + GOOD.split("G21\n", 1)[1]
+        self.assertIn("probe-z-origin", codes(prog.format(z="10.000"), ctx))
+        self.assertNotIn("probe-z-origin", codes(prog.format(z="22.000"), ctx))
+
+
 if __name__ == "__main__":
     unittest.main()
