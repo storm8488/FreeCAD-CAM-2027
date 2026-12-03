@@ -43,7 +43,9 @@ def float_helpers(kernel):
     src = "\n".join(line for line in src.split("\n") if not line.lstrip().startswith("#"))
     src = re.sub(r"\breal\b", "float", src)
     src = re.sub(r"\bOCL_TOL\b", "1e-7f", src)
-    src = re.sub(r"\b(%s)\(" % "|".join(_FUNCS), r"\1_f(", src)
+    # toutes les fonctions définies ici (dont celles ajoutées depuis au noyau double, ex. ``bull_h``) : suffixe _f
+    funcs = set(_FUNCS) | set(re.findall(r"\binline\s+\w+\s+(\w+)\s*\(", src))
+    src = re.sub(r"\b(%s)\(" % "|".join(sorted(funcs, key=len, reverse=True)), r"\1_f(", src)
     # constantes flottantes (1.0, 0.5, 1e-6, 1.5707963267948966) : float32 (sinon calcul promu en double)
     src = re.sub(r"(?<![\w.])(\d+\.\d*(?:[eE][-+]?\d+)?|\d+[eE][-+]?\d+)(?![\w.])", r"\1f", src)
     return src
@@ -270,7 +272,10 @@ void drop_mix(__global const real *tri, __global const real *txmin,
 def source(kernel):
     """Programme OpenCL complet : noyau double ``kernel`` (``drop.KERNEL``), ses fonctions en float32, noyau
     mixte ``drop_mix``."""
-    return kernel + float_helpers(kernel) + MIXED
+    src = kernel + float_helpers(kernel) + MIXED
+    # caractères hors ASCII (commentaires : φ, ², accents) : le pilote ou le cache de pyopencl peuvent écrire la
+    # source dans l'encodage de Windows (cp1252), qui n'a pas φ
+    return src.encode("ascii", "replace").decode("ascii")
 
 
 class Mixed(object):
