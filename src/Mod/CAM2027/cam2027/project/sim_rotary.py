@@ -1534,13 +1534,15 @@ def first_approach_collisions(project, stock, center, obj, asm, tool, holder, st
     return events
 
 
-def _body_in_stock(np, stock, surface, x, dy, bottom, radius, phi, centers=False):
+def _body_in_stock(np, stock, surface, x, dy, bottom, radius, phi, centers=False, holes=False):
     """Depth (mm, <= 0: clear) of the remaining stock inside a vertical tool body: cylinder of ``radius`` about the
     tool axis at ``x``, offset ``dy``, from ``bottom`` (distance above the A axis) upwards, the part turned by
     ``phi``. Each (X, angle) cell is solid from the axis to its remaining radius; same angle convention as the
     sweep (cell angle - phi, measured from the tool direction). ``centers``: a cell is taken at its centre X, as
     the sweep cuts it (a shank as wide as the cutter does not touch the wall the cutter left beside it);
-    otherwise at its X nearest to the tool axis (whole cell width, more cautious)."""
+    otherwise at its X nearest to the tool axis (whole cell width, more cautious). ``holes``: the material already
+    removed under the surface of each cell (``RadialStock.holes_a`` / ``holes_b``) is not counted (a ray that left
+    the cutter sideways keeps stock only beyond it: a shank there passes through emptied stock)."""
     dx = stock.xs - x
     half = 0. if centers else stock.res_x / 2.
     rows = np.flatnonzero(np.abs(dx) < radius + half)
@@ -1564,6 +1566,11 @@ def _body_in_stock(np, stock, surface, x, dy, bottom, radius, phi, centers=False
     start = np.maximum(np.maximum(lo, band_lo), 0.)
     end = np.minimum(r, band_hi)
     depth = np.where(start < end, end - start, -np.inf)
+    if holes and stock.holes_a is not None:  # emptied lengths of the ray inside the body taken off
+        shape = (-1,) + stock.r.shape
+        for ha, hb in zip(stock.holes_a.reshape(shape)[:, rows], stock.holes_b.reshape(shape)[:, rows]):
+            gone = np.minimum(end, hb) - np.maximum(start, ha)
+            depth = depth - np.where((ha < hb) & (gone > 0.), gone, 0.)
     return float(depth.max())
 
 
@@ -1652,7 +1659,7 @@ def sweep_with_bodies(stock, label, states, numbers, profile, tolerance, parts, 
             for above, radius, kind in parts:
                 if kind in found:
                     continue
-                d = _body_in_stock(np, stock, surface, x, dy, h + above, radius, phi, centers=True)
+                d = _body_in_stock(np, stock, surface, x, dy, h + above, radius, phi, centers=True, holes=True)
                 if d > max(out.get(kind, 0.), 0.02):
                     out[kind] = d
         return out

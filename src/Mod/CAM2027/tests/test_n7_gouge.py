@@ -73,6 +73,19 @@ class TestBodiesAlongThePath(unittest.TestCase):
         self.assertAlmostEqual(holder[0][3][0], -6., places=3)
         self.assertIn("error", [level for level, _m in proj.collision_issues()])
 
+    def test_shank_through_material_removed_under_the_surface_is_clear(self):
+        # User case (roughing end, X 149.4): a plunge leaves, on the rays a little to the side of the tool, the
+        # material removed under the surface (the ray leaves the cutter sideways before the stock surface). A deeper
+        # plunge at the same place puts the shank (7 mm of flutes) there: nothing left to rub. Before, the stock was
+        # taken as solid from the axis to its surface and the shank "rubbed" (false warning, 0.64 mm).
+        proj, _source = project()
+        self.addCleanup(proj.close)
+        op = operation(proj, "rotary4_rough")
+        _program(proj, op, ["G0 X-10 Y0 A0", "G1 Z3.5 F120", "G0 Z60", "G0 Z12", "G1 Z1"], flute=7., stickout=30.)
+        col = _check(proj)["collisions"]
+        self.assertEqual([e for e in col["events"] if e[0] == "flute_length"], [], col)
+        self.assertEqual(col["flute_length"], "ok")
+
     def test_stock_removed_earlier_in_the_operation_is_not_a_collision(self):
         # Flat 6 mm, 4 mm of flutes, levels 2 mm apart over a band wider than the shank: each level is plunged
         # into stock that the level above already removed; checked against the stock left at that move, not the
