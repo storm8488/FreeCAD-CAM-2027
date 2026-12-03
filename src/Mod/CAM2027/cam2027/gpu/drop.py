@@ -108,11 +108,16 @@ inline real bull_edge(real x, real R, real r1, real r2, real ax, real ay, real a
         return az - bull_h(d, r1, r2);
     }
     real m = dz / L;
-    {   /* rejet : contact à moins de R de l'axe, pointe sous z(contact) - h(d) */
+    {   /* rejet : contact en u (e = u - u0, côté montant de l'arête) à moins de R de l'axe, rayon q >= max(d, |e|) :
+           pointe <= F(e) = z(u0) + |m| e - h(max(d, |e|)), concave pour e >= 0, maximum en e* = r1 + r2 |m| / sqrt(1 + m²)
+           (h'(e) = |m|) ou en d ; croissante pour e <= 0 */
         real sR = sqrt(fmax(R * R - d * d, 0.0));
         real ua = fmax(u0 - sR, 0.0), ub = fmin(u0 + sR, L);
         if (ua > ub + 1e-5) return -INFINITY;
-        if (az + m * (m > 0.0 ? ub : ua) - bull_h(d, r1, r2) + 1e-6 <= lb) return -INFINITY;
+        real mm = fabs(m), elo = m > 0.0 ? ua - u0 : u0 - ub, ehi = m > 0.0 ? ub - u0 : u0 - ua;
+        real e = ehi;
+        if (ehi > 0.0) e = fmin(fmax(fmax(d, r1 + r2 * mm / sqrt(1.0 + mm * mm)), fmax(elo, 0.0)), ehi);
+        if (az + m * u0 + mm * e - bull_h(fmax(d, fabs(e)), r1, r2) + 1e-6 <= lb) return -INFINITY;
     }
     real ea = r2 * sqrt(L * L + dz * dz) / fabs(dz), eb = r2;
     real k = (r2 * L / dz) * (r2 * L / dz), rea = r1 * ea, eb2 = eb * eb;
