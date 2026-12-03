@@ -738,5 +738,48 @@ def _serve(site):
     return 0
 
 
+# -- noyau « float32 + double » (kernels32.py) : boule, plate, boule-cône et corps ; même résultat que le noyau
+# double au bit près, plus rapide. ``CAM2027_GPU_FP32=0`` : noyau double seul.
+
+def _kernels32():
+    try:
+        from . import kernels32
+    except ImportError:  # processus GPU (``python -I drop.py``) : module chargé depuis son fichier
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "cam2027_gpu_kernels32", os.path.join(os.path.dirname(os.path.abspath(__file__)), "kernels32.py"))
+        kernels32 = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(kernels32)
+    return kernels32
+
+
+def fp32_wanted():
+    return os.environ.get("CAM2027_GPU_FP32", "1") != "0"
+
+
+_engine_init, _engine_drop = Engine.__init__, Engine.drop
+
+
+def _init_mixed(self, device=None):
+    _engine_init(self, device)
+    self.mixed, self.mixed_error = None, None
+    if fp32_wanted():
+        try:
+            self.mixed = _kernels32().Mixed(self, KERNEL, self.kernel)
+            self.kernel = self.mixed
+        except Exception as e:  # noyau mixte non compilé : noyau double seul (même résultat)
+            self.mixed_error = "%s: %s" % (type(e).__name__, e)
+
+
+def _drop_mixed(self, jobs, kind, *args, **kwargs):
+    if getattr(self, "mixed", None) is not None:
+        self.mixed.kind = int(kind)
+    return _engine_drop(self, jobs, kind, *args, **kwargs)
+
+
+Engine.__init__, Engine.drop = _init_mixed, _drop_mixed
+
+
 if __name__ == "__main__":
     sys.exit(_serve(sys.argv[1] if len(sys.argv) > 1 else ""))
