@@ -235,6 +235,65 @@ def expand_drawing_base(doc, kind, base):
     return out
 
 
+def job_panel(job):
+    """Panneau (clone du job) d'un job « dessin 2D dans un panneau », ``None`` pour un autre job."""
+    for clone in job.Model.Group:
+        source = clone
+        for attr in ("Objects", "Base"):
+            inner = getattr(clone, attr, None)
+            if isinstance(inner, list) and len(inner) == 1:
+                inner = inner[0]
+            if inner is not None and hasattr(inner, "Name"):
+                source = inner
+                break
+        if source.Name == SHEET_NAME:
+            return clone
+    return None
+
+
+def cut_zone(zmap, base, reach):
+    """[C159] Colonnes de ``zmap`` qu'une opération sur un dessin peut couper : à ``reach`` mm ou moins des arêtes des
+    dessins de sa géométrie, ou dans leurs faces et contours fermés (poche, texture : l'intérieur ; le côté gardé d'un
+    contour n'est pas distingué). ``None`` si sa géométrie n'est pas un dessin plan (pièce, brut, rien)."""
+    import math
+
+    from . import sim
+
+    np = sim._np()
+    items = list(getattr(base, "Base", None) or [])
+    if not items:
+        return None
+    faces, pts = [], []
+    step = max(zmap.res, 0.25)
+    for obj, _subs in items:  # dessin entier : une arête choisie ne fait pas d'un autre trait du dessin une entaille
+        shape = getattr(obj, "Shape", None)
+        if shape is None or shape.isNull() or shape.Solids:
+            return None
+        faces += shape.Faces
+        for wire in shape.Wires:
+            if wire.isClosed():
+                try:
+                    faces.append(Part.Face(wire))
+                except Exception:  # contour non plan ou croisé : sa bande autour des arêtes reste
+                    pass
+        for edge in shape.Edges:
+            pts += [(p.x, p.y) for p in edge.discretize(Distance=step)]
+    zone = np.zeros((zmap.nx, zmap.ny), dtype=bool)
+    if faces:
+        zone |= np.isfinite(sim.model_heights(zmap, faces))
+    if pts:
+        reach = reach + step / 2.0  # entre deux points de l'arête
+        k = int(math.ceil(reach / zmap.res))
+        d = (np.arange(-k, k + 1) * zmap.res)
+        disc = (d[:, None] ** 2 + d[None, :] ** 2) <= reach * reach
+        cells = np.unique(np.floor((np.array(pts) - (zmap.x0, zmap.y0)) / zmap.res).astype(int), axis=0)
+        for i, j in cells:
+            i0, i1, j0, j1 = max(0, i - k), min(zmap.nx, i + k + 1), max(0, j - k), min(zmap.ny, j + k + 1)
+            if i0 < i1 and j0 < j1:
+                zone[i0:i1, j0:j1] |= disc[i0 - i + k:i1 - i + k, j0 - j + k:j1 - j + k]
+    return zone
+
+
 def make_sheet(doc, vectors, thickness, margin=10.0, rect=None):
     """Panneau rectangulaire sous le dessin : englobe les vecteurs + ``margin``, dessus à Z = 0.
 
