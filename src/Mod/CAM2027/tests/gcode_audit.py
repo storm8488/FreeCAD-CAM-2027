@@ -236,6 +236,14 @@ def report(rows, out):
     return text
 
 
+def _exported(out, cid):
+    path = os.path.join(out, cid + ".json")
+    try:
+        return json.load(open(path, encoding="utf-8")).get("outcome") == "exported"
+    except (OSError, ValueError):
+        return False
+
+
 def seconds_left(deadline):
     """Seconds until ``HH:MM`` today (None without a deadline)."""
     if not deadline:
@@ -259,6 +267,7 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--skip-heavy", action="store_true")
     ap.add_argument("--verify-only", action="store_true")
+    ap.add_argument("--skip-done", action="store_true", help="do not regenerate cases already exported in --out")
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--timeout-heavy", type=int, default=3600)
     ap.add_argument("--resolution", type=float, default=None)
@@ -268,12 +277,16 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     todo = cases(args)
     if not args.verify_only:
-        light = [c for c in todo if not c["heavy"]]
+        if args.skip_done:
+            todo_run = [c for c in todo if not _exported(args.out, c["id"])]
+        else:
+            todo_run = todo
+        light = [c for c in todo_run if not c["heavy"]]
         # the user's own 4-axis chain first (figurine: roughing T3 then finishing T11 ; carp: T1 then T3), then the
         # other 4-axis cases, then 3 axes
         first = ["figurine4__rotary4_rough__T3", "figurine4__rotary4_finish__T11", "carpe4__rotary4_rough__T1",
                  "carpe4__rotary4_finish__T3"]
-        heavy = sorted((c for c in todo if c["heavy"]), key=lambda c: (
+        heavy = sorted((c for c in todo_run if c["heavy"]), key=lambda c: (
             first.index(c["id"]) if c["id"] in first else len(first), not c["part"].endswith("4")))
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
             for cid in pool.map(lambda c: run_case(c, args), light):
