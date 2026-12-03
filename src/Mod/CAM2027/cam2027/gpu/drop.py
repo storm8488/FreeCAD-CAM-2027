@@ -83,8 +83,19 @@ inline real cyl_edge(real x, real R, real ax, real ay, real az, real bx, real by
 /* BullCutter (rayon R, anneau r1, coin r2) : arête horizontale (|dz| < 1e-7) à part ; sinon ellipse décalée
    d'OpenCamLib (section du cylindre de rayon r2 autour de l'arête au niveau de l'anneau, décalée de r1) : point de
    la demi-ellipse basse dont le point décalé tombe sur la ligne du point (même solution que son solveur de Brent,
-   trouvée ici par dichotomie : la fonction est monotone), centre de l'ellipse du côté le plus haut. */
-inline real bull_edge(real x, real R, real r1, real r2, real ax, real ay, real az, real bx, real by, real bz) {
+   trouvée ici par Newton, voir plus bas), centre de l'ellipse du côté le plus haut.
+   Rapide : borne de la pointe (point le plus haut de la partie de l'arête à moins de R de l'axe en XY, moins la
+   hauteur de la fraise au rayon d) comparée à ``lb`` (meilleure pointe déjà trouvée pour ce point) : si elle ne
+   peut pas la dépasser (marge 1e-6 mm), le solveur est sauté (maximum inchangé). Solveur : avec w = sin(φ)
+   l'équation devient g(w) = w (eb + r1 ea / sqrt(eb² + k w²)) = d (k = ea² - eb² = r2² L² / dz²), g croissante et
+   concave sur [0, 1] : Newton depuis 0 monte sans dépasser la racine (arrêt quand w ne monte plus), sans
+   trigonométrie (coûteuse en double sur la carte). */
+inline real bull_h(real q, real r1, real r2) {
+    return q <= r1 ? 0.0 : r2 - sqrt(fmax(r2 * r2 - (q - r1) * (q - r1), 0.0));
+}
+
+inline real bull_edge(real x, real R, real r1, real r2, real ax, real ay, real az, real bx, real by, real bz,
+                      real lb) {
     real ex = bx - ax, ey = by - ay;
     if (fabs(ex) < OCL_TOL && fabs(ey) < OCL_TOL) return -INFINITY;   /* arête verticale : OpenCamLib la saute */
     real L = sqrt(ex * ex + ey * ey);
@@ -94,22 +105,28 @@ inline real bull_edge(real x, real R, real r1, real r2, real ax, real ay, real a
     real dz = bz - az;
     if (fabs(dz) < OCL_TOL) {
         if (u0 < 0.0 || u0 > L) return -INFINITY;
-        real h = d <= r1 ? 0.0 : r2 - sqrt(fmax(r2 * r2 - (d - r1) * (d - r1), 0.0));
-        return az - h;
+        return az - bull_h(d, r1, r2);
     }
-    real ea = fabs(r2 / sin(atan(dz / L))), eb = r2;
-    real lo = 0.0, hi = 1.5707963267948966, s, t, N;
-    for (int it = 0; it < 56; ++it) {
-        real ph = 0.5 * (lo + hi);
-        s = cos(ph); t = -sin(ph);
-        N = sqrt(eb * eb * s * s + ea * ea * t * t);
-        if (d + eb * t + r1 * ea * t / N > 0.0) lo = ph; else hi = ph;
-    }
-    real ph = 0.5 * (lo + hi);
-    s = cos(ph); t = -sin(ph);
-    N = sqrt(eb * eb * s * s + ea * ea * t * t);
-    real X = ea * s + r1 * eb * s / N;
     real m = dz / L;
+    {   /* rejet : contact à moins de R de l'axe, pointe sous z(contact) - h(d) */
+        real sR = sqrt(fmax(R * R - d * d, 0.0));
+        real ua = fmax(u0 - sR, 0.0), ub = fmin(u0 + sR, L);
+        if (ua > ub + 1e-5) return -INFINITY;
+        if (az + m * (m > 0.0 ? ub : ua) - bull_h(d, r1, r2) + 1e-6 <= lb) return -INFINITY;
+    }
+    real ea = r2 * sqrt(L * L + dz * dz) / fabs(dz), eb = r2;
+    real k = (r2 * L / dz) * (r2 * L / dz), rea = r1 * ea, eb2 = eb * eb;
+    real w = 0.0, N = eb;
+    for (int it = 0; it < 100; ++it) {
+        N = sqrt(eb2 + k * w * w);
+        real g = w * (eb + rea / N), gp = eb + rea * eb2 / (N * N * N);
+        real wn = fmin(w + (d - g) / gp, 1.0);
+        if (!(wn > w)) break;
+        w = wn;
+    }
+    N = sqrt(eb2 + k * w * w);
+    real s = sqrt((1.0 - w) * (1.0 + w));
+    real X = ea * s + r1 * eb * s / N;
     real zp = az + m * (u0 - X), zn = az + m * (u0 + X);
     real uc, zc, sx;
     if (zp >= zn) { uc = u0 - X; zc = zp; sx = s; } else { uc = u0 + X; zc = zn; sx = -s; }
@@ -230,10 +247,26 @@ inline real contact(real x, real R, int kind, const real *P, real ax, real ay, r
         best = fmax(best, cyl_edge(x, R, bx, by, bz, cx, cy, cz, &rho));
         best = fmax(best, cyl_edge(x, R, cx, cy, cz, ax, ay, az, &rho));
     } else {
-        best = fmax(best, bull_edge(x, R, P[0], P[1], ax, ay, az, bx, by, bz));
-        best = fmax(best, bull_edge(x, R, P[0], P[1], bx, by, bz, cx, cy, cz));
-        best = fmax(best, bull_edge(x, R, P[0], P[1], cx, cy, cz, ax, ay, az));
+        best = fmax(best, bull_edge(x, R, P[0], P[1], ax, ay, az, bx, by, bz, -INFINITY));
+        best = fmax(best, bull_edge(x, R, P[0], P[1], bx, by, bz, cx, cy, cz, -INFINITY));
+        best = fmax(best, bull_edge(x, R, P[0], P[1], cx, cy, cz, ax, ay, az, -INFINITY));
     }
+    return best;
+}
+
+/* torique : comme ``contact`` (sommets, facette, puis arêtes), avec ``cur`` la meilleure pointe déjà trouvée pour
+   ce point : les arêtes qui ne peuvent pas la dépasser sautent le solveur d'ellipse (résultat inchangé, car le
+   maximum est pris ensuite) */
+inline real contact_bull(real x, real R, const real *P, real ax, real ay, real az, real bx, real by, real bz,
+                         real cx, real cy, real cz, real nx, real ny, real nz, int face, real cur) {
+    real best = -INFINITY, q, rho = 0.0;
+    q = sqrt((x - ax) * (x - ax) + ay * ay); if (q <= R) best = fmax(best, az - cutter_height(q, R, 2, P));
+    q = sqrt((x - bx) * (x - bx) + by * by); if (q <= R) best = fmax(best, bz - cutter_height(q, R, 2, P));
+    q = sqrt((x - cx) * (x - cx) + cy * cy); if (q <= R) best = fmax(best, cz - cutter_height(q, R, 2, P));
+    if (face) best = fmax(best, facet_tip(x, P[0], P[1], P[1], ax, ay, az, bx, by, cx, cy, nx, ny, nz, &rho));
+    best = fmax(best, bull_edge(x, R, P[0], P[1], ax, ay, az, bx, by, bz, fmax(best, cur)));
+    best = fmax(best, bull_edge(x, R, P[0], P[1], bx, by, bz, cx, cy, cz, fmax(best, cur)));
+    best = fmax(best, bull_edge(x, R, P[0], P[1], cx, cy, cz, ax, ay, az, fmax(best, cur)));
     return best;
 }
 
@@ -262,8 +295,9 @@ inline real contact(real x, real R, int kind, const real *P, real ax, real ay, r
             }                                                                                                \
             for (int q = 0; q < GP; ++q)                                                                     \
                 if (q < np)                                                                                  \
-                    best[q] = fmax(best[q], contact(xs[q], R, kind, P, ax, ay, az, bx, by, bz, cx, cy, cz,   \
-                                                    nx, ny, nz, face));                                      \
+                    best[q] = fmax(best[q], kind == 2                                                        \
+                        ? contact_bull(xs[q], R, P, ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz, face, best[q]) \
+                        : contact(xs[q], R, kind, P, ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz, face));      \
         }                                                                                                    \
     }
 
