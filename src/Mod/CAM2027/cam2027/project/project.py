@@ -488,6 +488,21 @@ class Project(object):
         opsmod.check_params(kind, params, bounds=self.stock_bounds(), tool_diameter=tool.geometry.diameter)
         base = twosided.guard_base(self, base)  # recto-verso : jamais la pièce de l'autre face
         base = sheetmod.expand_drawing_base(self.doc, kind, base)
+        if kind in ("chamfer", "engrave") and any(not subs and getattr(getattr(o, "Shape", None), "Solids", None)
+                                                  for o, subs in (base or [])):
+            # C160 : sur un solide entier, FreeCAD ne sait pas quelles arêtes suivre (parcours vide, sans raison)
+            raise UserError("{op}: on a whole 3D part, select the edges to follow in the 3D view (click, Ctrl+click), then add the operation again",
+                            op=Msg(opsmod.STRATEGIES[kind]["label"]))
+        if kind == "flat3d" and not index_deg:  # C161 : fraise plus large que toutes les zones planes
+            from . import flatfinish
+
+            models = list(job.Model.Group)
+            leave = (params or {}).get("StockToLeave") or 0.0
+            try:
+                leave = float(getattr(leave, "Value", leave))
+            except (TypeError, ValueError):
+                leave = 0.0  # texte avec unité : vérifié sans surépaisseur (le calcul dira le reste)
+            flatfinish.check_tool_fits(base or [(m, []) for m in models], models, tool.geometry.diameter, leave)
         if index_deg is not None:
             index_deg = float(index_deg)
             indexing.check_machine(self.machine)

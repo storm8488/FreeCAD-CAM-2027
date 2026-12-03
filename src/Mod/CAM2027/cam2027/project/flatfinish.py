@@ -386,6 +386,28 @@ def check_flats(models):
         raise UserError("flat finishing: no flat horizontal area reachable from above on the part (nothing to do)")
 
 
+def check_tool_fits(base, bodies, diameter, leave=0.0, precision=0.05):
+    """C161 : refus clair quand la fraise n'entre dans aucune zone plane de ``base`` (même calcul que
+    ``ObjectFlat.opExecute`` : la fraise reste contenue dans chaque zone), avec la plus grande fraise qui passe ;
+    rien quand la pièce n'a aucune zone plane (cas laissé au calcul)."""
+    owners = {}
+    regions = flat_regions(base, owners)
+    if not regions:
+        return
+
+    def fits(d):  # une passe à pas très large suffit : une seule boucle, la première
+        return bool(flat_moves(regions, d / 2.0, 1e6, leave, 0.0, owners, bodies)[0])
+
+    if fits(diameter):
+        return
+    lo, hi = 0.0, diameter
+    while hi - lo > precision:
+        mid = (lo + hi) / 2.0
+        lo, hi = (mid, hi) if fits(mid) else (lo, mid)
+    raise UserError("Flat finishing: the {d} mm tool is wider than every flat area of the part (largest tool that fits: {fit} mm; the tool stays inside each flat area): choose a smaller tool",
+                    d="%g" % diameter, fit="%.1f" % lo)
+
+
 def __getattr__(name):
     # ``operations.create_operation`` cherche le module d'interface (``Command.res``) pour le fournisseur de vue
     if name == "Command":

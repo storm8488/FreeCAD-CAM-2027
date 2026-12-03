@@ -2426,5 +2426,7 @@
   "No cut outside the drawing: every cut stays on its drawing (tolerance {t} mm)": "Aucune coupe hors du dessin : chaque coupe reste sur son dessin (tolérance {t} mm)",
   "material check: the tool cuts {d:.2f} mm into the panel outside its drawing (worst at X {x:.1f} Y {y:.1f})": "contrôle matière : la fraise entre de {d:.2f} mm dans le panneau hors de son dessin (pire point X {x:.1f} Y {y:.1f})",
   "spindle speed {s} rpm below the machine minimum: raised to {m:.0f} rpm": "vitesse de broche {s} tr/min sous le minimum de la machine : remontée à {m:.0f} tr/min",
-  "{n} vertical descent(s) written at the cutting feed: brought down to the tool's plunge feed": "{n} descente(s) verticale(s) écrite(s) à l'avance de coupe : ramenée(s) à l'avance de plongée de la fraise"
+  "{n} vertical descent(s) written at the cutting feed: brought down to the tool's plunge feed": "{n} descente(s) verticale(s) écrite(s) à l'avance de coupe : ramenée(s) à l'avance de plongée de la fraise",
+  "{op}: on a whole 3D part, select the edges to follow in the 3D view (click, Ctrl+click), then add the operation again": "{op} : sur une pièce 3D entière, Fraiz ne sait pas quelles arêtes suivre : sélectionnez les arêtes dans la vue 3D (clic, Ctrl+clic), puis ajoutez de nouveau l'opération",
+  "Flat finishing: the {d} mm tool is wider than every flat area of the part (largest tool that fits: {fit} mm; the tool stays inside each flat area): choose a smaller tool": "Finition des plats : la fraise de {d} mm est plus large que toutes les zones planes de la pièce (plus grande fraise qui passe : {fit} mm ; la fraise reste à l'intérieur de chaque zone plane) : choisissez une fraise plus petite"
 }
