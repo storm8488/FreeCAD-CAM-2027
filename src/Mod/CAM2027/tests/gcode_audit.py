@@ -265,7 +265,12 @@ def main():
     todo = cases(args)
     if not args.verify_only:
         light = [c for c in todo if not c["heavy"]]
-        heavy = sorted((c for c in todo if c["heavy"]), key=lambda c: not c["part"].endswith("4"))  # 4 axes first
+        # the user's own 4-axis chain first (figurine: roughing T3 then finishing T11 ; carp: T1 then T3), then the
+        # other 4-axis cases, then 3 axes
+        first = ["figurine4__rotary4_rough__T3", "figurine4__rotary4_finish__T11", "carpe4__rotary4_rough__T1",
+                 "carpe4__rotary4_finish__T3"]
+        heavy = sorted((c for c in todo if c["heavy"]), key=lambda c: (
+            first.index(c["id"]) if c["id"] in first else len(first), not c["part"].endswith("4")))
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
             for cid in pool.map(lambda c: run_case(c, args), light):
                 print("done", cid, flush=True)
