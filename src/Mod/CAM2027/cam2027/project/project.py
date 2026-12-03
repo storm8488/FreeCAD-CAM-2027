@@ -1284,8 +1284,11 @@ class Project(object):
                     if kind == "clamp" else "",
                     "rapid": Msg("rapid move into the material"),
                     "undrilled": Msg("thread milling in a hole that is not drilled: add a drilling operation at the tap drill size before it")}[kind]
-            issues.append(("error", Msg("{op}: {what}, command {n}, tip at {where}", op=label, what=what, n=index,
-                                        where=where)))
+            from .sim_rotary import is_warning
+
+            issues.append(("warning" if is_warning(event) else "error",
+                           Msg("{op}: {what}, command {n}, tip at {where}", op=label, what=what, n=index,
+                               where=where)))
         for key, label in (("flute_length", Msg("flute length")), ("holder", Msg("tool holder")),
                            ("clamps", Msg("clamps")), ("rapids", Msg("rapid moves"))):
             if col[key] == "not_checked":

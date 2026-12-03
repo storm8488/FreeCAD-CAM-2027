@@ -41,7 +41,9 @@ def verification_rows(rep):
         x, y, _z = rep["leftover_at"]
         rows.append((tr("Stock left on the part"), "info",
                      tr("max {m} mm (at X {x} Y {y}), mean {a} mm", m="%.2f" % rep["leftover_max"], x="%.1f" % x, y="%.1f" % y,
-                        a="%.2f" % rep["leftover_mean"]), tr("columns of the part top")))
+                        a="%.2f" % rep["leftover_mean"]),
+                     tr("outer surface of the part, along each ray from the A axis") if rep.get("rotary")
+                     else tr("columns of the part top")))
     corner = rep.get("unreachable_left") or {}
     if corner.get("max", 0.0) > tol:
         x, y, _z = corner["at"]
@@ -59,7 +61,8 @@ def verification_rows(rep):
     col = rep.get("collisions")
     if col:
         words = {"ok": ("ok", tr("No conflict detected on the checked items")), "collision": ("danger", tr("Collision")),
-                 "not_checked": ("not_checked", tr("Not checked"))}
+                 "not_checked": ("not_checked", tr("Not checked")),
+                 "warning": ("warning", tr("Shank rubbing the stock left (warning)"))}
         st, text = words[col["flute_length"]]
         flute = [e for e in col["events"] if e[0] == "flute_length"]
         if st == "danger" and flute:  # C083 : combien, où, dans quelle opération
@@ -81,12 +84,15 @@ def verification_rows(rep):
         kinds = {"flute_length": tr("material above the flute length"), "holder": tr("tool holder in the material"),
                  "clamp": tr("clamp"), "rapid": tr("rapid into the material"),
                  "undrilled": tr("thread milling in a hole that is not drilled (drill it first)")}
+        from ..project.sim_rotary import is_warning
+
         for e in col["events"]:
             x, y, z = e[3] if e[3] else (0.0, 0.0, 0.0)
             what = kinds[e[0]] + (" %s (%s)" % (e[5], e[6]) if e[0] == "clamp" else "")
             if e[0] in ("flute_length", "holder") and e[4] > 0:
                 what += " (%.2f mm)" % e[4]
-            rows.append((tr("Collision"), "danger", tr("{what} - {op}, command {n}", what=what, op=e[1], n=e[2]),
+            rows.append((tr("Collision"), "warning" if is_warning(e) else "danger",
+                         tr("{what} - {op}, command {n}", what=what, op=e[1], n=e[2]),
                          tr("tip at X {x} Y {y} Z {z}", x="%.2f" % x, y="%.2f" % y, z="%.2f" % z)))
     for label, reason in rep["skipped"]:
         rows.append((tr("Operation not simulated"), "warning", label, tr_msg(reason)))
@@ -94,7 +100,7 @@ def verification_rows(rep):
         rows.append((tr("Approximation"), "info", label, tr_msg(note)))
     rows.append((tr("Machine limits"), "not_checked", tr("Checked at export (travel, feeds, spindle)"), tr("machine profile")))
     rows.append((tr("Not checked here"), "not_checked",
-                 tr("Undercuts seen from the A axis, tool holder and clamps (round stock)") if rep.get("rotary")
+                 tr("Undercuts seen from the A axis and clamps (round stock)") if rep.get("rotary")
                  else tr("Vertical walls and undercuts (height map), A axis operations"), ""))
     return rows
 
