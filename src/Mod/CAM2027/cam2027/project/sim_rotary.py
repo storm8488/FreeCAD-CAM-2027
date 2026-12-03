@@ -526,8 +526,13 @@ class RadialStock(object):
                             peni[part], rapid, tolerance, record, buried_record)
             return True
 
-        # par cellule, dans l'ordre des positions (tri stable)
-        order = np.argsort(cell, kind="stable")
+        # par cellule, dans l'ordre des positions (tri stable : même ordre que le tri rapide des clés uniques
+        # cellule x n + rang, ~3 fois plus rapide)
+        n = len(cell)
+        if int(cell.max()) < (1 << 62) // max(n, 1):
+            order = np.argsort(cell * n + np.arange(n))
+        else:
+            order = np.argsort(cell, kind="stable")
         pe_s, cell_s, sb_s, smin_s = pe[order], cell[order], sb[order], smin[order]
         first = np.ones(len(cell_s), dtype=bool)
         first[1:] = cell_s[1:] != cell_s[:-1]
