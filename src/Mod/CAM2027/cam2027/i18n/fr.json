@@ -2412,5 +2412,6 @@
   "{tool} was changed. These operations use it: {ops}. Update them with the new tool and recompute?": "L'outil {tool} a été modifié. Ces opérations l'utilisent : {ops}. Les mettre à jour avec le nouvel outil et recalculer ?",
   "No: they keep the old tool until you choose it again in their Tool block.": "Sinon, elles gardent l'ancien outil jusqu'à ce que vous le choisissiez à nouveau dans leur bloc Outil.",
   "Update and recompute": "Mettre à jour et recalculer",
-  "Keep the old tool": "Garder l'ancien outil"
+  "Keep the old tool": "Garder l'ancien outil",
+  "{op}: on a whole 3D part, select the edges to follow in the 3D view (click, Ctrl+click), then add the operation again": "{op} : sur une pièce 3D entière, Fraiz ne sait pas quelles arêtes suivre : sélectionnez les arêtes dans la vue 3D (clic, Ctrl+clic), puis ajoutez de nouveau l'opération"
 }
