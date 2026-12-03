@@ -106,6 +106,11 @@ def set_stock(job, spec):
 
 
 def stock_bounds(job):
+    from .modelplace import round_stock, round_stock_bounds
+
+    cylinder = round_stock(job.Stock)
+    if cylinder is not None:
+        return round_stock_bounds(cylinder)
     bb = job.Stock.Shape.BoundBox
     return {
         "xmin": bb.XMin, "xmax": bb.XMax,

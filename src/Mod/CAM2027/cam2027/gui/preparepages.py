@@ -292,7 +292,7 @@ class StockPage(Page):
 
         self.fields = {"box_margins": (self.xy, self.ztop, self.zbot), "box": (self.length, self.width, self.height),
                        "cylinder": (self.diameter, self.height), "sheet": (self.thickness, self.sheet_margin),
-                       "cylinder_x": (self.diameter, self.xy) if has_models else (self.diameter, self.length)}
+                       "cylinder_x": (self.diameter, self.length, self.xy) if has_models else (self.diameter, self.length)}
         self.lengths = (self.length, self.width, self.height, self.radius, self.diameter, self.xy, self.ztop,
                         self.zbot, self.thickness, self.sheet_margin, self.off_x, self.off_y)
         self.radius.setVisible(False)
@@ -404,6 +404,8 @@ class StockPage(Page):
         for b in boxes[1:]:
             bb.add(b)
         margin = 2 * self._mm(self.xy) if k in ("box_margins", "cylinder_x") else 0.0
+        if k == "cylinder_x":
+            return max(self._mm(self.length), bb.XLength + margin), self._mm(self.diameter)
         return bb.XLength + margin, bb.YLength + margin
 
     def _show_points(self, _v=None):
@@ -500,7 +502,7 @@ class StockPage(Page):
             if k == "cylinder_x" and centre is None:
                 _warn(tr("Fill in the A axis centre in the machine profile first."))
                 return False
-            if k == "cylinder_x" and self.has_models:  # barre ajustée à la pièce (longueur + marges)
+            if k == "cylinder_x" and self.has_models:  # longueur déclarée, agrandie si la pièce et ses marges dépassent
                 models = [o for o in FreeCADGui.Selection.getSelection() if getattr(o, "Shape", None)] or \
                     proj.model_candidates()
                 if proj.has_job:
@@ -508,7 +510,8 @@ class StockPage(Page):
                 box = models[0].Shape.BoundBox
                 for o in models[1:]:
                     box.add(o.Shape.BoundBox)
-                spec = {"kind": k, "radius": setup["radius"], "length": box.XLength + 2 * setup["xy"],
+                setup["length"] = max(setup["length"], box.XLength + 2 * setup["xy"])
+                spec = {"kind": k, "radius": setup["radius"], "length": setup["length"],
                         "x_start": box.XMin - setup["xy"], "center": tuple(centre)}
             elif k == "box_margins":
                 spec = {"kind": k, "xy": setup["xy"], "z_top": setup["z_top"], "z_bottom": setup["z_bottom"]}
