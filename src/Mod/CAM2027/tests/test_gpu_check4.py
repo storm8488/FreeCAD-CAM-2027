@@ -16,7 +16,10 @@ from tests.test_gpu_rotary import _Env, _gpu_available
 
 TOL = 1e-9
 MAPS = ("r", "deep", "deep_part", "under", "under_lo", "under_hi", "holes_a", "holes_b", "deep_inner",
-        "under_inner")
+        "under_inner", "under_inner_lo", "under_inner_hi",
+        # N7 : morceaux enlevés côté plancher / côté dessus, une enveloppe chacun (``RadialStock._note_under``)
+        "under_low_lo", "under_low_hi", "under_high_lo", "under_high_hi", "under_inner_low_lo",
+        "under_inner_low_hi", "under_inner_high_lo", "under_inner_high_hi")
 
 
 def _profiles():
@@ -304,6 +307,106 @@ class TestGpuCheckRealPath(unittest.TestCase):
         for key in ("gouge_max", "removed_volume", "leftover_max"):
             if rep_c.get(key) is not None:
                 self.assertAlmostEqual(rep_c[key], rep_g[key], delta=1e-6, msg=key)
+
+
+def _spied(gpu, run):
+    """``run()`` avec la carte graphique forcée (``gpu``, toute tranche) ou coupée ; rend (résultat, appels)."""
+    from cam2027.gpu import runner
+
+    calls = []
+    real = runner.cells_fetch
+
+    def spy(*a, **k):
+        res = real(*a, **k)
+        calls.append(res is not None)
+        return res
+
+    runner.cells_fetch = spy
+    try:
+        with _Env(CAM2027_GPU="1" if gpu else "0", CAM2027_GPU_CELLS_MIN="0"):
+            return run(), calls
+    finally:
+        runner.cells_fetch = real
+
+
+class TestGpuCheckN7(unittest.TestCase):
+    """Corrections de la nuit 7 (``tests/test_n7_gouge.py``) avec la carte graphique : morceaux enlevés côté
+    plancher / côté dessus mesurés à part, queue et porte-outil le long du parcours : même résultat que le CPU."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not _gpu_available():
+            raise unittest.SkipTest("no pyopencl / OpenCL GPU")
+
+    def test_gouge_envelope_pieces_same_as_cpu(self):
+        from unittest.mock import patch
+
+        from cam2027.project import sim_rotary
+        from tests.test_n7_gouge import TestGougeEnvelope
+
+        case = TestGougeEnvelope()
+        real = sim_rotary.RadialStock.compare
+        for first in (10.2, 10.8):  # morceau parti du plancher / morceau près du plancher
+            stocks = []
+
+            def keep(st, *a, **k):
+                stocks.append(st)
+                return real(st, *a, **k)
+
+            def run(first=first):
+                with patch.object(sim_rotary.RadialStock, "compare", keep):
+                    return case._measured(first)
+
+            rep_c, _c = _spied(False, run)
+            rep_g, calls = _spied(True, run)
+            self.assertTrue(calls and all(calls), "GPU not used: %r" % calls)
+            _same_maps(self, stocks[0], stocks[1], "envelope %g" % first)
+            self.assertEqual(rep_g["gouge_max"], 0.0, rep_g)
+            self.assertEqual(rep_c.get("gouge_cells"), rep_g.get("gouge_cells"))
+
+    def _program_same_as_cpu(self, kind, lines, flute, stickout):
+        from unittest.mock import patch
+
+        from cam2027.project import sim_rotary
+        from tests.test_n6_post4 import operation, project
+        from tests.test_n7_gouge import _program
+
+        out = []
+        for gpu in (False, True):
+            proj, _source = project()
+            self.addCleanup(proj.close)
+            op = operation(proj, kind)
+            _program(proj, op, lines, flute=flute, stickout=stickout)
+
+            def run(proj=proj):
+                with patch.object(proj, "compute"):
+                    return sim_rotary.material_check(proj, resolution=1.)
+
+            rep, calls = _spied(gpu, run)
+            if gpu:
+                self.assertTrue(calls and all(calls), "GPU not used: %r" % calls)
+            out.append((rep, proj.last_rotary))
+        (rep_c, cpu), (rep_g, gpu) = out
+        _same_maps(self, cpu, gpu, kind)
+        self.assertEqual(rep_c["collisions"], rep_g["collisions"])
+        for key in ("gouge_max", "gouge_cells", "leftover_max"):
+            self.assertEqual(rep_c.get(key), rep_g.get(key), key)
+        return rep_g
+
+    def test_shank_rubbing_along_the_path_same_as_cpu(self):
+        rep = self._program_same_as_cpu("rotary4_finish", ["G0 X6 Y0 A0", "G1 Z9.5 F120", "G1 A90", "G0 Z60",
+                                                           "G0 X-6 A180", "G1 Z3", "G1 A200"], 4., 30.)
+        self.assertEqual(rep["collisions"]["flute_length"], "warning")
+
+    def test_holder_along_the_path_same_as_cpu(self):
+        rep = self._program_same_as_cpu("rotary4_finish", ["G0 X6 Y0 A0", "G1 Z9.8 F120", "G1 A90", "G0 Z60",
+                                                           "G0 X-6 A180", "G1 Z3", "G1 A200"], 4., 5.)
+        self.assertEqual(rep["collisions"]["holder"], "collision")
+
+    def test_shank_through_material_removed_under_the_surface_same_as_cpu(self):
+        rep = self._program_same_as_cpu("rotary4_rough", ["G0 X-10 Y0 A0", "G1 Z3.5 F120", "G0 Z60", "G0 Z12",
+                                                          "G1 Z1"], 7., 30.)
+        self.assertEqual(rep["collisions"]["flute_length"], "ok")
 
 
 if __name__ == "__main__":
