@@ -102,5 +102,46 @@ class TestRotaryStockLeft(unittest.TestCase):
         self.assertNotIn(tr("Tool holder").lower(), rows[tr("Not checked here")].lower())
 
 
+class TestGougeEnvelope(unittest.TestCase):
+    def test_piece_under_the_floor_and_piece_near_the_top_measured_apart(self):
+        # User case (figurine ears, X 138.9, 0.06 mm reported, 0.011 real): on one ray the cutter removes a piece
+        # just above the floor of the part interval (coming from under the ear) and another one just under its top
+        # (tilted pass from the side), each on a flank almost parallel to the ray: about 0.6 / 0.8 mm along the
+        # ray but less than 0.02 mm deep. Their single envelope [floor, top] took points deep inside the wall.
+        import math
+
+        import numpy as np
+
+        from cam2027.project import sim
+
+        st = sim_rotary.RadialStock(0.0, 0.5, 25.0, res=0.5, t0=-0.004, t1=0.004, res_t=0.001)
+        shape = st.r.shape
+        part = np.full(shape, 20.0)
+        st.set_part(part, np.full(shape, 10.0))
+        ball, d = sim.ToolProfile("ball", 0.8), 0.8  # the ray 0.8 rad from the tool axis (part turned by -d)
+
+        def through(s):  # ball centre on the ray at s: the ray crosses the tool sideways, exits by its side
+            return (False, (0.25, s * math.sin(d), s * math.cos(d) - 0.4, -d))
+
+        st.sweep_states([through(10.2)], ball)  # from under the floor: [10, 10.76]
+        st.sweep_states([through(19.3)], ball)  # inside, under the top: [18.9, 19.86]
+        self.assertTrue((st.under > 0.5).all())  # both pieces under the top (``under``), not from above
+        o, ray, across = np.array([0.25, 0., 0.]), np.array([0., 0., 1.]), np.array([0., 1., 0.])
+        slope = (ray + 0.008 * np.array([1., 0., 0.])) / math.hypot(1., 0.008)
+
+        def plane(at):
+            p0 = o + at * ray
+            a, b = p0 - 50. * across - 50. * slope, p0 + 50. * across - 50. * slope
+            c, d = p0 + 50. * across + 50. * slope, p0 - 50. * across + 50. * slope
+            return [(a, b, c), (a, c, d)]
+
+        tris = plane(10.0) + plane(20.0)
+        tri = tuple(np.array([t[i] for t in tris]) for i in range(3)) + ((0.0, 0.0),)
+        deepest = max(float(np.min(sim._point_triangle_distance(o + s * ray, *tri[:3]))) for s in (10.76, 18.9))
+        self.assertLess(deepest, 0.02)  # each piece: less than the tolerance under the surface
+        rep = st.compare(part, 0.02, lateral=0.0, triangles=tri)
+        self.assertEqual(rep["gouge_max"], 0.0, rep)  # before: 0.12 (inside of the wall, between the two pieces)
+
+
 if __name__ == "__main__":
     unittest.main()
