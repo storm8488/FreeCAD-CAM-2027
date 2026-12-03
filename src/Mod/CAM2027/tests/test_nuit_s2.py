@@ -610,7 +610,14 @@ class TestProbeProject(_PlateCase):
         end = next(i for i, l in enumerate(lines) if i > start and l.startswith("(Begin operation:"))
         got = [w for w in (gcode_words(l) for l in lines[start:end]) if w and w[0][0] == "G" and w[0][1] in
                ("0", "10", "38.2", "90", "91")]
-        expected = [gcode_words(l) for l in CORNER_FL if l.startswith(("G0", "G10", "G38.2", "G90", "G91"))]
+        # night 7, user decision 03/12 07h55: values in the job frame. Plate stock with 2 mm margins and 1 mm on top
+        # (X -2..82, Y -2..62, Z 0..11): Z11 on the stock top (plate 0), X / Y edges -2 minus the 1 mm tip radius.
+        # Before: G10 L20 P1 Z0 / X-1 / Y-1 (edges at 0, top at 0): every cut 11 mm too high on this job.
+        corner = [l.replace("G10 L20 P1 Z0", "G10 L20 P1 Z11").replace("G10 L20 P1 X-1", "G10 L20 P1 X-3")
+                  .replace("G10 L20 P1 Y-1", "G10 L20 P1 Y-3")
+                  for l in CORNER_FL]
+        corner = [{"G0 X10": "G0 X8", "G0 X0 Y0": "G0 X-2 Y-2"}.get(l, l) for l in corner]
+        expected = [gcode_words(l) for l in corner if l.startswith(("G0", "G10", "G38.2", "G90", "G91"))]
         # le postprocesseur réordonne les mots (« G10 Z0 L20 P1 ») : même commande, mêmes mots
         norm = lambda ws: [(w[0], tuple(sorted(w[1:]))) for w in ws]
         self.assertEqual(norm(got), norm(expected), "\n".join(lines[start:end]))
