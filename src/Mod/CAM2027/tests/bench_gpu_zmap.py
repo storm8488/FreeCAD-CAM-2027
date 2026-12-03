@@ -62,9 +62,13 @@ def project():
     return proj
 
 
-def run(proj, gpu):
+def run(proj, gpu, mini=None):
     os.environ["CAM2027_GPU"] = "1" if gpu else "0"
-    runner.reset()
+    if mini is None:
+        os.environ.pop("CAM2027_GPU_ZMAP_MIN", None)
+    else:
+        os.environ["CAM2027_GPU_ZMAP_MIN"] = str(mini)
+    runner._STATE["disabled"] = None  # processus GPU gardé (démarré et noyau compilé par le premier passage)
     runner._STATE["zmap_tasks"] = 0
     t0 = time.perf_counter()
     rep = proj.material_check(resolution=RES)
@@ -74,12 +78,15 @@ def run(proj, gpu):
 
 proj = project()
 if os.environ.get("CAM2027_GPU_SITE"):
-    run(proj, True)  # démarrage du processus GPU et compilation du noyau hors chrono
+    run(proj, True, 0)  # démarrage du processus GPU et compilation du noyau hors chrono
 cpu_t, cpu_rep, cpu_top, _n, _s = run(proj, False)
 gpu_t, gpu_rep, gpu_top, tasks, status = run(proj, True)
 print("resolution %.2f mm, %d x %d cells" % (RES, cpu_top.shape[0], cpu_top.shape[1]))
 print("CPU %.2f s ; GPU %.2f s (%d GPU tasks, %s) ; gain x%.2f" % (cpu_t, gpu_t, tasks, status, cpu_t / gpu_t))
 print("max map difference %.3g mm" % float(np.abs(cpu_top - gpu_top).max()))
+all_t, _rep, all_top, all_tasks, _s = run(proj, True, 0)
+print("GPU without size threshold %.2f s (%d GPU tasks), gain x%.2f, max map difference %.3g mm"
+      % (all_t, all_tasks, cpu_t / all_t, float(np.abs(cpu_top - all_top).max())))
 for k in KEYS:
     print("  %s: CPU %r / GPU %r" % (k, cpu_rep.get(k), gpu_rep.get(k)))
 proj.close()
