@@ -370,6 +370,8 @@ def gcode_lines(moves, radius, center, sign, feed, plunge_feed, max_a_rate=None,
         return float("%.4f" % (sign * math.degrees(y / radius)))
 
     lines, prev, inverse = ["G94"], None, False
+    cos, sin, dist, degrees = math.cos, math.sin, math.dist, math.degrees  # boucle de 300 000 points (figurine)
+    bounded, emit = wrapmod.bounded_inverse_feed, lines.append
     for m in moves:
         kind, x, y, z = m[:4]
         dy = m[4] if len(m) > 4 else 0.0
@@ -404,17 +406,17 @@ def gcode_lines(moves, radius, center, sign, feed, plunge_feed, max_a_rate=None,
             qx, qy, qz, qd = px + (x - px) * t, py + (y - py) * t, pz + (z - pz) * t, pdy + (dy - pdy) * t
             # ``_tip`` de la pointe et du haut (z = 0 : h = radius) en ligne, même angle : mêmes calculs, au bit près
             phi = qy / radius
-            c, s = math.cos(phi), math.sin(phi)
+            c, s = cos(phi), sin(phi)
             h = radius + qz
             tip, top = (qx, qd * c + h * s, -qd * s + h * c), (qx, qd * c + radius * s, -qd * s + radius * c)
             # pivot sur place (angle rentrant) : la pointe bouge à peine, l'axe de la fraise à la surface du brut
             # bouge (un quart de ce déplacement, pour ne pas lancer A à sa vitesse maximale)
-            length = max(math.dist(tip, last), 0.25 * math.dist(top, last_top), 1e-3)
+            length = max(dist(tip, last), 0.25 * dist(top, last_top), 1e-3)
             last, last_top = tip, top
-            a_txt = "%.4f" % (sign * math.degrees(phi))  # ``machine`` et ``a_of`` : un seul formatage
+            a_txt = "%.4f" % (sign * degrees(phi))  # ``machine`` et ``a_of`` : un seul formatage
             a = float(a_txt)
-            f = wrapmod.bounded_inverse_feed(rate / length, a, last_a, max_a_rate, stats, length, precision)
-            lines.append("G1 X%.4f Y%.4f A%s Z%.4f F%.4f" % (qx, cy + qd, a_txt, cz + radius + qz, f))
+            f = bounded(rate / length, a, last_a, max_a_rate, stats, length, precision)
+            emit("G1 X%.4f Y%.4f A%s Z%.4f F%.4f" % (qx, cy + qd, a_txt, cz + radius + qz, f))
             last_a = a
         prev = (x, y, z, dy)
     if inverse:

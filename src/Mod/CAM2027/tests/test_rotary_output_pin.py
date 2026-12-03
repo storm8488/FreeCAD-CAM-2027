@@ -111,6 +111,17 @@ class TestTiltedWritersPinned(unittest.TestCase):
         got["preview"] = _md5(_vec_text(rotary._preview(moves, 20.0, (0.5, -0.25))))
         self.assertEqual(got, PINNED_TILTED)
 
+    def test_path_gcode_with_y_offset(self):
+        """Lignes de l'opération « Custom » (``wrap.path_gcode`` : F en mm/s) des lignes XYZA, et lignes
+        quelconques (espaces multiples, F au milieu, mots en F sans nombre lisible écartés)."""
+        from cam2027.project import rotary, wrap
+
+        lines = rotary.gcode_lines(_moves_dy(), 20.0, (0.5, -0.25), 1, 1200.0, 300.0, 2000.0, {}, 4)
+        odd = ["G1 X1 F100", "G1  X1   F100.5 ", " G1 F20 X3", "G1 X1 F100 F200", "(F comment)", "G0 X1",
+               "G93", "G1 X-1.5000 Y2.0000 A-30.0000 Z3.0000 F12.3456", "G1\tX1 F7", "F5"]
+        got = (_md5("\n".join(wrap.path_gcode(lines))), wrap.path_gcode(odd))
+        self.assertEqual(got, PINNED_TILTED_PATH)
+
 
 class TestRWithinSameAsScan(unittest.TestCase):
     """Nuit 7 E : ``RotaryModel.r_within`` (tranche triée + facettes larges à part) rend exactement le plus grand rayon
@@ -172,6 +183,10 @@ PINNED_TILTED = {
               [("cuts", 16557), ("min_feed", 93.24683304061773), ("slowed", 2655)]),
     "preview": "cdab407c27e6e4b8beb0764ccb710e33",
 }
+PINNED_TILTED_PATH = ("b9aff7bf32f2abeea63dc3204577a887",
+                      ["G1 X1 F1.666667", "G1 X1 F1.675000", "G1 F0.333333 X3", "G1 X1 F1.666667 F3.333333",
+                       "(F comment)", "G0 X1", "G93", "G1 X-1.5000 Y2.0000 A-30.0000 Z3.0000 F0.205760",
+                       "G1 X1 F0.116667", "F0.083333"])
 #: relevés au commit 5b11eb8a35 (``BatchDropCutter`` sur une facette)
 PINNED_RISE = {
     ("drop", 6.0, 3.0, 50.0): ("e4e42187b4eb1357c68decc69032fad4", "b4b767538d93254cbac63fd9ed471351"),
