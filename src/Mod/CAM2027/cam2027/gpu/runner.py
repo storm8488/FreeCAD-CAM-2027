@@ -752,6 +752,9 @@ def heightmap_wanted(work):
     finition rotative ; seuil ``CAM2027_GPU_ZMAP_MIN`` (sinon ``ZMAP_MIN_WORK``)."""
     if _STATE["disabled"] or not enabled():
         return False
+    p = _STATE["proc"]
+    if p is not None and p.poll() is None and "CAM2027_GPU_ZMAP_MIN" not in os.environ:
+        return True  # processus déjà démarré : même un petit calcul y gagne (03/12 : 1 mm ×1,2, 0,5 mm ×1,7)
     try:
         mini = float(os.environ.get("CAM2027_GPU_ZMAP_MIN", ZMAP_MIN_WORK))
     except ValueError:

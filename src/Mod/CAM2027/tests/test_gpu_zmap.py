@@ -324,6 +324,31 @@ class TestZMapGpuFallback(unittest.TestCase):
             runner._ensure = real
         self.assertEqual(calls, [])
 
+    def test_small_work_on_gpu_once_the_process_runs(self):
+        """Processus GPU déjà démarré (finition rotative, démarrage anticipé, calcul d'avant) : même un petit calcul
+        de carte de hauteur passe sur la carte (mesuré : 1 mm 0,76 -> 0,62 s, 0,5 mm 1,27 -> 0,76 s) ; processus
+        arrêté : le seuil reste (démarrage 1 à 2 s)."""
+        from cam2027.gpu import runner
+
+        class Running(object):
+            def poll(self):
+                return None
+
+        old = runner._STATE["proc"]
+        try:
+            with _Env(CAM2027_GPU="1", CAM2027_GPU_ZMAP_MIN=None):
+                runner._STATE["proc"] = None
+                self.assertFalse(runner.heightmap_wanted(10))
+                runner._STATE["proc"] = Running()
+                try:
+                    self.assertTrue(runner.heightmap_wanted(10))
+                finally:
+                    runner._STATE["proc"] = None  # faux processus : rien à arrêter à la sortie
+            with _Env(CAM2027_GPU="0"):
+                self.assertFalse(runner.heightmap_wanted(10))
+        finally:
+            runner._STATE["proc"] = old
+
 
 if __name__ == "__main__":
     unittest.main()
