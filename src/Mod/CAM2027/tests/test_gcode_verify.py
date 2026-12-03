@@ -96,6 +96,14 @@ class TestGcodeVerify(unittest.TestCase):
         self.assertIn("inch", found)
         self.assertIn("comment", found)
 
+    def test_rapid_turning_a_inside_round_stock(self):
+        """Round stock R22: a G0 that turns A with the tip at R15 is reported, the same G0 at R27 is not."""
+        ctx = dict(CTX, rotary=True, stock={"xmin": -5, "xmax": 65, "radius": 22.0})
+        prog = ("G21\nG90\n( M6 T1 )\nM3 S18000\nG0 X5 Y0 Z27 A0\nG0 A90\nG0 Z15\nG1 Z14 F600\nG0 Z{z}\n"
+                "G0 A180\nG0 Z30\nM5\nM2\n")
+        self.assertIn("rapid-in-cylinder", codes(prog.format(z=15), ctx))
+        self.assertNotIn("rapid-in-cylinder", codes(prog.format(z=27), ctx))
+
 
 if __name__ == "__main__":
     unittest.main()

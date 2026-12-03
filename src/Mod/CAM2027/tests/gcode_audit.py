@@ -78,6 +78,8 @@ MATRIX = [
     ("cyl4", "wrap_pocket", [1, 2], W4, False),
     ("cyl4", "wrap_engrave", [5, 6], {"depth": -0.5, "step_down": 0.5}, False),
     ("cyl4", "rotary3d", [3, 5], F4, False),
+    ("cyl4", "wrap_contour", [1], dict(W4, _machine={"feed_mode_rotary": "G94"}), False),
+    ("cyl4", "rotary3d", [3], dict(F4, _machine={"feed_mode_rotary": "G94"}), False),
     ("figurine4", "rotary4_rough", [1, 3], R4, True),
     ("figurine4", "rotary4_finish", [3, 10, 11], F4, True),
     ("figurine4", "rotary4_rest", [11], F4, True),
@@ -115,6 +117,8 @@ def cases(args):
     for part, kind, tools, params, heavy in MATRIX:
         for t in tools:
             cid = "%s__%s__T%d" % (part, kind, t)
+            if params and params.get("_machine"):
+                cid += "__" + "_".join(str(v) for v in params["_machine"].values())
             if args.only and not re.search(args.only, cid):
                 continue
             if heavy and args.skip_heavy:

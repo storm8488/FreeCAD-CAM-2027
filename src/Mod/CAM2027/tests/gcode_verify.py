@@ -313,6 +313,13 @@ def verify(text, context=None):
             lin = math.sqrt(d["X"] ** 2 + d["Y"] ** 2 + d["Z"] ** 2)
             if cutting and motion == "1" and lin < 1e-6 and abs(da) < 1e-6:
                 zero_moves += 1
+            if motion == "0" and "radius" in stock and (math.hypot(d["X"], d["Y"]) > 1e-6 or abs(da) > 1e-6):
+                # round stock: a rapid that turns A or travels with the tip inside the stock cylinder
+                cy, cz = center[0], center[1]
+                r_tip = min(math.hypot(pos["Y"] - cy, pos["Z"] - cz), math.hypot(target["Y"] - cy, target["Z"] - cz))
+                if r_tip < stock["radius"] - 1e-3:
+                    out.add("warning", "rapid-in-cylinder", no, "rapid with the tool tip %s mm inside the stock "
+                            "radius (only safe where the material is already removed)" % _fmt(stock["radius"] - r_tip))
             if motion in ("2", "3"):
                 _check_arc(out, no, modal["plane"], pos, target, vals, motion)
             if motion == "1" and abs(da) > 360.0 + 1e-6:

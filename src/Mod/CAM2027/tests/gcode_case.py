@@ -314,7 +314,9 @@ def run():
 
     FreeCAD.ConfigSet("SuppressRecomputeRequiredDialog", "True")
     lib = ToolLibrary.load(CASE["library"])
-    machine = MachineProfile.from_dict(json.load(open(CASE["machine"], encoding="utf-8")))
+    mdict = json.load(open(CASE["machine"], encoding="utf-8"))
+    mdict.update(CASE["params"].pop("_machine", None) or {})  # variant of the profile (G94 rotary feed...)
+    machine = MachineProfile.from_dict(mdict)
     proj = Project.create("Audit " + CASE["id"], lib, machine)
     tmp = tempfile.mkdtemp(prefix="fraiz-gcode-")
     models, drawings = setup(proj, tmp)
