@@ -252,9 +252,9 @@ def wanted(model, jobs, cutter):
         return False
     from . import drop
 
-    # torique : pas plus rapide que le CPU (solveur d'ellipse par arête, banc du 02/12 : x0,8 à x2,1) ; noyau
-    # gardé et testé, activé seulement par ``CAM2027_GPU_BULL=1`` tant qu'il n'est pas optimisé
-    if shape[0] == drop.KINDS["bull"] and os.environ.get("CAM2027_GPU_BULL") != "1":
+    # torique : sur la carte par défaut depuis le noyau en deux passes (``drop_bull``) ; ``CAM2027_GPU_BULL=0`` la
+    # renvoie sur le CPU
+    if shape[0] == drop.KINDS["bull"] and os.environ.get("CAM2027_GPU_BULL") == "0":
         return False
     try:
         mini = int(os.environ.get("CAM2027_GPU_MIN", MIN_TRIANGLE_ANGLES))
