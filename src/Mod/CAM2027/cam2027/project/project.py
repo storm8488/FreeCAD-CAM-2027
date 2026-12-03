@@ -117,6 +117,7 @@ class Project(object):
         from . import recovery
 
         recovery.restore_light_paths(doc)  # [Z2] gros parcours non enregistrés : reconstruits de leur G-code (C155)
+        prestart_gpu(proj)
         return proj
 
     def light_surfaces(self):
@@ -1820,6 +1821,23 @@ def _rotary():
     from . import rotary
 
     return rotary
+
+
+#: opérations dont les hauteurs peuvent passer sur la carte graphique (``rotary._heights``)
+GPU_KINDS = frozenset(("rotary3d", "rotary4_rough", "rotary4_finish", "rotary4_rest"))
+
+
+def prestart_gpu(project):
+    """Avec l'interface, projet qui a une opération rotative : processus GPU démarré à l'avance, dans un fil, si le
+    GPU est voulu (``runner.prestart`` ; rien d'attendu, rien si déjà prêt). Jamais d'erreur."""
+    try:
+        if not FreeCAD.GuiUp or not any(rec.get("kind") in GPU_KINDS for rec in project.registry.values()):
+            return
+        from ..gpu import runner
+
+        runner.prestart()
+    except Exception as exc:
+        FreeCAD.Console.PrintLog("CAM2027: GPU early start skipped: %s\n" % exc)
 
 
 def rotary4_issues(project):

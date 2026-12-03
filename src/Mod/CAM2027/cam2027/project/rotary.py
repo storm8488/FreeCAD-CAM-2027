@@ -370,6 +370,8 @@ def gcode_lines(moves, radius, center, sign, feed, plunge_feed, max_a_rate=None,
         return float("%.4f" % (sign * math.degrees(y / radius)))
 
     lines, prev, inverse = ["G94"], None, False
+    cos, sin, dist, degrees = math.cos, math.sin, math.dist, math.degrees  # boucle de 300 000 points (figurine)
+    bounded, emit = wrapmod.bounded_inverse_feed, lines.append
     for m in moves:
         kind, x, y, z = m[:4]
         dy = m[4] if len(m) > 4 else 0.0
@@ -401,16 +403,20 @@ def gcode_lines(moves, radius, center, sign, feed, plunge_feed, max_a_rate=None,
         last, last_top = a, _tip(px, py, 0.0, pdy, radius)
         for i in range(1, n + 1):
             t = float(i) / n
-            q = (px + (x - px) * t, py + (y - py) * t, pz + (z - pz) * t, pdy + (dy - pdy) * t)
-            tip, top = _tip(q[0], q[1], q[2], q[3], radius), _tip(q[0], q[1], 0.0, q[3], radius)
+            qx, qy, qz, qd = px + (x - px) * t, py + (y - py) * t, pz + (z - pz) * t, pdy + (dy - pdy) * t
+            # ``_tip`` de la pointe et du haut (z = 0 : h = radius) en ligne, même angle : mêmes calculs, au bit près
+            phi = qy / radius
+            c, s = cos(phi), sin(phi)
+            h = radius + qz
+            tip, top = (qx, qd * c + h * s, -qd * s + h * c), (qx, qd * c + radius * s, -qd * s + radius * c)
             # pivot sur place (angle rentrant) : la pointe bouge à peine, l'axe de la fraise à la surface du brut
             # bouge (un quart de ce déplacement, pour ne pas lancer A à sa vitesse maximale)
-            length = max(math.dist(tip, last), 0.25 * math.dist(top, last_top), 1e-3)
+            length = max(dist(tip, last), 0.25 * dist(top, last_top), 1e-3)
             last, last_top = tip, top
-            xya, zw = machine(*q)
-            a = a_of(q[1])
-            f = wrapmod.bounded_inverse_feed(rate / length, a, last_a, max_a_rate, stats, length, precision)
-            lines.append("G1 %s %s F%.4f" % (xya, zw, f))
+            a_txt = "%.4f" % (sign * degrees(phi))  # ``machine`` et ``a_of`` : un seul formatage
+            a = float(a_txt)
+            f = bounded(rate / length, a, last_a, max_a_rate, stats, length, precision)
+            emit("G1 X%.4f Y%.4f A%s Z%.4f F%.4f" % (qx, cy + qd, a_txt, cz + radius + qz, f))
             last_a = a
         prev = (x, y, z, dy)
     if inverse:
@@ -457,10 +463,12 @@ def _preview(moves, radius, center):
         else:
             n = max(1, int(math.ceil(math.degrees(abs(y - prev[1]) / radius) / wrapmod.MAX_SEGMENT_DEG)))
             steps = [float(i) / n for i in range(1, n + 1)]
-        for t in steps:
-            q = [p + (c - p) * t for p, c in zip(prev, (x, y, z, dy))]
-            tx, ty, tz = _tip(q[0], q[1], q[2], q[3], radius)
-            current.append(FreeCAD.Vector(tx, cy + ty, cz + tz))
+        px, py, pz, pd = prev
+        for t in steps:  # ``_tip`` en ligne : mêmes calculs, au bit près
+            qx, qy, qz, qd = px + (x - px) * t, py + (y - py) * t, pz + (z - pz) * t, pd + (dy - pd) * t
+            phi, h = qy / radius, radius + qz
+            c, s = math.cos(phi), math.sin(phi)
+            current.append(FreeCAD.Vector(qx, cy + (qd * c + h * s), cz + (-qd * s + h * c)))
         prev = (x, y, z, dy)
     if len(current) > 1:
         out.append(current)
@@ -472,6 +480,9 @@ def _preview(moves, radius, center):
 
 class RotaryModel(object):
     """Pièce triangulée autour de l'axe A (droite parallèle à X passant par ``center``)."""
+
+    #: ``r_within`` : facettes plus larges en X (zones interdites, longues facettes) testées toutes à chaque appel
+    R_WITHIN_WIDTH = 2.0
 
     def __init__(self, shapes, center, deflection=0.005, obstacles=None, mesh_tol=0.0):
         """``obstacles`` : zones interdites ``[(x0, x1, rayon)]`` (mandrin, contre-pointe : ``keepout_zones``),
@@ -584,12 +595,26 @@ class RotaryModel(object):
         """Plus grand rayon (distance à l'axe) des facettes (pièce et zones interdites) qui ont un point entre
         X ``x0`` et ``x1`` ; -inf si aucune."""
         np = _np()
-        fr = getattr(self, "_fr", None)
-        if fr is None:
-            fr = self._fr = np.hypot(self.y, self.z)[self.f].max(axis=1)
-        fxmin, fxmax = self._x_spans()
-        sel = (fxmax >= x0) & (fxmin <= x1)
-        return float(fr[sel].max()) if sel.any() else -float("inf")
+        idx = getattr(self, "_rw", None)
+        if idx is None:  # facettes étroites triées par X min (tranche par ``searchsorted``), larges à part
+            fr = np.hypot(self.y, self.z)[self.f].max(axis=1)
+            fxmin, fxmax = self._x_spans()
+            wide = ~(fxmax - fxmin <= self.R_WITHIN_WIDTH)
+            narrow = np.flatnonzero(~wide)
+            narrow = narrow[np.argsort(fxmin[narrow], kind="stable")]
+            idx = self._rw = (fxmin[narrow], fxmax[narrow], fr[narrow], fxmin[wide], fxmax[wide], fr[wide])
+        nmin, nmax, nfr, wmin, wmax, wfr = idx
+        # étroite qui touche [x0, x1] : X min entre x0 - 2 largeurs (marge d'arrondi) et x1 ; même test ensuite
+        a = np.searchsorted(nmin, x0 - 2.0 * self.R_WITHIN_WIDTH, "left")
+        b = np.searchsorted(nmin, x1, "right")
+        best = -float("inf")
+        sel = (nmax[a:b] >= x0) & (nmin[a:b] <= x1)
+        if sel.any():
+            best = float(nfr[a:b][sel].max())
+        sel = (wmax >= x0) & (wmin <= x1)
+        if sel.any():
+            best = max(best, float(wfr[sel].max()))
+        return best
 
     def _rotated(self, theta, dy):
         """Pièce amenée à l'angle ``theta`` (point à θ au sommet, +Z : rotation de -θ) et recentrée sur la fraise
@@ -783,14 +808,13 @@ def _edge_rise(cutter, d):
     from .scallop import ocl_module
 
     ocl = ocl_module()
-    stl = ocl.STLSurf()
-    stl.addTriangle(ocl.Triangle(ocl.Point(-1.0, d, 0.0), ocl.Point(1.0, d, 0.0), ocl.Point(0.0, d + 1e-3, 0.0)))
-    bdc = ocl.BatchDropCutter()
-    bdc.setSTL(stl)
-    bdc.setCutter(cutter)
-    bdc.appendPoint(ocl.CLPoint(0.0, 0.0, -1.0e6))
-    bdc.run()
-    z = bdc.getCLPoints()[0].z
+    tri = ocl.Triangle(ocl.Point(-1.0, d, 0.0), ocl.Point(1.0, d, 0.0), ocl.Point(0.0, d + 1e-3, 0.0))
+    cl = ocl.CLPoint(0.0, 0.0, -1.0e6)
+    # chute directe sur la seule facette : ce que ``BatchDropCutter`` en fait (facette sous la fraise, point dessous),
+    # au bit près, sans lancer ses fils à chaque appel (~0,1 s par appel sur une machine chargée, 1 156 appels par
+    # finition 4 axes)
+    cutter.dropCutter(cl, tri)
+    z = cl.z
     return max(0.0, -z) if z > -1.0e6 + 1.0 else float("inf")
 
 
