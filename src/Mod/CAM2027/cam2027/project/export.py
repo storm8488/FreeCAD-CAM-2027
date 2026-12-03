@@ -1211,6 +1211,7 @@ def verify(analysis, machine, stock_bounds=None):
     from . import probe as probemod
 
     issues.extend(probemod.verify(analysis, machine))
+    issues.extend(probemod.origin_issues(analysis, machine, stock_bounds))
     return issues
 
 

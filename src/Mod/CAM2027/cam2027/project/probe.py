@@ -142,12 +142,18 @@ def analyze(text):
     count = no_feed = spindle_on = bad_g10 = 0
     upper = text.upper()
     if "G38" not in upper and "G10" not in upper:  # programme sans palpage : pas de seconde passe (400 000 lignes : 1 s)
-        return {"count": 0, "no_feed": 0, "spindle_on": 0, "bad_g10": 0, "max_travel": 0.0}
+        return {"count": 0, "no_feed": 0, "spindle_on": 0, "bad_g10": 0, "max_travel": 0.0, "sets": []}
     feed = None
+    mode = None  # « (Fraiz probe origin: z / corner ...) » : quel palpage pose les G10 qui suivent
+    last_dir = {}  # axe -> sens du dernier palpage G38.2 (+1 / -1)
+    sets = []  # (mode, axe, valeur posée, sens du palpage)
     spindle = False
     max_travel = 0.0
     relative = False
     for raw in text.splitlines():
+        m = re.search(r"\(Fraiz probe origin: (\w+)", raw)
+        if m:
+            mode, last_dir = m.group(1), {}
         line = re.sub(r"\(.*?\)", "", raw.split(";")[0]).strip().upper()
         if not line:
             continue
@@ -170,6 +176,9 @@ def analyze(text):
                 no_feed += 1
             if spindle:
                 spindle_on += 1
+            for letter, n in words:
+                if letter in "XYZ" and relative and float(n) != 0.0:
+                    last_dir[letter] = 1 if float(n) > 0 else -1
             if relative and any(abs(float(g) - 38.2) < 1e-9 for g in gs):  # course = recherche en Z ; latéraux et descente G38.3 : longueurs de Fraiz
                 max_travel = max([max_travel] + [abs(float(n)) for letter, n in words if letter == "Z"])
         if "10" in gs:
@@ -177,8 +186,43 @@ def analyze(text):
             ps = [float(n) for letter, n in words if letter == "P"]
             if not ls or ls[0] not in (2.0, 20.0) or not ps or ps[0] not in (1, 2, 3, 4, 5, 6):
                 bad_g10 += 1
+            elif ls[0] == 20.0:
+                for letter, n in words:
+                    if letter in "XYZ" and letter in last_dir:
+                        sets.append((mode, letter, float(n), last_dir[letter]))
     return {"count": count, "no_feed": no_feed, "spindle_on": spindle_on, "bad_g10": bad_g10,
-            "max_travel": max_travel}
+            "max_travel": max_travel, "sets": sets}
+
+
+def origin_issues(analysis, machine, stock):
+    """Garde-fou (nuit 7) : un palpage Z ou de coin qui pose l'origine ailleurs que là où le programme l'a.
+
+    La plaque de touche est posée sur le dessus du brut : la valeur Z posée doit être le Z du dessus du brut dans le
+    repère du job + l'épaisseur de la plaque (Z10 posé sur un job dont le dessus est à Z12 : toutes les coupes 12 mm
+    trop haut). Coin : le centre de la pointe s'arrête à un rayon à l'extérieur du bord touché du brut. Export
+    refusé avec le décalage ; centre de trou et coin intérieur non contrôlés (le trou / les parois ne sont pas
+    connus)."""
+    a = (analysis or {}).get("probe") or {}
+    p = settings(machine)
+    if not stock or p is None or not a.get("sets"):
+        return []
+    plate = float(p.get("plate_thickness_mm") or 0.0)
+    r = 0.5 * float(p.get("tip_diameter_mm") or 0.0)
+    issues = []
+    for mode, axis, value, direction in a["sets"]:
+        if mode not in ("z", "corner"):
+            continue
+        if axis == "Z":
+            expected = float(stock["zmax"]) + plate
+        elif mode == "corner":
+            low, high = float(stock[axis.lower() + "min"]), float(stock[axis.lower() + "max"])
+            expected = high + r if direction < 0 else low - r  # palpage vers -X : bord X maxi touché
+        else:
+            continue
+        if abs(value - expected) > 0.01:
+            issues.append(("error", Msg("the job origin is not on the probed surface: {axis} offset of {d:.2f} mm (probing sets {axis}{v:.3f}, the program has {axis}{e:.3f} there): put the job origin on the probed surface (stock top, stock corner) or probe again",  # noqa: E501
+                                        axis=axis, d=abs(expected - value), v=value, e=expected)))
+    return issues
 
 
 def verify(analysis, machine):
