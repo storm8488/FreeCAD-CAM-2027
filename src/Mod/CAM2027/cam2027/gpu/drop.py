@@ -703,6 +703,9 @@ def _serve(site):
             time.sleep(3600)
         try:
             t = np.load(task)
+            if "task" in t.files:  # autres tâches (contrôle matière 4 axes : ``rotary_cells``)
+                _serve_task(eng, t, task, say)
+                continue
             mpath = str(t["model"])
             m = models.get(mpath)
             if m is None:
@@ -736,6 +739,39 @@ def _serve(site):
         except Exception as e:
             say("E %s: %s" % (type(e).__name__, str(e).replace("\n", " ")))
     return 0
+
+
+def _serve_task(eng, t, task, say):
+    """Tâche nommée (``task`` dans le .npz) du processus GPU : ``cells`` (``rotary_cells.CellsEngine``, même
+    contexte OpenCL). Réponse ``D`` : .npz des tableaux rendus."""
+    import numpy as np
+
+    kind = str(t["task"])
+    if kind != "cells":
+        raise ValueError("unknown GPU task %r" % kind)
+    cells = getattr(eng, "cells_engine", None)
+    if cells is None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "cam2027_gpu_rotary_cells", os.path.join(os.path.dirname(os.path.abspath(__file__)), "rotary_cells.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cells = eng.cells_engine = mod.CellsEngine(eng)
+    last = [0.0]
+
+    def report(done, total):
+        now = time.time()
+        if now - last[0] > 0.2:
+            last[0] = now
+            say("P %d %d" % (done, total))
+
+    res = cells.run(t, report, THROTTLE_TARGET_S, THROTTLE_PAUSE, MAX_LAUNCH_S)
+    out = task[:-4] + ".out.npz"
+    with open(out + ".part", "wb") as f:
+        np.savez(f, **res)
+    os.replace(out + ".part", out)
+    say("D %s" % out)
 
 
 if __name__ == "__main__":
