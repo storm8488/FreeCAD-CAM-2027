@@ -69,6 +69,12 @@ NORMAL_STEP = 0.004
 NORMAL_SAMPLES = 64
 NORMAL_MAX_CELLS = 2000
 NORMAL_BIG = 1.0
+#: corps au-dessus de la pointe (queue, porte-outil) contre la matière restante, sur tout le parcours : états non
+#: prouvés dégagés vérifiés par paquets de ``BODY_BLOCK`` contre la carte balayée jusqu'au premier du paquet ; pas
+#: des positions vérifiées le long d'un mouvement (mm), positions au plus par mouvement
+BODY_BLOCK = 64
+BODY_STEP = 1.0
+BODY_SAMPLES = 64
 
 _POOL = []
 
@@ -156,6 +162,13 @@ class RadialStock(object):
         # bas et haut des morceaux de pièce enlevés qui donnent ``under`` (enveloppe : ``_note_under``)
         self.under_lo = np.full(self.r.shape, np.nan)
         self.under_hi = np.full(self.r.shape, np.nan)
+        # les mêmes morceaux en deux familles (``_note_under``) : côté plancher et côté dessus de l'intervalle (milieu
+        # du morceau), une enveloppe chacune ; la mesure perpendiculaire les prend à part (N7 : une seule enveloppe
+        # réunissait un morceau près du dessous et un près du dessus et mesurait l'intérieur de la paroi entre eux)
+        self.under_low_lo = np.full(self.r.shape, np.nan)
+        self.under_low_hi = np.full(self.r.shape, np.nan)
+        self.under_high_lo = np.full(self.r.shape, np.nan)
+        self.under_high_hi = np.full(self.r.shape, np.nan)
         if inner is not None and len(inner[0]):
             self.inner_lo = np.where(np.isfinite(inner[0]), inner[0], 0.0).astype(float)
             self.inner_hi = np.asarray(inner[1], dtype=float)
@@ -163,6 +176,10 @@ class RadialStock(object):
             self.under_inner = np.zeros(self.inner_hi.shape)
             self.under_inner_lo = np.full(self.inner_hi.shape, np.nan)
             self.under_inner_hi = np.full(self.inner_hi.shape, np.nan)
+            self.under_inner_low_lo = np.full(self.inner_hi.shape, np.nan)
+            self.under_inner_low_hi = np.full(self.inner_hi.shape, np.nan)
+            self.under_inner_high_lo = np.full(self.inner_hi.shape, np.nan)
+            self.under_inner_high_hi = np.full(self.inner_hi.shape, np.nan)
 
     def reserve_holes(self):
         """Couches des creux (``HOLES`` par cellule), vides."""
@@ -537,23 +554,40 @@ class RadialStock(object):
             pflat, uflat = self.deep_part.reshape(-1), self.under.reshape(-1)
             pflat[cells] = np.minimum(pflat[cells], np.minimum.reduceat(sp[order], starts))
             self._note_under(uflat, self.under_lo.reshape(-1), self.under_hi.reshape(-1), cells, starts, first, sb_s,
-                             pen[order])
+                             pen[order], split=((self.floor.reshape(-1)[cell_s] + self.part_top.reshape(-1)[cell_s]) / 2.,
+                                                self.under_low_lo.reshape(-1), self.under_low_hi.reshape(-1),
+                                                self.under_high_lo.reshape(-1), self.under_high_hi.reshape(-1)))
             for k in range(spi.shape[1]):
                 dk, uk = self.deep_inner[k].reshape(-1), self.under_inner[k].reshape(-1)
                 dk[cells] = np.minimum(dk[cells], np.minimum.reduceat(spi[order, k], starts))
                 self._note_under(uk, self.under_inner_lo[k].reshape(-1), self.under_inner_hi[k].reshape(-1), cells,
-                                 starts, first, sb_s, peni[order, k])
+                                 starts, first, sb_s, peni[order, k],
+                                 split=((self.inner_lo[k].reshape(-1)[cell_s] + self.inner_hi[k].reshape(-1)[cell_s]) / 2.,
+                                        self.under_inner_low_lo[k].reshape(-1), self.under_inner_low_hi[k].reshape(-1),
+                                        self.under_inner_high_lo[k].reshape(-1),
+                                        self.under_inner_high_hi[k].reshape(-1)))
         rflat[cells] = np.minimum(rflat[cells], np.minimum.reduceat(np.where(conn, smin_s, np.inf), starts))
         self._dig(cells, cell_s, smin_s, sb_s)
 
     @staticmethod
-    def _note_under(uflat, loflat, hiflat, cells, starts, first, sb_s, pen_s):
+    def _note_under(uflat, loflat, hiflat, cells, starts, first, sb_s, pen_s, split=None):
         """``under`` (maximum des ``pen``) et, pour ``_normal_gouge``, l'enveloppe ``[bas, haut]`` des morceaux de
         pièce enlevés (``[sortie - pen, sortie]``) : tous, pas seulement le plus long (un morceau plus court peut être
         plus loin de la surface quand le plus long rase un flanc presque parallèle au rayon). L'enveloppe majore la
-        distance de chaque morceau ; la mesure reste bornée par ``under``."""
+        distance de chaque morceau ; la mesure reste bornée par ``under``. ``split`` : ``(milieu de l'intervalle de la
+        pièce de chaque entrée, bas et haut côté plancher, bas et haut côté dessus)`` : les deux familles notées à part
+        aussi (milieu de chaque morceau sous ou sur le milieu de l'intervalle)."""
         np = _np()
         cut = pen_s > 0.0
+        if split is not None:  # côté plancher / côté dessus : milieu du morceau sous ou sur le milieu de l'intervalle
+            mid_s = split[0]
+            low_side = (sb_s - pen_s / 2.) < mid_s
+            for fam, flo, fhi in ((cut & low_side, split[1], split[2]), (cut & ~low_side, split[3], split[4])):
+                lo_f = np.minimum.reduceat(np.where(fam, sb_s - pen_s, np.inf), starts)
+                hi_f = np.maximum.reduceat(np.where(fam, sb_s, -np.inf), starts)
+                got_f = hi_f > -np.inf
+                flo[cells] = np.where(got_f, np.fmin(flo[cells], lo_f), flo[cells])
+                fhi[cells] = np.where(got_f, np.fmax(fhi[cells], hi_f), fhi[cells])
         lo = np.minimum.reduceat(np.where(cut, sb_s - pen_s, np.inf), starts)
         hi = np.maximum.reduceat(np.where(cut, sb_s, -np.inf), starts)
         got = hi > -np.inf
@@ -1107,7 +1141,8 @@ class RadialStock(object):
         # et rayon de la pièce montré (``gouge_at``) si cette part donne l'entaille
         parts = [(gouge, deep, np.where(on_part, part, np.nan), nan, part, low)]
         if self.under is not None:  # fraise sous la pièce ou dedans : matière de la pièce enlevée sur le rayon
-            parts.append((np.where(on_part, self.under, -np.inf), self.under_lo, self.under_hi, self.floor, part, low))
+            parts += self._under_parts(on_part, self.under, self.under_lo, self.under_hi, self.under_low_lo,
+                                       self.under_low_hi, self.under_high_lo, self.under_high_hi, self.floor, part, low)
             gouge = np.where(on_part, np.maximum(gouge, self.under), -np.inf)
         where = low  # rayon de la pièce montré pour chaque cellule
         if self.inner_hi is not None:
@@ -1127,8 +1162,10 @@ class RadialStock(object):
                                   -np.inf)
                     parts.append((np.where(np.isfinite(top), lowk - self.deep_inner[k], -np.inf),
                                   self.deep_inner[k], top, nan, top, lowk))
-                    parts.append((np.where(np.isfinite(top), self.under_inner[k], -np.inf), self.under_inner_lo[k],
-                                  self.under_inner_hi[k], fl, top, lowk))
+                    parts += self._under_parts(np.isfinite(top), self.under_inner[k], self.under_inner_lo[k],
+                                               self.under_inner_hi[k], self.under_inner_low_lo[k],
+                                               self.under_inner_low_hi[k], self.under_inner_high_lo[k],
+                                               self.under_inner_high_hi[k], fl, top, lowk)
                 where = np.where(gk > gouge, lowk, where)
                 gouge = np.maximum(gouge, gk)
         if triangles is not None and np.max(gouge) > tolerance:
@@ -1155,6 +1192,18 @@ class RadialStock(object):
                       leftover_at=(float(self.xs[i]), float(self.ts[j]), float(part[i, j])))
         self.gouge = gouge
         return report
+
+    @staticmethod
+    def _under_parts(mask, under, lo, hi, llo, lhi, hlo, hhi, fl, top, shown):
+        """Parts de ``_normal_gouge`` pour les morceaux enlevés sous le dessus (``under``) : leurs deux familles
+        (côté plancher ``[llo, lhi]``, côté dessus ``[hlo, hhi]``) mesurées à part quand elles sont notées ; sinon
+        l'enveloppe de tous ``[lo, hi]`` (comme avant). Un morceau près du dessous et un près du dessus réunis dans
+        une enveloppe y mettaient l'intérieur de la paroi (figurine, oreilles : 0,06 mm notés, 0,011 réels)."""
+        np = _np()
+        split = np.isfinite(lhi) | np.isfinite(hhi)
+        return [(np.where(mask & ~split, under, -np.inf), lo, hi, fl, top, shown),
+                (np.where(mask & np.isfinite(lhi), under, -np.inf), llo, lhi, fl, top, shown),
+                (np.where(mask & np.isfinite(hhi), under, -np.inf), hlo, hhi, fl, top, shown)]
 
     def _normal_gouge(self, gouge, parts, triangles, tolerance, where):
         """Entaille des cellules au-delà de ``tolerance`` mesurée perpendiculairement à la pièce : la plus grande
@@ -1485,16 +1534,21 @@ def first_approach_collisions(project, stock, center, obj, asm, tool, holder, st
     return events
 
 
-def _body_in_stock(np, stock, surface, x, dy, bottom, radius, phi):
+def _body_in_stock(np, stock, surface, x, dy, bottom, radius, phi, centers=False, holes=False):
     """Depth (mm, <= 0: clear) of the remaining stock inside a vertical tool body: cylinder of ``radius`` about the
     tool axis at ``x``, offset ``dy``, from ``bottom`` (distance above the A axis) upwards, the part turned by
     ``phi``. Each (X, angle) cell is solid from the axis to its remaining radius; same angle convention as the
-    sweep (cell angle - phi, measured from the tool direction)."""
+    sweep (cell angle - phi, measured from the tool direction). ``centers``: a cell is taken at its centre X, as
+    the sweep cuts it (a shank as wide as the cutter does not touch the wall the cutter left beside it);
+    otherwise at its X nearest to the tool axis (whole cell width, more cautious). ``holes``: the material already
+    removed under the surface of each cell (``RadialStock.holes_a`` / ``holes_b``) is not counted (a ray that left
+    the cutter sideways keeps stock only beyond it: a shank there passes through emptied stock)."""
     dx = stock.xs - x
-    rows = np.flatnonzero(np.abs(dx) < radius + stock.res_x / 2.)
+    half = 0. if centers else stock.res_x / 2.
+    rows = np.flatnonzero(np.abs(dx) < radius + half)
     if not len(rows):
         return 0.0
-    gap = np.maximum(np.abs(dx[rows]) - stock.res_x / 2., 0.)  # nearest X of each cell to the tool axis
+    gap = np.maximum(np.abs(dx[rows]) - half, 0.)  # nearest X of each cell to the tool axis
     w = np.sqrt(np.maximum(radius * radius - gap * gap, 0.))[:, None]  # body half-width in Y over the cell
     r = surface[rows]
     d = np.mod(stock.ts[None, :] - phi + math.pi, 2. * math.pi) - math.pi
@@ -1512,7 +1566,124 @@ def _body_in_stock(np, stock, surface, x, dy, bottom, radius, phi):
     start = np.maximum(np.maximum(lo, band_lo), 0.)
     end = np.minimum(r, band_hi)
     depth = np.where(start < end, end - start, -np.inf)
+    if holes and stock.holes_a is not None:  # emptied lengths of the ray inside the body taken off
+        shape = (-1,) + stock.r.shape
+        for ha, hb in zip(stock.holes_a.reshape(shape)[:, rows], stock.holes_b.reshape(shape)[:, rows]):
+            gone = np.minimum(end, hb) - np.maximum(start, ha)
+            depth = depth - np.where((ha < hb) & (gone > 0.), gone, 0.)
     return float(depth.max())
+
+
+def is_warning(event):
+    """Shank rubbing found along the path (not on the first descent): a warning, not a collision (N7 Q4)."""
+    return event[0] == "flute_length" and len(event) > 5 and event[5] == "path"
+
+
+def body_parts(asm, tool, holder):
+    """Parts of the assembly above the flutes, ``[(height above the tip, radius, kind)]``: the shank above the
+    flute length (``flute_length``) and the holder (``holder``), as in ``first_approach_collisions``."""
+    silhouette = sim.Envelope.from_assembly(asm, tool, holder)
+    return [(above, radius, "holder" if role == "holder" else "flute_length")
+            for above, _top, radius, role in silhouette.parts if role != "cutter"]
+
+
+def _range_max(values, i0, i1):
+    """Max of ``values[i0:i1]`` for each pair (-inf for an empty range)."""
+    np = _np()
+    padded = np.append(values, -np.inf)
+    i0 = np.clip(i0, 0, len(values))
+    i1 = np.clip(i1, 0, len(values))
+    idx = np.ravel(np.column_stack([i0, i1]))
+    out = np.maximum.reduceat(padded, idx)[::2] if len(idx) else np.zeros(0)
+    return np.where(i1 > i0, out, -np.inf)
+
+
+def sweep_with_bodies(stock, label, states, numbers, profile, tolerance, parts, center, skip=(), on_done=None):
+    """Sweep one operation (``RadialStock.sweep_states``) and check the parts above the flutes (``body_parts``)
+    against the stock left at each move of the WHOLE path, not only the first descent. Returns the events
+    ``(kind, label, command, tip point, depth, "path")``, the first one of each kind (none for the kinds in
+    ``skip``): shank rubbing (``flute_length``) is a warning, the holder in the material a collision (user
+    decision N7 Q4: refuse only on a real collision).
+
+    Proof first: a move whose parts stay above the highest remaining stock (before the operation, all angles,
+    over the X span of the move widened by the part radius) cannot touch it. The others are checked exactly
+    (``_body_in_stock`` with cells at their centre X like the sweep, every ``BODY_STEP`` mm along the move) in blocks of ``BODY_BLOCK`` moves, against the
+    stock swept up to the first move of the block (stock only goes away: at worst a contact reported for
+    material that a move of the same block removes, re-checked at its own move before being reported)."""
+    np = _np()
+    states = list(states)
+    n = len(states)
+    kinds = {k for _a, _r, k in parts} - set(skip)
+    parts = [p for p in parts if p[2] in kinds]
+    pos = [0]  # moves [0, pos) swept (move i ends at state i; move 0: on the spot)
+
+    def sweep_to(q):
+        p = pos[0]
+        if q <= p:
+            return
+        start = max(p - 1, 0)
+
+        def done(k, start=start):
+            if on_done is not None:
+                on_done(start + k)
+
+        stock.sweep_states(states[start:q], profile, tolerance, resume=p > 0, on_done=done)
+        pos[0] = q
+
+    if not parts or not n:
+        sweep_to(n)
+        return []
+    B = np.array([s for _r, s in states], dtype=float).reshape(-1, 4)
+    A = np.concatenate([B[:1], B[:-1]])
+    low = np.minimum(A[:, 2], B[:, 2])
+    xlo, xhi = np.minimum(A[:, 0], B[:, 0]), np.maximum(A[:, 0], B[:, 0])
+    rowmax = stock.surface().max(axis=1)
+    proven = np.ones(n, dtype=bool)
+    half = stock.res_x / 2.
+    for above, radius, _kind in parts:
+        i0 = np.searchsorted(stock.xs, xlo - radius - half, "left")
+        i1 = np.searchsorted(stock.xs, xhi + radius + half, "right")
+        proven &= low + above >= _range_max(rowmax, i0, i1) - 1e-9
+    cy, cz = center
+    events = []
+    found = set()
+
+    def depths(k, surface):
+        """Deepest part of each kind in the stock along the move ending at state ``k``."""
+        a, b = A[k], B[k]
+        span = max(abs(b[0] - a[0]), abs(b[1] - a[1]), abs(b[2] - a[2]), abs(b[3] - a[3]) * stock.radius)
+        m = int(min(BODY_SAMPLES, max(1, math.ceil(span / BODY_STEP))))
+        out = {}
+        for t in np.linspace(0., 1., m + 1)[1 if k else m:]:
+            x, dy, h, phi = a + (b - a) * t
+            for above, radius, kind in parts:
+                if kind in found:
+                    continue
+                d = _body_in_stock(np, stock, surface, x, dy, h + above, radius, phi, centers=True, holes=True)
+                if d > max(out.get(kind, 0.), 0.02):
+                    out[kind] = d
+        return out
+
+    todo = np.flatnonzero(~proven)
+    for g0 in range(0, len(todo), BODY_BLOCK):
+        if len(found) == len(kinds):
+            break
+        block = todo[g0:g0 + BODY_BLOCK]
+        sweep_to(int(block[0]))
+        surface = stock.surface()
+        for k in block.tolist():
+            hit = depths(k, surface)
+            if hit and k > pos[0]:  # stock of the block's first move: re-checked with the moves before k swept
+                sweep_to(k)
+                surface = stock.surface()
+                hit = depths(k, surface)
+            for kind, d in sorted(hit.items()):
+                found.add(kind)
+                x, dy, h, _phi = B[k]
+                events.append((kind, label, numbers[k] if numbers else k, (float(x), cy + dy, cz + h), float(d),
+                               "path"))
+    sweep_to(n)
+    return events
 
 
 def rotary_stock(project, resolution):
@@ -1577,12 +1748,25 @@ def material_check(project, resolution=None, tolerance=0.02):
     checked = bool(simulated)
     rapid_hits = stock.rapid_hits + stock.buried_hits
     rapid_status = "collision" if rapid_hits else ("ok" if checked else "not_checked")
+    no_holder = report.pop("_no_holder")
+    not_run = [label for label, _r in skipped]
+
+    def body_status(kind, unchecked=()):
+        """Shank / holder against the stock left, checked along every simulated path (``sweep_with_bodies``):
+        shank rubbing found after the first descent is a warning, anything else a collision."""
+        found = [e for e in entry_events if e[0] == kind]
+        if any(not is_warning(e) for e in found):
+            return "collision"
+        if found:
+            return "warning"
+        return "ok" if checked and not not_run and not unchecked else "not_checked"
+
     report["collisions"] = {
         "events": entry_events,
-        "flute_length": "collision" if any(e[0] == "flute_length" for e in entry_events) else "not_checked",
-        "holder": "collision" if any(e[0] == "holder" for e in entry_events) else "not_checked",
+        "flute_length": body_status("flute_length"),
+        "holder": body_status("holder", no_holder),
         "clamps": "collision" if any(e[0] == "clamp" for e in entry_events) else "not_checked",
-        "rapids": rapid_status, "no_holder": [], "clamps_defined": [], "not_run": [label for label, _r in skipped],
+        "rapids": rapid_status, "no_holder": no_holder, "clamps_defined": [], "not_run": not_run,
     }
     report.update(removed_volume=stock.removed_volume(), rapid_hits=rapid_hits, buried_rapid_hits=stock.buried_hits,
                   rapid_hit_at=stock.rapid_hit_at or stock.buried_hit_at, simulated=simulated, skipped=skipped,
@@ -1623,21 +1807,31 @@ def _check_swept(project, stock, cy, cz, sign, tolerance, progress):
     stock.set_part(part, floor, inner)
     simulated, skipped, approximations, entry_events = [], [], [], []
 
+    no_holder, current = [], {}
+
     def check_entry(obj, asm, tool, holder, states, numbers):
-        entry_events.extend(first_approach_collisions(project, stock, (cy, cz), obj, asm, tool, holder, states, numbers))
+        found = first_approach_collisions(project, stock, (cy, cz), obj, asm, tool, holder, states, numbers)
+        entry_events.extend(found)
+        current.update(parts=body_parts(asm, tool, holder), skip={e[0] for e in found})
+        if holder is None:
+            no_holder.append(obj.Label)
 
     base = 0
     progress.phase("Material removal")
-    for label, profile, states, _index in operation_states(project, (cy, cz), sign, skipped, approximations,
-                                                          index=True, approach_check=check_entry):
+    for label, profile, states, index in operation_states(project, (cy, cz), sign, skipped, approximations,
+                                                         index=True, approach_check=check_entry):
         progress.ensure_work(len(states))
 
         def done(n, base=base):
             progress.advance(base + n)
 
         if profile is not None:
-            stock.sweep_states(states, profile, tolerance, on_done=done)
+            # queue et porte-outil contre la matière restante sur tout le parcours (avant : première descente)
+            entry_events.extend(sweep_with_bodies(stock, label, states, index, profile, tolerance,
+                                                  current.get("parts", ()), (cy, cz), current.get("skip", ()),
+                                                  on_done=done))
             simulated.append(label)
+        current.clear()
         base += len(states)
         progress.advance(base)
     progress.phase("Comparing the stock left with the part", busy=True)
@@ -1645,4 +1839,5 @@ def _check_swept(project, stock, cy, cz, sign, tolerance, progress):
     report = stock.compare(part, tolerance, triangles=sim._triangles(shapes, 0.005) + ((cy, cz),))
     report["_lists"] = (simulated, skipped, approximations, entry_events)
     report["_part"] = part
+    report["_no_holder"] = no_holder
     return report

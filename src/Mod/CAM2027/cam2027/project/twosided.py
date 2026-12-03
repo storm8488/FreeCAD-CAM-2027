@@ -722,7 +722,7 @@ def start_side_b(axis, zmap_a, zmap_b, zmin, zmax):
 
 
 def _merge_collisions(a, b):
-    order = {"collision": 2, "not_checked": 1, "ok": 0}
+    order = {"collision": 3, "warning": 2, "not_checked": 1, "ok": 0}
     out = {"events": list(a["events"]) + list(b["events"])}
     for key in ("flute_length", "holder", "clamps", "rapids"):
         out[key] = a[key] if order[a[key]] >= order[b[key]] else b[key]
