@@ -516,6 +516,57 @@ def limit_rotary_feed(gcode, rotary):
     return "".join(lines)
 
 
+def limit_g93_plunges(sections, machine):
+    """Plongées G93 (Z seul : X, Y et A inchangés, comme les relit ``analyze_gcode``) plus rapides que le maximum Z du
+    profil : F réduit à ce maximum, sur les coordonnées arrondies par le post (C154, décision Q6 : plafonner et
+    avertir plutôt que refuser l'export). Retourne (sections, avertissements). Hors millimètres absolus : inchangé
+    (le contrôle de l'export le signale)."""
+    z_max = machine.max_feed_z_mm_min
+    if not z_max or z_max <= 0.:
+        return sections, []
+    count, worst, out = 0, 0., []
+    for name, gcode in sections:
+        lines = gcode.splitlines(True)
+        pos = dict.fromkeys("XYZA")
+        inverse, relative, inch, motion = False, False, False, None
+        for idx, raw in enumerate(lines):
+            words = [(k.upper(), v) for k, v in _WORD.findall(_COMMENT.sub("", raw).split(";")[0])]
+            values = dict((k, float(v)) for k, v in words)
+            gs = [float(v) for k, v in words if k == "G"]
+            for g in gs:
+                if g in (0, 1, 2, 3):
+                    motion = g
+                elif g in (93, 94):
+                    inverse = g == 93
+                elif g in (90, 91):
+                    relative = g == 91
+                elif g in (20, 21):
+                    inch = g == 20
+            barrier = any(str(int(g)) in _NOT_POSITION_G or 38 <= g < 39 for g in gs)
+            axes = [k for k in pos if k in values]
+            plunge = inverse and motion == 1 and "Z" in values and pos["Z"] is not None and values.get("F", 0.) > 0.
+            if plunge and not (barrier or relative or inch) and all(
+                    pos[k] is not None and abs(values[k] - pos[k]) < 1e-6 for k in axes if k != "Z"):
+                dz = abs(values["Z"] - pos["Z"])
+                if dz * values["F"] > z_max + 1e-6:
+                    f_txt = dict(words)["F"]
+                    decimals = len(f_txt.split(".")[1]) if "." in f_txt else 0
+                    f = math.floor(z_max / dz * 10. ** decimals) / 10. ** decimals
+                    worst = max(worst, dz * values["F"])
+                    count += 1
+                    lines[idx] = _rewrite_code_words(raw, {"F": "F%.*f" % (decimals, f)})
+            if barrier or relative or inch:
+                pos = dict.fromkeys("XYZA")
+            else:
+                for k in axes:
+                    pos[k] = values[k]
+        out.append((name, "".join(lines)))
+    if not count:
+        return sections, []
+    return out, [("warning", Msg("{n} inverse-time (G93) plunge(s) at up to {f:.0f} mm/min slowed to the machine Z maximum {m:.0f} mm/min",
+                                 n=count, f=worst, m=z_max))]
+
+
 def mixed_rotary_feed(gcode):
     """Convert generated G93 linear blocks to Grbl_ESP32's mixed mm/degree G94 vector.
 

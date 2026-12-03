@@ -1692,10 +1692,11 @@ class Project(object):
             self.doc.recompute()
         sections = exportmod.postprocess(job, post_processor, post_args)
         sections = exportmod.limit_rotary_sections(sections, self.machine)
+        sections, capped = exportmod.limit_g93_plunges(sections, self.machine)
         sections = exportmod.shorten_sections(sections, self.machine, job)
         text = "\n".join(g for _n, g in sections)
         analysis = exportmod.analyze_gcode(text)
-        issues = exportmod.verify(analysis, self.machine, self.stock_bounds()) + indexing.order_issues(self) \
+        issues = capped + exportmod.verify(analysis, self.machine, self.stock_bounds()) + indexing.order_issues(self) \
             + indexing.stock_axis_issues(self) + self.collision_issues() + keepout.issues(self) \
             + exportmod.tool_number_issues(self) + self.empty_wrap_issues() + rotary4_issues(self)
         if any(level == "error" for level, _m in issues):
@@ -1754,10 +1755,11 @@ class Project(object):
             self.doc.recompute()
         sections = exportmod.postprocess(self.job, post_processor, post_args)
         sections = exportmod.limit_rotary_sections(sections, self.machine)
+        sections, capped = exportmod.limit_g93_plunges(sections, self.machine)
         sections = exportmod.shorten_sections(sections, self.machine, self.job)
         text = "\n".join(g for _n, g in sections)
         analysis = exportmod.analyze_gcode(text)
-        issues = exportmod.verify(analysis, self.machine, self.stock_bounds() if self.has_job else None) \
+        issues = capped + exportmod.verify(analysis, self.machine, self.stock_bounds() if self.has_job else None) \
             + indexing.order_issues(self) + indexing.stock_axis_issues(self) \
             + (self.collision_issues() if self.has_job else []) + keepout.issues(self) \
             + exportmod.tool_number_issues(self) + self.empty_wrap_issues() + rotary4_issues(self)
