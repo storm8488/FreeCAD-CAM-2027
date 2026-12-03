@@ -218,6 +218,62 @@ class TestKeepoutToolShape(unittest.TestCase):
             prev = m
         self.assertGreater(near, 10)
 
+    def test_steep_diagonals_keep_an_extra_margin_by_the_chuck(self):
+        """Finition 4 axes (descentes raides suivies en droite, e3b12c8c28) près du mandrin : une diagonale raide
+        gardée reste à la marge du mandrin + ``DIAGONAL_KEEPOUT_EXTRA`` (0,5 mm) tout le long ; sinon le calcul
+        remet la marche d'avant (palier puis descente verticale). Avant : 0,09 mm au-dessus du seuil du contrôle
+        (21,988 mm de l'axe pour 21,9)."""
+        from cam2027.project import rotary
+
+        self.assertEqual(rotary.DIAGONAL_KEEPOUT_EXTRA, 0.5)
+        proj, tool = _round_project("4-axis tapered ball, diagonals by the chuck")
+        self.addCleanup(proj.close)
+        lib = proj.library
+        flat = [t for t in lib.tools.values() if t.name.startswith("6 mm flat")][0]
+        rough, _r = rotary.add_operation(proj, "rotary4_rough", "Rough", lib.assemblies_for_tool(flat.id)[0].id,
+                                         flat.presets[0].id, params={})
+        op, _rec = rotary.add_operation(proj, "rotary4_finish", "Finish", lib.assemblies_for_tool(tool.id)[0].id,
+                                        tool.presets[0].id, params={"from_rough": rough.Name, "stepover": 1.0,
+                                                                    "sample": 0.5})
+        _l, moves = rotary.generate(proj, op)
+        spec, radius = rotary.cutter_spec(tool)
+        cutter = rotary.cutter_from_spec(spec)
+        x0, x1, r, _n = ZONES[0]
+        m_ = rotary.KEEPOUT_MARGIN
+        need = r + m_ + rotary.DIAGONAL_KEEPOUT_EXTRA - 1e-6
+        memo = {}
+
+        def edge(d):
+            key = round(d, 4)
+            if key not in memo:
+                memo[key] = rotary._edge_rise(cutter, key - 5e-5)
+            return memo[key]
+
+        diagonals, worst = 0, float("inf")
+        prev = moves[0]
+        for m in moves[1:]:
+            dx, dz = m[1] - prev[1], m[3] - prev[3]
+            flat_y = (len(m) < 5 or m[4] == 0.0) and (len(prev) < 5 or prev[4] == 0.0)
+            near = max(x0 - m_ - max(m[1], prev[1]), min(m[1], prev[1]) - x1 - m_, 0.0) < radius
+            if (m[0] != "rapid" and flat_y and near and abs(dx) > 1e-9 and abs(m[2] - prev[2]) < 1e-9
+                    and abs(dz) > rotary.STEEP_SLOPE * abs(dx)):
+                diagonals += 1
+                for j in range(41):
+                    t = j / 40.0
+                    x = prev[1] + t * dx
+                    gap = max(x0 - m_ - x, x - x1 - m_, 0.0)
+                    if gap >= radius:
+                        continue
+                    h = 20.0 + prev[3] + t * dz
+                    w = math.sqrt(max(radius * radius - gap * gap, 0.0)) * (1.0 - 1e-6)
+                    low = min(abs(h + edge(math.hypot(gap, v))) if abs(v) < 1e-12 else
+                              math.hypot(v, h + edge(math.hypot(gap, v)))
+                              for v in [w * (i / 16.0 - 1.0) for i in range(33)])
+                    worst = min(worst, low)
+                    self.assertGreaterEqual(low, need, (prev, m, t))
+            prev = m
+        self.assertGreater(len(moves), 100)
+
 
 if __name__ == "__main__":
     unittest.main()

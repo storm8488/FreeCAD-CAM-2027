@@ -530,6 +530,8 @@ class RotaryModel(object):
         self.r_max = float(r.max())
         self.r_part = r_part
         self.x_min, self.x_max = float(part[:, 0].min()), float(part[:, 0].max())
+        #: zones interdites grossies ``[(x0, x1, rayon)]`` : marge des descentes raides en droite (``_steep_clear``)
+        self.obstacles = [tuple(map(float, o)) for o in (obstacles or ())]
         if obstacles:
             import FreeCAD
             import Part
@@ -1050,6 +1052,7 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
     near_end = _end_guard(x0, x1, tool_radius, stock_x)
     reach = tool_radius + 0.5
     row_ok = None  # droites vérifiées de chaque ligne (``_refine`` avec ``detail``), dans l'ordre de parcours
+    rise_box = []  # bord de la fraise (``_fine_rise``), calculé à la première descente raide près d'une zone
     progress.phase("Radial passes")
     if spiral:
         # point i : u = i / n_a tours, angle 2 pi u, X = x0 + pas (u - 1) borné à [x0, x1]
@@ -1203,6 +1206,9 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
                         moves.append(("rapid", xa, ya, min(safe_z, down)))
                         moves.append(("plunge", xa, ya, za))
                     straight = None if seq_ok is None else seq_ok[r][start:start + len(run)].tolist()
+                    if straight is not None and getattr(model, "obstacles", None):
+                        straight = _steep_clear(run, straight, model.obstacles, cutter, rise_box, stock_radius,
+                                                tool_radius)
                     moves.extend(("cut", xv, yv, zv) for xv, yv, zv in _stairs(run, straight)[1:])
                     if given is not None and floor is None:  # depuis le brut donné : sa matière au-dessus du point
                         pr = np.array(run)
@@ -1232,6 +1238,32 @@ def rotary_moves(model, stock_radius, cutter, tool_radius, stepover, sample, saf
             info["grid"] = (thetas, gxs, np.where(np.isfinite(gz) & (gz < glim), glim, gz))
     check_tip_above_axis(moves, stock_radius)
     return moves, info
+
+
+def _steep_clear(run, straight, obstacles, cutter, rise_box, stock_radius, tool_radius):
+    """Droites vérifiées ``straight`` (``_stairs``) d'une passe ``run``, sans les descentes raides qui passent à
+    moins de ``DIAGONAL_KEEPOUT_EXTRA`` au-dessus d'une zone interdite grossie (``obstacles`` du modèle : mandrin,
+    contre-pointe), le long de leur étendue (``_cutter_clear``, vrai bord de la fraise) : celles-là gardent la
+    marche d'avant, dont le palier et la descente verticale restent au-dessus de leurs deux bouts posés sur la zone.
+    ``rise_box`` : bord de la fraise (``_fine_rise``), calculé une fois ; introuvable : marche partout près d'une
+    zone."""
+    out = list(straight)
+    for k in range(1, len(run)):
+        if not out[k]:
+            continue
+        (xa, ya, za), (xb, yb, zb) = run[k - 1], run[k]
+        if abs(zb - za) <= STEEP_SLOPE * math.hypot(xb - xa, yb - ya):
+            continue
+        for x0, x1, r in obstacles:
+            if max(xa, xb) + tool_radius < x0 or min(xa, xb) - tool_radius > x1:
+                continue
+            if not rise_box:
+                rise_box.append(_fine_rise(cutter))
+            if rise_box[0] is None or not _cutter_clear(rise_box[0], r + DIAGONAL_KEEPOUT_EXTRA, xa, stock_radius + za,
+                                                        xb, stock_radius + zb, 0.0, x0, x1, margin=0.0):
+                out[k] = False
+                break
+    return out
 
 
 def _reversed_ok(ok):
@@ -1865,6 +1897,9 @@ def tool_bodies(tool, assembly=None, holder=None):
 
 #: marge (mm) entre la fraise ou un de ses corps et le mandrin / la contre-pointe
 KEEPOUT_MARGIN = 2.0
+#: finition 4 axes : marge de plus (mm) exigée tout le long d'une descente raide gardée en droite (``_refine`` avec
+#: ``detail``) près du mandrin ou de la contre-pointe ; en dessous, la marche d'avant (palier, puis descente)
+DIAGONAL_KEEPOUT_EXTRA = 0.5
 #: longueur prise en X pour le mandrin quand le profil ne la donne pas, et pour la contre-pointe (mm)
 KEEPOUT_LENGTH = 60.0
 
