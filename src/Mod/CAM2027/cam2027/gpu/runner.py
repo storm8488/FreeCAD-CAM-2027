@@ -552,3 +552,126 @@ def _await_prestart(tick=None):
     _STATE["prestart"] = None
     if _STATE["disabled"]:
         raise RuntimeError(_STATE["disabled"])
+#: contrôle matière 4 axes : en dessous (couples position-cellule candidats d'une tranche), le CPU suffit
+#: (``CAM2027_GPU_CELLS_MIN``)
+MIN_CELL_CANDIDATES = 200000
+
+
+def cells_wanted(win):
+    """Le contrôle matière 4 axes de la tranche ``win`` (``RadialStock._windows``) passe-t-il par la carte
+    graphique ? (interrupteur, pas d'échec dans la session, assez de couples, constantes du noyau)."""
+    if _STATE["disabled"] or _STATE.get("starting") or not enabled():
+        return False
+    try:
+        mini = int(os.environ.get("CAM2027_GPU_CELLS_MIN", MIN_CELL_CANDIDATES))
+    except ValueError:
+        mini = MIN_CELL_CANDIDATES
+    tot = int(win[8].sum())
+    if not tot or tot < mini:
+        return False
+    from ..project import sim_rotary
+
+    return (sim_rotary.SAMPLES, sim_rotary.BISECT, sim_rotary.PEAK) == (8, 14, 30)  # constantes du noyau
+
+
+def _gpu_failed(e):
+    _stop()
+    _STATE["disabled"] = "%s: %s" % (type(e).__name__, e)
+    _warn("disabled for this session, computing on the processor: %s" % _STATE["disabled"])
+
+
+def _gui_tick():
+    gui = False
+    try:
+        import FreeCAD
+
+        gui = bool(FreeCAD.GuiUp)
+    except Exception:
+        pass
+    return lambda: _keep_alive(gui)
+
+
+def cells_submit(stock, win, a, b, profile):
+    """Envoie au processus GPU les positions ``a..b`` de la tranche ``win`` contre la surface ``r`` du moment
+    (``rotary_cells.pack``), sans attendre : la carte calcule pendant que le CPU applique la vague d'avant.
+    Ticket pour ``cells_fetch`` ; None : calcul CPU (fraise non prise en charge, échec : coupé pour la session)."""
+    import numpy as np
+
+    from ..project import sim_rotary
+    from . import rotary_cells as rc
+
+    if _STATE["disabled"]:
+        return None
+    try:
+        data = rc.pack(stock, win, a, b, profile, sim_rotary.SAMPLES)
+    except Exception as e:
+        _gpu_failed(e)
+        return None
+    if data is None:
+        return None if rc.profile_params(profile) is None else {"empty": True, "a": a}
+    tick = _gui_tick()
+    try:
+        _ensure(tick)
+        proc = _STATE["proc"]
+        _STATE["files"] += 1
+        task = os.path.join(_tmp(), "cells%d.npz" % _STATE["files"])
+        np.savez(task, **data)
+        if os.environ.get("CAM2027_GPU_TEST_CORRUPT") == "cells":  # essai du repli : tâche illisible
+            with open(task, "wb") as f:
+                f.write(b"broken")
+        proc.stdin.write(task + "\n")
+        proc.stdin.flush()
+        ticket = _STATE["sent"]
+        _STATE["sent"] += 1
+        return {"ticket": ticket, "proc": proc, "task": task, "a": a, "t0": time.time()}
+    except Exception as e:
+        _gpu_failed(e)
+        return None
+    except BaseException:  # « Arrêter le calcul »
+        _stop()
+        raise
+
+
+def cells_fetch(handle):
+    """Réponse d'un ``cells_submit`` : dictionnaire ``pe`` (indice dans la tranche), ``cell``, ``sb``, ``smin``,
+    ``key`` (sur-ensemble trié, voir ``RadialStock._gpu_wave``) ; None : calcul CPU (échec : coupé pour la
+    session)."""
+    import numpy as np
+
+    if handle is None:
+        return None
+    if handle.get("empty"):
+        z = np.zeros(0)
+        return {"pe": np.zeros(0, dtype=np.int64), "cell": np.zeros(0, dtype=np.int64), "sb": z, "smin": z,
+                "key": z}
+    tick = _gui_tick()
+    ticket, proc = handle["ticket"], handle["proc"]
+    try:
+        q = _STATE["lines"]
+        answers = _STATE["answers"]
+        while ticket not in answers:
+            if _STATE["proc"] is not proc:
+                raise RuntimeError("the GPU process was stopped during another computation")
+            line = _next(q, _stall_s(), tick, lambda: ticket in answers or _STATE["proc"] is not proc)
+            if line is None or line.startswith("P "):
+                continue
+            answers[_STATE["recv"]] = line
+            _STATE["recv"] += 1
+        line = answers.pop(ticket)
+        if not line.startswith("D "):
+            raise RuntimeError(line[2:] if line.startswith("E ") else line)
+        with np.load(line[2:]) as z:
+            out = {k: z[k] for k in ("pe", "cell", "sb", "smin", "key")}
+        out["pe"] = out["pe"] + handle["a"]
+        for f in (handle["task"], line[2:]):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+        return out
+    except Exception as e:  # tout échec du GPU : calcul CPU (même résultat)
+        _gpu_failed(e)
+        return None
+    except BaseException:  # « Arrêter le calcul »
+        _stop()
+        raise
