@@ -1,5 +1,24 @@
 # CAM2027 — Historique
 
+## 0.3.0 — 2026-12-03 (Fraiz 0.3.0)
+
+Titre de la fenêtre « Fraiz 0.3.0 » (plus « alpha » dans le titre ; le repère ALPHA de la barre d'état reste).
+
+- **G-code : mouvements de longueur nulle supprimés** à l'export et dans l'aperçu (1 884 dans une finition en
+  lignes de niveau de la figurine) ; un F écrit sur une ligne supprimée passe au mouvement suivant. Test
+  `test_n7_null_moves`.
+- **Contrôle matière : conseils chiffrés** pour la longueur de coupe (« plus longue d'au moins {d} mm ») et la
+  collision du porte-outil (« augmenter la sortie d'outil d'au moins {d} mm »). Test `test_n7_collision_advice`.
+- **Œil du navigateur sur les aperçus 4 axes** : il cache et montre vraiment le parcours 4 axes (objet
+  « (aperçu) ») et lit la visibilité réelle, pas une icône périmée. Test `test_n7_oeil`.
+- **Carte graphique automatique** (OpenCL) pour les calculs lourds, avec repli sur le processeur.
+- **Réouverture sans recalcul** : un projet 4 axes rouvert garde ses parcours enregistrés ; seules les opérations
+  périmées sont recalculées, une seule fois. Test `test_n7_reopen`.
+- **Palpage dans le repère de la pièce** : valeurs Z (dessus du brut + plaque) et coin (bords du brut) ; le
+  changement d'outil reprend le dessus du brut.
+- **Entaille de la finition 3D rotative avec la T11 corrigée** (C318 : affinage entre les points de descente,
+  plongée sur les marches verticales). Tests `test_n7_t11gouge`, `test_n7_t11gouge_feed`.
+
 ## 0.2.0 — 2026-10-29 (non publiée)
 
 - **[RV]** **Face B d'un gros maillage affichée tout de suite** : une pièce issue d'un gros maillage (surface 3D,
