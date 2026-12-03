@@ -57,8 +57,14 @@ def _f(v):
 
 
 def probe_gcode(machine, mode, corner="front-left", hole_diameter=None, inset=10.0, clearance=5.0, depth=3.0,
-                retract=2.0, wcs="G54", offset_mode="G10"):
-    """Lignes de G-code du palpage ``mode`` (« z », « corner », « hole ») ; voir le docstring du module."""
+                retract=2.0, wcs="G54", offset_mode="G10", stock=None):
+    """Lignes de G-code du palpage ``mode`` (« z », « corner », « hole ») ; voir le docstring du module.
+
+    ``stock`` : limites du brut dans le repère du job (``Project.stock_bounds``). La surface touchée est le dessus
+    du brut et le coin palpé est un coin du brut : les valeurs posées sont celles du programme (dessus du brut à
+    Z12 pour un job dont l'origine est en bas : Z = 12 + plaque, pas Z = plaque, qui décalait toutes les coupes de
+    12 mm ; nuit 7). Sans ``stock`` : dessus du brut à Z0 et coin en X0 Y0 (comme avant). Le centre de trou et le
+    coin intérieur posent toujours 0 sur le trou / les parois : l'origine du job doit y être."""
     p = settings(machine)
     if p is None:
         raise ProbeError("The machine profile has no probe: enter the tip diameter in Machining > Probe the origin.")
@@ -74,6 +80,7 @@ def probe_gcode(machine, mode, corner="front-left", hole_diameter=None, inset=10
     r = 0.5 * float(tip or 0.0)
     feed, travel, plate = float(p["feed_mm_min"]), float(p["travel_mm"]), float(p["plate_thickness_mm"])
     index = WCS.index(wcs) + 1
+    top = float(stock["zmax"]) if stock else 0.0  # dessus du brut, où la plaque de touche est posée
 
     def setaxis(axis, value):
         if offset_mode == "G92":
@@ -83,7 +90,7 @@ def probe_gcode(machine, mode, corner="front-left", hole_diameter=None, inset=10
     out = ["(Fraiz probe origin: %s%s)" % (mode, " " + corner if mode in ("corner", "inner_corner") else ""),
            "M5", "G21", "G90", wcs]
     if mode == "z":
-        out += ["G91", "G38.2 Z-%s F%s" % (_f(travel), _f(feed)), setaxis("Z", plate), "G0 Z%s" % _f(retract),
+        out += ["G91", "G38.2 Z-%s F%s" % (_f(travel), _f(feed)), setaxis("Z", top + plate), "G0 Z%s" % _f(retract),
                 "G90"]
         return out
     if mode == "hole":
@@ -114,21 +121,24 @@ def probe_gcode(machine, mode, corner="front-left", hole_diameter=None, inset=10
                 "G90", "G0 X%s Y%s" % (_f(-sx * inset), _f(-sy * inset))]
         return out
     down = retract + depth
+    # bords du brut touchés au coin (sx, sy : côté extérieur), dans le repère du job
+    ex = (float(stock["xmax"]) if sx > 0 else float(stock["xmin"])) if stock else 0.0
+    ey = (float(stock["ymax"]) if sy > 0 else float(stock["ymin"])) if stock else 0.0
     # plage de départ : la descente passe à côté du bord et le contact latéral l'atteint
     out[0] = "(Fraiz probe origin: %s %s, start %s to %s mm inside both edges)" % (
         mode, corner, _f(max(0.0, inset - clearance - r)), _f(inset + clearance))
     out += ["G91",
-            "G38.2 Z-%s F%s" % (_f(travel), _f(feed)), setaxis("Z", plate), "G0 Z%s" % _f(retract),
+            "G38.2 Z-%s F%s" % (_f(travel), _f(feed)), setaxis("Z", top + plate), "G0 Z%s" % _f(retract),
             # X : hors de la pièce, descente sous le dessus, contact vers la pièce
             "G0 X%s" % _f(sx * (inset + r + clearance)), "G38.3 Z-%s F%s" % (_f(down), _f(feed)),
-            "G38.2 X%s F%s" % (_f(-sx * (2 * clearance + r)), _f(feed)), setaxis("X", sx * r),
+            "G38.2 X%s F%s" % (_f(-sx * (2 * clearance + r)), _f(feed)), setaxis("X", ex + sx * r),
             "G0 X%s" % _f(sx * clearance), "G0 Z%s" % _f(down),
-            "G90", "G0 X%s" % _f(-sx * inset),
+            "G90", "G0 X%s" % _f(ex - sx * inset),
             "G91",
             "G0 Y%s" % _f(sy * (inset + r + clearance)), "G38.3 Z-%s F%s" % (_f(down), _f(feed)),
-            "G38.2 Y%s F%s" % (_f(-sy * (2 * clearance + r)), _f(feed)), setaxis("Y", sy * r),
+            "G38.2 Y%s F%s" % (_f(-sy * (2 * clearance + r)), _f(feed)), setaxis("Y", ey + sy * r),
             "G0 Y%s" % _f(sy * clearance), "G0 Z%s" % _f(down),
-            "G90", "G0 X0 Y0"]
+            "G90", "G0 X%s Y%s" % (_f(ex), _f(ey))]
     return out
 
 
@@ -300,6 +310,7 @@ def add_probe(proj, mode, label=None, **kw):
 
     # sans G20 / G21 : FreeCAD les efface en relisant un parcours enregistré (29 commandes, 28 après réouverture) ;
     # le postprocesseur écrit G21 en tête du programme
+    kw.setdefault("stock", proj.stock_bounds() if proj.has_job else None)  # valeurs du repère du job
     lines = [l for l in probe_gcode(proj.machine, mode, **kw) if l not in ("G20", "G21")]
     job = proj.job
     asm, tool, preset = probe_tool(proj)
@@ -328,7 +339,7 @@ def add_probe(proj, mode, label=None, **kw):
     reg = proj.registry
     reg[op.Name] = {"kind": KIND, "label": op.Label, "order": -1, "assembly_id": asm.id, "tool_id": tool.id,
                     "holder_id": None, "preset_id": preset.id, "values": values, "tool_controller": tc.Name,
-                    "toolbit": toolbit.Name, "params": dict(kw, mode=mode), "ignored_params": [], "warnings": [],
+                    "toolbit": toolbit.Name, "params": dict({k: v for k, v in kw.items() if k != "stock"}, mode=mode), "ignored_params": [], "warnings": [],
                     "index_deg": None}
     proj._save_registry(reg)
     proj.move_operation_to(op, 0)

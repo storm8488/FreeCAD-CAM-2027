@@ -259,8 +259,11 @@ def _z_zero_short(job):
     stock = getattr(job, "Stock", None)
     if stock is None or stock.Shape.isNull():
         return None
-    z = zero_reference(stock_bounds(job))[0]
-    return {"top of the stock": "on the stock top", "bottom of the stock": "on the stock bottom"}.get(z)
+    bounds = stock_bounds(job)
+    z = zero_reference(bounds)[0]
+    if z == "bottom of the stock":  # the new tool is touched off on the top: the value to set there (night 7)
+        return "on the stock bottom, stock top at Z%.2f" % bounds["zmax"]
+    return {"top of the stock": "on the stock top"}.get(z)
 
 
 def sheet_outputs(job):

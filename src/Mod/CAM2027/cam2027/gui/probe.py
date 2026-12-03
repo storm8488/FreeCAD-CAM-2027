@@ -98,7 +98,8 @@ class ProbeDialog(QtWidgets.QDialog):
         self.hole.setEnabled(mode == "hole")
         try:
             mode, kw = self.options()
-            self.preview.setPlainText("\n".join(probemod.probe_gcode(self.machine(), mode, **kw)))
+            stock = self.proj.stock_bounds() if self.proj.has_job else None  # comme l'opération créée
+            self.preview.setPlainText("\n".join(probemod.probe_gcode(self.machine(), mode, stock=stock, **kw)))
             self.status.setText("")
             self.ok = True
         except Exception as exc:
