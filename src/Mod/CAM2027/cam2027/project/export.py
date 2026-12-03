@@ -166,8 +166,60 @@ def _postprocess(job):
     for name, gcode in sections:
         if not isinstance(gcode, str):
             gcode = str(gcode)
-        out.append((name, tool_change_stops(flat_comments(gcode), z_short)[0]))
+        out.append((name, drop_zero_moves(tool_change_stops(flat_comments(gcode), z_short)[0])))
     return out
+
+
+_LINE_WORD = re.compile(r"([A-Za-z])\s*([-+]?\d*\.?\d+)")
+_AXES = "XYZABC"
+#: codes G qui déplacent ou décalent l'origine : la position suivie n'est plus sûre
+_G_FORGET = {"10", "28", "30", "53", "54", "55", "56", "57", "58", "59", "91", "92"}
+
+
+def drop_zero_moves(gcode):
+    """Retire les G1 de longueur nulle (mêmes coordonnées que la position précédente, arrondies par le
+    postprocesseur) : l'Adaptatif en écrivait des centaines. Sont gardées toutes les lignes qui portent autre chose
+    qu'un déplacement (nouveau F, M, S, T, commentaire, numéro de ligne N), les arcs, les G0, tout le mode relatif
+    ou temps inverse, et la ligne qui suit une position incertaine (G91, G92, G53...)."""
+    pos, motion, feed, relative, inverse = {}, None, None, False, False
+    out = []
+    for line in gcode.splitlines(True):
+        body = line.rstrip("\r\n")
+        has_comment = "(" in body or ";" in body
+        words = [(m.group(1).upper(), m.group(2)) for m in _LINE_WORD.finditer(_COMMENT.sub("", body.split(";")[0]))]
+        gs = [v.lstrip("0") or "0" for k, v in words if k == "G"]
+        gs = [g[:-2] if g.endswith(".0") else g for g in gs]
+        for g in gs:
+            if g in ("0", "1", "2", "3"):
+                motion = g
+            elif g == "90":
+                relative = False
+            elif g == "91":
+                relative = True
+            elif g == "93":
+                inverse = True
+            elif g == "94":
+                inverse = False
+        if any(g in _G_FORGET for g in gs):
+            pos = {}
+        axes = {k: float(v) for k, v in words if k in _AXES}
+        others = [k for k, _v in words if k not in _AXES and k not in "GFN"]
+        new_feed = next((float(v) for k, v in words if k == "F"), None)
+        keep = True
+        if axes and not relative and motion is not None:
+            if (motion == "1" and not has_comment and not others and not inverse and not any(g in _G_FORGET for g in gs)
+                    and [g for g in gs if g != "1"] == [] and all(pos.get(k) == v for k, v in axes.items())
+                    and (new_feed is None or new_feed == feed)):
+                keep = False
+            else:
+                pos.update(axes)
+        elif axes:
+            pos = {}  # relatif : position suivie perdue
+        if new_feed is not None:
+            feed = new_feed
+        if keep:
+            out.append(line)
+    return "".join(out)
 
 
 #: origine XY nommée comme dans « Dimensions du brut » (fractions de la longueur et de la largeur du brut)
