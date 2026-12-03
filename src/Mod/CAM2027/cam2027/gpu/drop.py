@@ -254,24 +254,6 @@ inline real contact(real x, real R, int kind, const real *P, real ax, real ay, r
     return best;
 }
 
-/* torique : comme ``contact`` (sommets, facette, puis arêtes), avec ``cur`` la meilleure pointe déjà trouvée pour
-   ce point : les arêtes qui ne peuvent pas la dépasser sautent le solveur d'ellipse (résultat inchangé, car le
-   maximum est pris ensuite) */
-inline real contact_bull(real x, real R, const real *P, real ax, real ay, real az, real bx, real by, real bz,
-                         real cx, real cy, real cz, real nx, real ny, real nz, int face, real cur) {
-    real best = -INFINITY, q, rho = 0.0;
-    /* tout contact est sous le point touché, donc sous le plus haut sommet : facette entière écartée */
-    if (fmax(az, fmax(bz, cz)) + 1e-6 <= cur) return -INFINITY;
-    q = sqrt((x - ax) * (x - ax) + ay * ay); if (q <= R) best = fmax(best, az - cutter_height(q, R, 2, P));
-    q = sqrt((x - bx) * (x - bx) + by * by); if (q <= R) best = fmax(best, bz - cutter_height(q, R, 2, P));
-    q = sqrt((x - cx) * (x - cx) + cy * cy); if (q <= R) best = fmax(best, cz - cutter_height(q, R, 2, P));
-    if (face) best = fmax(best, facet_tip(x, P[0], P[1], P[1], ax, ay, az, bx, by, cx, cy, nx, ny, nz, &rho));
-    best = fmax(best, bull_edge(x, R, P[0], P[1], ax, ay, az, bx, by, bz, fmax(best, cur)));
-    best = fmax(best, bull_edge(x, R, P[0], P[1], bx, by, bz, cx, cy, cz, fmax(best, cur)));
-    best = fmax(best, bull_edge(x, R, P[0], P[1], cx, cy, cz, ax, ay, az, fmax(best, cur)));
-    return best;
-}
-
 #define GP 8
 #define WG 64
 
@@ -297,9 +279,8 @@ inline real contact_bull(real x, real R, const real *P, real ax, real ay, real a
             }                                                                                                \
             for (int q = 0; q < GP; ++q)                                                                     \
                 if (q < np)                                                                                  \
-                    best[q] = fmax(best[q], kind == 2                                                        \
-                        ? contact_bull(xs[q], R, P, ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz, face, best[q]) \
-                        : contact(xs[q], R, kind, P, ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz, face));      \
+                    best[q] = fmax(best[q], contact(xs[q], R, kind, P, ax, ay, az, bx, by, bz, cx, cy, cz,   \
+                                                    nx, ny, nz, face));                                      \
         }                                                                                                    \
     }
 
@@ -357,6 +338,122 @@ void drop(__global const real *tri, __global const real *txmin,
         barrier(CLK_LOCAL_MEM_FENCE);
     }
     /* pointe jamais au-delà de l'axe (rotary._drop : np.maximum(z, 0)) ; rien trouvé : NaN */
+    if (lid < np) {
+        real b = red[lid * WG];
+        out[p0 + lid] = isinf(b) ? NAN : fmax(b, 0.0);
+    }
+}
+
+/* torique en deux passes (même découpage en groupes, mêmes facettes que ``drop``) : 1) sommets et plans des facettes
+   (bon marché) ; maximum du groupe par point mis en commun (mémoire locale) ; 2) arêtes (solveur d'ellipse), avec
+   ce maximum comme borne : une arête (ou une facette entière, par son plus haut sommet) qui ne peut pas le dépasser
+   saute le solveur. Le maximum final est celui de ``drop`` (borne = un contact réel, rejet à 1e-6 mm de marge). */
+#define BULL_TRIANGLE(T, PASS)                                                                                \
+    {                                                                                                         \
+        __global const real *p = tri + 9 * (long)(T);                                                        \
+        real ax = p[0], ay = p[1] * c - p[2] * s - dy, az = p[1] * s + p[2] * c;                              \
+        real bx = p[3], by = p[4] * c - p[5] * s - dy, bz = p[4] * s + p[5] * c;                              \
+        real cx = p[6], cy = p[7] * c - p[8] * s - dy, cz = p[7] * s + p[8] * c;                              \
+        if (fmax(az, fmax(bz, cz)) > zcut                                                                     \
+            && !(fmin(ax, fmin(bx, cx)) > xhi + R || fmax(ax, fmax(bx, cx)) < xlo - R)                        \
+            && !(fmin(ay, fmin(by, cy)) > R || fmax(ay, fmax(by, cy)) < -R)) {                               \
+            if (PASS == 0) {                                                                                  \
+                real ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;      \
+                real nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;                  \
+                real nl = sqrt(nx * nx + ny * ny + nz * nz);                                                  \
+                int face = 0;                                                                                 \
+                if (nl > 0.0) {                                                                               \
+                    nx /= nl; ny /= nl; nz /= nl;                                                             \
+                    if (nz < 0.0) { nx = -nx; ny = -ny; nz = -nz; }                                           \
+                    face = nz >= OCL_TOL;                                                                     \
+                }                                                                                             \
+                for (int q = 0; q < GP; ++q)                                                                  \
+                    if (q < np) {                                                                             \
+                        real x = xs[q], v, rho;                                                               \
+                        v = sqrt((x - ax) * (x - ax) + ay * ay);                                              \
+                        if (v <= R) best[q] = fmax(best[q], az - bull_h(v, P[0], P[1]));                     \
+                        v = sqrt((x - bx) * (x - bx) + by * by);                                              \
+                        if (v <= R) best[q] = fmax(best[q], bz - bull_h(v, P[0], P[1]));                     \
+                        v = sqrt((x - cx) * (x - cx) + cy * cy);                                              \
+                        if (v <= R) best[q] = fmax(best[q], cz - bull_h(v, P[0], P[1]));                     \
+                        if (face)                                                                             \
+                            best[q] = fmax(best[q], facet_tip(x, P[0], P[1], P[1], ax, ay, az, bx, by, cx, cy, \
+                                                              nx, ny, nz, &rho));                             \
+                    }                                                                                         \
+            } else {                                                                                          \
+                real zt = fmax(az, fmax(bz, cz)) + 1e-6;                                                      \
+                for (int q = 0; q < GP; ++q)                                                                  \
+                    if (q < np && zt > best[q]) {                                                             \
+                        real x = xs[q];                                                                       \
+                        best[q] = fmax(best[q], bull_edge(x, R, P[0], P[1], ax, ay, az, bx, by, bz, best[q])); \
+                        best[q] = fmax(best[q], bull_edge(x, R, P[0], P[1], bx, by, bz, cx, cy, cz, best[q])); \
+                        best[q] = fmax(best[q], bull_edge(x, R, P[0], P[1], cx, cy, cz, ax, ay, az, best[q])); \
+                    }                                                                                         \
+            }                                                                                                 \
+        }                                                                                                     \
+    }
+
+__kernel __attribute__((reqd_work_group_size(WG, 1, 1)))
+void drop_bull(__global const real *tri, __global const real *txmin,
+               __global const int *s_start, __global const int *s_ids, __global const int *l_start,
+               __global const int *l_ids, const real L0,
+               __global const real *px, __global const int *pjob, __global const int *gstart,
+               __global const int *gcount, __global const real *jc, __global const real *js, __global const real *jdy,
+               __global const int *jsec, const real R, const int kind, __global const real *cp, const real zcut,
+               const int goff, __global real *out) {
+    __local real red[WG * GP];
+    real P[8];
+    for (int i = 0; i < 8; ++i) P[i] = cp[i];
+    int g = get_group_id(0) + goff;
+    int lid = get_local_id(0);
+    int p0 = gstart[g], np = gcount[g];
+    int j = pjob[p0];
+    real xs[GP], best[GP];
+    real xlo = INFINITY, xhi = -INFINITY;
+    for (int q = 0; q < GP; ++q) {
+        xs[q] = px[p0 + (q < np ? q : 0)];
+        best[q] = -INFINITY;
+        xlo = fmin(xlo, xs[q]); xhi = fmax(xhi, xs[q]);
+    }
+    real c = jc[j], s = js[j], dy = jdy[j];
+    int sec = jsec[j];
+    real lo = xlo - R - L0, hi = xhi + R;
+    int a = s_start[sec], b = s_start[sec + 1];
+    while (a < b) {
+        int m = a + ((b - a) >> 1);
+        if (txmin[s_ids[m]] < lo) a = m + 1; else b = m;
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass == 1) {   /* maximum du groupe (sommets et plans) : borne de départ de chaque fil */
+            for (int q = 0; q < GP; ++q) red[q * WG + lid] = best[q];
+            barrier(CLK_LOCAL_MEM_FENCE);
+            for (int h = WG / 2; h > 0; h >>= 1) {
+                if (lid < h)
+                    for (int q = 0; q < GP; ++q) red[q * WG + lid] = fmax(red[q * WG + lid], red[q * WG + lid + h]);
+                barrier(CLK_LOCAL_MEM_FENCE);
+            }
+            for (int q = 0; q < GP; ++q) best[q] = red[q * WG];
+            barrier(CLK_LOCAL_MEM_FENCE);
+        }
+        int k1 = s_start[sec + 1];
+        for (int k = a + lid; k < k1; k += WG) {
+            int t = s_ids[k];
+            if (txmin[t] > hi) break;
+            BULL_TRIANGLE(t, pass)
+        }
+        k1 = l_start[sec + 1];
+        for (int k = l_start[sec] + lid; k < k1; k += WG) {
+            int t = l_ids[k];
+            BULL_TRIANGLE(t, pass)
+        }
+    }
+    for (int q = 0; q < GP; ++q) red[q * WG + lid] = best[q];
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for (int h = WG / 2; h > 0; h >>= 1) {
+        if (lid < h)
+            for (int q = 0; q < GP; ++q) red[q * WG + lid] = fmax(red[q * WG + lid], red[q * WG + lid + h]);
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
     if (lid < np) {
         real b = red[lid * WG];
         out[p0 + lid] = isinf(b) ? NAN : fmax(b, 0.0);
@@ -526,6 +623,7 @@ class Engine(object):
         self.queue = cl.CommandQueue(self.ctx)
         self.prg = cl.Program(self.ctx, KERNEL).build()
         self.kernel = cl.Kernel(self.prg, "drop")
+        self.kernel_bull = cl.Kernel(self.prg, "drop_bull")  # torique : deux passes (borne commune)
         self.rate = None  # tests facette-point par seconde (mesuré)
         self.model_key = None
         self.grids = {}
@@ -649,9 +747,10 @@ class Engine(object):
             b = int(np.searchsorted(cum, (cum[a - 1] if a else 0) + budget, "right"))
             b = min(ng, max(b, a + 1))
             t0 = time.perf_counter()
-            self.kernel(self.queue, ((b - a) * 64,), (64,), self.tri_buf, self.txmin_buf, g["s_start_buf"],
-                        g["s_ids_buf"], g["l_start_buf"], g["l_ids_buf"], np.float64(g["L0"]), *bufs,
-                        np.float64(R), np.int32(kind), cbuf, np.float64(zcut), np.int32(a), obuf)
+            kern = self.kernel_bull if kind == KINDS["bull"] else self.kernel  # torique : noyau en deux passes
+            kern(self.queue, ((b - a) * 64,), (64,), self.tri_buf, self.txmin_buf, g["s_start_buf"],
+                 g["s_ids_buf"], g["l_start_buf"], g["l_ids_buf"], np.float64(g["L0"]), *bufs,
+                 np.float64(R), np.int32(kind), cbuf, np.float64(zcut), np.int32(a), obuf)
             self.queue.finish()
             dt = time.perf_counter() - t0
             work = float(cum[b - 1] - (cum[a - 1] if a else 0))
