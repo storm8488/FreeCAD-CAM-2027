@@ -176,6 +176,10 @@ class TestRebuildWorkers(unittest.TestCase):
         self.saved_min = importers.LIGHT_SURFACE_MIN_FACETS
         importers.LIGHT_SURFACE_MIN_FACETS = 500
         self.tmp = tempfile.mkdtemp(prefix="f8-workers-")
+        # cache des surfaces (P2) propre à ce test, vide : sinon une entrée laissée par une suite précédente dans le
+        # cache du profil sert la surface sans les processus de calcul et ce test ne vérifie plus rien
+        self.saved_cache = importers.SURFACE_CACHE_ROOT
+        importers.SURFACE_CACHE_ROOT = os.path.join(self.tmp, "surface-cache")
         self.name = "cam2027.project.parallel_surface"
         self.saved_mod = sys.modules.get(self.name)
         fake = types.ModuleType(self.name)
@@ -193,6 +197,7 @@ class TestRebuildWorkers(unittest.TestCase):
         import cam2027.project as pkg
 
         self.importers.LIGHT_SURFACE_MIN_FACETS = self.saved_min
+        self.importers.SURFACE_CACHE_ROOT = self.saved_cache
         if self.saved_mod is None:
             sys.modules.pop(self.name, None)
         else:
