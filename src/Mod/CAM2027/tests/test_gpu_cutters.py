@@ -166,20 +166,23 @@ class TestCutterShape(unittest.TestCase):
                 self.assertIsNone(runner.rotary_heights(model, _jobs()[:2], c))
                 self.assertEqual(runner.status(), (False, "not started"))
 
-    def test_bull_stays_on_cpu_by_default(self):
-        """Torique : pas plus rapide que le CPU, donc CPU sauf ``CAM2027_GPU_BULL=1`` (aucun processus lancé)."""
+    def test_bull_on_gpu_by_default(self):
+        """Torique : sur la carte par défaut (noyau en deux passes, plus rapide que le CPU sur la carpe et la
+        figurine) ; ``CAM2027_GPU_BULL=0`` la renvoie sur le CPU (aucun processus lancé)."""
         from cam2027.gpu import runner
         from cam2027.project import rotary
 
         model = _bumpy_model(40, 40)
         bull = rotary.cutter_from_spec(SPECS["bull_r1"])
-        self.assertIsNotNone(runner.cutter_shape(bull))  # forme reconnue : seul le choix par défaut l'écarte
+        self.assertIsNotNone(runner.cutter_shape(bull))
         with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0", CAM2027_GPU_BULL=None):
+            self.assertTrue(runner.wanted(model, _jobs()[:2], bull))
+        with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0", CAM2027_GPU_BULL="1"):
+            self.assertTrue(runner.wanted(model, _jobs()[:2], bull))
+        with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0", CAM2027_GPU_BULL="0"):
             self.assertFalse(runner.wanted(model, _jobs()[:2], bull))
             self.assertIsNone(runner.rotary_heights(model, _jobs()[:2], bull))
             self.assertEqual(runner.status(), (False, "not started"))
-        with _Env(CAM2027_GPU="1", CAM2027_GPU_MIN="0", CAM2027_GPU_BULL="1"):
-            self.assertTrue(runner.wanted(model, _jobs()[:2], bull))
 
 
 @unittest.skipUnless(_gpu_available(), "pyopencl (CAM2027_GPU_SITE) or an OpenCL GPU with double precision missing")
