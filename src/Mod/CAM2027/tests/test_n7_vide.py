@@ -96,5 +96,24 @@ class TestC160EdgesNeeded(_Tray):
             self.assertEqual(self.proj.operation_state(op), "computed", kind)
 
 
+class TestC161FlatsTooNarrow(_Tray):
+    def test_face_mill_24_refused_with_largest_fit(self):
+        """Fraise à surfacer Ø24 : aucune zone plane ne la contient : refus qui donne la plus grande fraise qui passe
+        (alvéoles 24 x 22 : 22 mm)."""
+        tool, asm = self.face_mill
+        with self.assertRaises(UserError) as cm:
+            self.add("flat3d", tool, asm, [(self.model, [])])
+        text = str(cm.exception)
+        self.assertIn("24 mm", text)
+        self.assertIn("largest tool that fits: 22", text)
+        self.assertEqual(self.proj.operations(), [])
+
+    def test_6mm_still_finishes_the_flats(self):
+        tool = self.lib.search("6 mm compression")[0]
+        op, _rec = self.add("flat3d", tool, self.lib.assemblies_for_tool(tool.id)[0].id, [(self.model, [])])
+        self.proj.compute()
+        self.assertEqual(self.proj.operation_state(op), "computed")
+
+
 if __name__ == "__main__":
     unittest.main()

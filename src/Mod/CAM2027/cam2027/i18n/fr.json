@@ -2413,5 +2413,6 @@
   "No: they keep the old tool until you choose it again in their Tool block.": "Sinon, elles gardent l'ancien outil jusqu'à ce que vous le choisissiez à nouveau dans leur bloc Outil.",
   "Update and recompute": "Mettre à jour et recalculer",
   "Keep the old tool": "Garder l'ancien outil",
-  "{op}: on a whole 3D part, select the edges to follow in the 3D view (click, Ctrl+click), then add the operation again": "{op} : sur une pièce 3D entière, Fraiz ne sait pas quelles arêtes suivre : sélectionnez les arêtes dans la vue 3D (clic, Ctrl+clic), puis ajoutez de nouveau l'opération"
+  "{op}: on a whole 3D part, select the edges to follow in the 3D view (click, Ctrl+click), then add the operation again": "{op} : sur une pièce 3D entière, Fraiz ne sait pas quelles arêtes suivre : sélectionnez les arêtes dans la vue 3D (clic, Ctrl+clic), puis ajoutez de nouveau l'opération",
+  "Flat finishing: the {d} mm tool is wider than every flat area of the part (largest tool that fits: {fit} mm; the tool stays inside each flat area): choose a smaller tool": "Finition des plats : la fraise de {d} mm est plus large que toutes les zones planes de la pièce (plus grande fraise qui passe : {fit} mm ; la fraise reste à l'intérieur de chaque zone plane) : choisissez une fraise plus petite"
 }
