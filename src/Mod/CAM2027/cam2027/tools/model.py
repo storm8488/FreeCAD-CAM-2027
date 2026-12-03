@@ -557,15 +557,45 @@ class ToolDefinition(object):
     def type_label(self):
         return TOOL_TYPES[self.tool_type][0]
 
-    def silhouette(self):
+    def silhouette(self, round_tips=False):
         """Profil de révolution simplifié (liste de segments bas->haut) pour l'aperçu.
 
-        Approximation : la partie taillée est un cylindre (ou un cône pour les
-        pointes), suivie de l'épaulement puis des segments de queue.
+        ``round_tips`` (aperçu seulement) : les bouts arrondis sont échantillonnés sur leur arc ; sinon la partie taillée est un
+        cylindre ou un cône (enveloppe prudente du contrôle matière, inchangée). Puis suivis du corps,
+        de l'épaulement puis des segments de queue.
         """
         g = self.geometry
         segs = []
-        if self.tool_type in ("vbit", "engrave", "chamfer", "drill"):
+        if round_tips and self.tool_type in ("ballend", "bullnose", "taperedball") and (
+            self.tool_type != "bullnose" or g.corner_radius
+        ):
+            radius = g.diameter / 2.0
+            flat, half, top_d = 0.0, 0.0, g.diameter
+            if self.tool_type == "bullnose":
+                radius = g.corner_radius
+                flat = g.diameter / 2.0 - radius
+            elif self.tool_type == "taperedball":
+                ball_d, top_d, half_deg = tapered_ball_cutter(g)
+                radius, half = ball_d / 2.0, math.radians(half_deg)
+            arc_h = min(radius * (1.0 - math.sin(half)), g.flute_length)
+            end_angle = math.acos(1.0 - arc_h / radius)
+            z, r = 0.0, flat
+            # 24 chords per quarter-circle: smooth at preview size, with no flat tip.
+            for i in range(1, 25):
+                angle = end_angle * i / 24.0
+                next_z = arc_h if i == 24 else radius * (1.0 - math.cos(angle))
+                next_r = flat + radius * math.sin(angle)
+                segs.append(Segment(2.0 * r, 2.0 * next_r, next_z - z))
+                z, r = next_z, next_r
+            if g.flute_length > z:
+                # The tapered ball meets the cone tangentially; stop at the shank diameter.
+                cone_top = g.flute_length
+                if half > 0:
+                    cone_top = min(cone_top, z + (top_d / 2.0 - r) / math.tan(half))
+                segs.append(Segment(2.0 * r, top_d, cone_top - z))
+                if cone_top < g.flute_length:
+                    segs.append(Segment(top_d, top_d, g.flute_length - cone_top))
+        elif self.tool_type in ("vbit", "engrave", "chamfer", "drill"):
             half = math.radians(g.tip_included_angle_deg / 2.0)
             tip = g.tip_diameter or 0.0
             cone_h = (g.diameter - tip) / 2.0 / math.tan(half) if half > 0 else 0.0
