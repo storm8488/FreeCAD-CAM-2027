@@ -26,6 +26,14 @@ def verification_rows(rep):
              else tr("height map, {res} mm grid, 3 axes", res="%g" % rep["resolution"]))
     if not rep.get("simulated"):
         rows.append((tr("Gouges on the part"), "not_checked", tr("No operation simulated"), scope))
+    elif rep.get("drawing"):  # [C159] dessin 2D : le panneau est le brut, seules les coupes hors du dessin comptent
+        if rep["gouge_max"] > tol:
+            x, y, _z = rep["gouge_at"]
+            rows.append((tr("Cuts outside the drawing"), "danger",
+                         tr("The tool cuts {d} mm into the panel outside its drawing (worst at X {x} Y {y}, {n} cells)",
+                            d="%.2f" % rep["gouge_max"], x="%.1f" % x, y="%.1f" % y, n=rep["gouge_cells"]), scope))
+        else:
+            rows.append((tr("Cuts outside the drawing"), "ok", tr("None found: every cut stays on its drawing (tolerance {t} mm)", t="%g" % tol), scope))
     elif rep["gouge_max"] > tol:
         x, y, _z = rep["gouge_at"]
         rows.append((tr("Gouges on the part"), "danger",

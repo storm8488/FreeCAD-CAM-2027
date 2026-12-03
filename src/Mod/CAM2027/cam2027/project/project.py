@@ -961,7 +961,12 @@ class Project(object):
         no_holder = []
         bones = []  # os des dogbones : ((x0, y0), (x1, y1), rayon de la fraise)
         cutters = []  # formes de fraise simulées : coins intérieurs hors de leur portée comptés à part
+        # [C159] job dessin 2D : le panneau est le brut, pas la pièce ; seule une coupe hors de la région du dessin
+        # de son opération est une entaille
+        panel = sheetmod.job_panel(self.job)
+        intended = None if panel is None else sim._np().zeros((zmap.nx, zmap.ny), dtype=bool)
         for obj, base, rec, asm, tool, holder, profile, segments in self.cut_operations(skipped, approximations):
+            before = None if panel is None else zmap.top.copy()
             envelope = sim.Envelope.from_assembly(asm, tool, holder)
             shape = (profile.kind, profile.radius, profile.corner_radius, profile.tip_radius, profile.included_angle_deg)
             if shape not in [s for s, _p in cutters]:
@@ -1063,26 +1068,48 @@ class Project(object):
                     flush()
             flush()
             simulated.append(obj.Label)
-        heights, low = sim.model_heights(zmap, [o.Shape for o in self.job.Model.Group if getattr(o, "Shape", None)],
-                                         lateral=sim.WALL_TOLERANCE)
-        self._thread_the_holes(zmap, heights)
-        self._thread_the_holes(zmap, low)
-        # entailles vérifiées en 3D : vraie pénétration au lieu de la hauteur de paroi (trous filetés déjà
-        # écartés : ils ne sont plus candidats)
-        low = sim.refine_gouges(zmap, [o.Shape for o in self.job.Model.Group if getattr(o, "Shape", None)], low, tolerance)
-        # dépassement voulu des dogbones (r·(1 - 1/√2) dans un angle droit) : zone des os hors des entailles,
-        # signalé à part
-        overcut = {"gouge_max": 0.0, "gouge_cells": 0, "gouge_at": None}
-        if bones:
+            if panel is not None:
+                # portée : la fraise suit le tracé à un rayon, entrée / sortie en arc comprises (rayon ``LeadRadius``,
+                # celui de la fraise par défaut) : 2 r + 2 R du tracé (+ marge)
+                lead = getattr(base, "LeadRadius", 0.0)
+                lead = max(profile.radius, float(getattr(lead, "Value", lead) or 0.0))
+                zone = None
+                if not any(dressupmod.dressup_kind(d) in ("pattern", "leads") for d in dressupmod.dressup_chain(obj)):
+                    zone = sheetmod.cut_zone(zmap, base, 2.0 * profile.radius + 2.0 * lead + max(1.0, 2.0 * zmap.res))
+                # pas sur un dessin (surfaçage du panneau, pièce 3D) ou recopiée / prolongée ailleurs par un habillage
+                # (motif, entrées-sorties) : ce qu'elle coupe est voulu
+                intended |= (zmap.top < before - tolerance) if zone is None else zone
+        if panel is not None:
             np = sim._np()
-            bone_zone = sim.bone_mask(zmap, bones)
-            overcut = sim.compare(zmap, heights, tolerance, gouge_heights=np.where(bone_zone, low, -np.inf))
-            low = np.where(bone_zone, -np.inf, low)
-        # [C090] coins intérieurs plus serrés que la fraise : matière impossible à enlever, signalée à part
-        reachable = sim.reachable_heights(zmap, heights, [p for _s, p in cutters]) if cutters else None
-        report = sim.compare(zmap, heights, tolerance, gouge_heights=low, reachable=reachable)
-        report["dogbone_overcut"] = {"bones": len(bones), "max": overcut["gouge_max"], "cells": overcut["gouge_cells"],
-                                     "at": overcut["gouge_at"]}
+            bb = panel.Shape.BoundBox
+            on_panel = ((zmap.xs >= bb.XMin)[:, None] & (zmap.xs <= bb.XMax)[:, None]
+                        & (zmap.ys >= bb.YMin)[None, :] & (zmap.ys <= bb.YMax)[None, :])
+            low = np.where(on_panel & ~intended, bb.ZMax, -np.inf)
+            report = sim.compare(zmap, low, tolerance)
+            # pas de surface de pièce : ni reste ni coins à mesurer
+            report.update(part_cells=0, leftover_max=0.0, leftover_mean=0.0, leftover_at=None, drawing=True,
+                          dogbone_overcut={"bones": len(bones), "max": 0.0, "cells": 0, "at": None})
+        else:
+            heights, low = sim.model_heights(zmap, [o.Shape for o in self.job.Model.Group if getattr(o, "Shape", None)],
+                                             lateral=sim.WALL_TOLERANCE)
+            self._thread_the_holes(zmap, heights)
+            self._thread_the_holes(zmap, low)
+            # entailles vérifiées en 3D : vraie pénétration au lieu de la hauteur de paroi (trous filetés déjà
+            # écartés : ils ne sont plus candidats)
+            low = sim.refine_gouges(zmap, [o.Shape for o in self.job.Model.Group if getattr(o, "Shape", None)], low, tolerance)
+            # dépassement voulu des dogbones (r·(1 - 1/√2) dans un angle droit) : zone des os hors des entailles,
+            # signalé à part
+            overcut = {"gouge_max": 0.0, "gouge_cells": 0, "gouge_at": None}
+            if bones:
+                np = sim._np()
+                bone_zone = sim.bone_mask(zmap, bones)
+                overcut = sim.compare(zmap, heights, tolerance, gouge_heights=np.where(bone_zone, low, -np.inf))
+                low = np.where(bone_zone, -np.inf, low)
+            # [C090] coins intérieurs plus serrés que la fraise : matière impossible à enlever, signalée à part
+            reachable = sim.reachable_heights(zmap, heights, [p for _s, p in cutters]) if cutters else None
+            report = sim.compare(zmap, heights, tolerance, gouge_heights=low, reachable=reachable)
+            report["dogbone_overcut"] = {"bones": len(bones), "max": overcut["gouge_max"], "cells": overcut["gouge_cells"],
+                                         "at": overcut["gouge_at"]}
         checked = bool(simulated)
         not_run = [label for label, _r in skipped]
 
@@ -1186,7 +1213,7 @@ class Project(object):
                 "no_holder": col["no_holder"], "clamps_defined": col["clamps_defined"],
                 "not_run": [str(x) for x in col["not_run"]],
                 "gouge_max": report["gouge_max"], "gouge_at": list(report["gouge_at"]) if report["gouge_at"] else None,
-                "tolerance": report["tolerance"], "rotary": bool(report.get("rotary"))}
+                "tolerance": report["tolerance"], "rotary": bool(report.get("rotary")), "drawing": bool(report.get("drawing"))}
         if "MaterialCheck" not in self.info.PropertiesList:
             self.info.addProperty("App::PropertyString", "MaterialCheck", "CAM2027", "Last material / collision check (JSON)")
             self.info.setEditorMode("MaterialCheck", 1)
@@ -1272,8 +1299,12 @@ class Project(object):
         if last["gouge_max"] > last["tolerance"] and last["gouge_at"]:
             rep = last
             x, y, _z = rep["gouge_at"]
-            issues.append(("error", Msg("material check: the tool cuts {d:.2f} mm into the part (worst at X {x:.1f} Y {y:.1f})",
-                                        d=rep["gouge_max"], x=x, y=y)))
+            if rep.get("drawing"):  # [C159] dessin 2D : coupe hors de la région de son dessin
+                issues.append(("error", Msg("material check: the tool cuts {d:.2f} mm into the panel outside its drawing (worst at X {x:.1f} Y {y:.1f})",
+                                            d=rep["gouge_max"], x=x, y=y)))
+            else:
+                issues.append(("error", Msg("material check: the tool cuts {d:.2f} mm into the part (worst at X {x:.1f} Y {y:.1f})",
+                                            d=rep["gouge_max"], x=x, y=y)))
         for event in col["events"]:
             kind, label, index, at = event[0], event[1], event[2], event[3]
             where = "X%.2f Y%.2f Z%.2f" % tuple(at) if at else "?"

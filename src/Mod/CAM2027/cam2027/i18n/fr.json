@@ -2418,5 +2418,11 @@
   "{tool} was changed. These operations use it: {ops}. Update them with the new tool and recompute?": "L'outil {tool} a été modifié. Ces opérations l'utilisent : {ops}. Les mettre à jour avec le nouvel outil et recalculer ?",
   "No: they keep the old tool until you choose it again in their Tool block.": "Sinon, elles gardent l'ancien outil jusqu'à ce que vous le choisissiez à nouveau dans leur bloc Outil.",
   "Update and recompute": "Mettre à jour et recalculer",
-  "Keep the old tool": "Garder l'ancien outil"
+  "Keep the old tool": "Garder l'ancien outil",
+  "Cuts outside the drawing": "Coupes hors du dessin",
+  "The tool cuts {d} mm into the panel outside its drawing (worst at X {x} Y {y}, {n} cells)": "La fraise entre de {d} mm dans le panneau hors de son dessin (pire point X {x} Y {y}, {n} cellules)",
+  "None found: every cut stays on its drawing (tolerance {t} mm)": "Aucune : chaque coupe reste sur son dessin (tolérance {t} mm)",
+  "CUT OUTSIDE THE DRAWING: the tool cuts {d} mm into the panel outside its drawing (worst at X {x} Y {y}, {n} cells)": "COUPE HORS DU DESSIN : la fraise entre de {d} mm dans le panneau hors de son dessin (pire point X {x} Y {y}, {n} cellules)",
+  "No cut outside the drawing: every cut stays on its drawing (tolerance {t} mm)": "Aucune coupe hors du dessin : chaque coupe reste sur son dessin (tolérance {t} mm)",
+  "material check: the tool cuts {d:.2f} mm into the panel outside its drawing (worst at X {x:.1f} Y {y:.1f})": "contrôle matière : la fraise entre de {d:.2f} mm dans le panneau hors de son dessin (pire point X {x:.1f} Y {y:.1f})"
 }
