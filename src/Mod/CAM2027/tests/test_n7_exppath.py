@@ -65,7 +65,8 @@ class TestExportPathRemembered(unittest.TestCase):
 
     def test_opening_keeps_existing_path_and_leaves_default_unstored(self):
         page = self.page()
-        self.assertTrue(page.out.text().endswith(".nc"))
+        # default name: a G-code file named as such (".gcode", like Aspire and the senders; was ".nc")
+        self.assertTrue(page.out.text().endswith(".gcode"), page.out.text())
         page.cancel_button.click()
         self.assertEqual(self.proj.job.PostProcessorOutputFile, "")
         self.proj.job.PostProcessorOutputFile = self.path
@@ -74,6 +75,24 @@ class TestExportPathRemembered(unittest.TestCase):
         page.cancel_button.click()
         self.assertEqual(self.proj.job.PostProcessorOutputFile, self.path)
         self.export.assert_not_called()
+
+    def test_default_extension_is_gcode_and_others_stay_offered(self):
+        """« Pourquoi Fraiz, ce n'est pas des G-code ? » : le nom proposé finit par .gcode ; .nc et .ngc restent
+        acceptés (filtre du dialogue, chemin déjà choisi gardé tel quel)."""
+        from cam2027.gui.qt import QtWidgets
+        from cam2027.project import export, twosided
+
+        self.assertEqual(export.DEFAULT_EXTENSION, ".gcode")
+        page = self.page()
+        with mock.patch.object(QtWidgets.QFileDialog, "getSaveFileName", return_value=("", "")) as dialog:
+            page._pick()
+        name_filter = dialog.call_args[0][3]
+        self.assertTrue(name_filter.startswith("G-code (*.gcode"), name_filter)
+        for ext in ("*.nc", "*.ngc"):
+            self.assertIn(ext, name_filter)
+        # recto-verso : nom sans extension -> même extension par défaut
+        self.assertEqual(twosided.side_path("program", "A"), "program-A.gcode")
+        self.assertEqual(twosided.side_path("part.nc", "B"), "part-B.nc")
 
 
 if __name__ == "__main__":

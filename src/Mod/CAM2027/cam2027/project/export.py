@@ -38,6 +38,9 @@ GRBL_ALLOWED = {
 ALLOWED_BY_CONTROLLER = {"grbl": GRBL_ALLOWED}
 #: tampon de ligne de GRBL 1.1 (``LINE_BUFFER_SIZE``), espaces et commentaires non comptés
 GRBL_LINE_MAX = 80
+#: extension du fichier proposé à l'export : le contenu est du G-code, quel que soit le nom (« .nc » et « .ngc »
+#: restent acceptés ; un chemin déjà choisi dans un projet est gardé tel quel)
+DEFAULT_EXTENSION = ".gcode"
 
 
 def available_postprocessors():

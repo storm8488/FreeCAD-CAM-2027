@@ -54,7 +54,8 @@ class ExportPage(Page):
         form.addRow(tr("Post processor"), self.post)
         self.args = QtWidgets.QLineEdit(proj.job.PostProcessorArgs)
         form.addRow(tr("Arguments"), self.args)
-        default_out = proj.job.PostProcessorOutputFile or os.path.join(self._default_dir(), (proj.doc.Label or "program") + ".nc")
+        default_out = proj.job.PostProcessorOutputFile or os.path.join(
+            self._default_dir(), (proj.doc.Label or "program") + exportmod.DEFAULT_EXTENSION)
         self.out = PathEdit(default_out)
         self.out.textChanged.connect(self._remember_output_path)
         browse = QtWidgets.QPushButton(tr("Browse..."))
@@ -101,7 +102,7 @@ class ExportPage(Page):
         self.proj.job.PostProcessorOutputFile = path
 
     def _pick(self):
-        p, _f = QtWidgets.QFileDialog.getSaveFileName(self, tr("Output file"), self.out.text(), "G-code (*.nc *.gcode *.ngc)")
+        p, _f = QtWidgets.QFileDialog.getSaveFileName(self, tr("Output file"), self.out.text(), "G-code (*.gcode *.nc *.ngc)")
         if p:
             self.out.setText(p)
 

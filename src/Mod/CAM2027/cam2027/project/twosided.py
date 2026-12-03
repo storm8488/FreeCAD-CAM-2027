@@ -754,12 +754,19 @@ def final_part_maps(project, shapes_a=None):
 # -- export ----------------------------------------------------------------------------------------------
 
 
-def export(project, path, **kwargs):
-    """Un fichier G-code par face (``<nom>-A.nc``, ``<nom>-B.nc``) et une fiche par face, complétée par la
-    section « Recto-verso » (retournement, repérage, ordre). Retourne ``{"A": résultat, "B": résultat}``."""
+def side_path(path, side):
+    """Fichier G-code d'une face : ``<nom>-A<extension>`` (sans extension : celle proposée par l'export)."""
     import os
 
+    from . import export as exportmod
+
     base, ext = os.path.splitext(path)
+    return "%s-%s%s" % (base, side, ext or exportmod.DEFAULT_EXTENSION)
+
+
+def export(project, path, **kwargs):
+    """Un fichier G-code par face (``<nom>-A.gcode``, ``<nom>-B.gcode``) et une fiche par face, complétée par la
+    section « Recto-verso » (retournement, repérage, ordre). Retourne ``{"A": résultat, "B": résultat}``."""
     current = project.info.Job
     out = {}
     js = jobs(project)
@@ -783,7 +790,7 @@ def export(project, path, **kwargs):
     try:
         for side in sides:
             set_side(project, side)
-            out[side] = project.export_gcode("%s-%s%s" % (base, side, ext or ".nc"), **kwargs)
+            out[side] = project.export_gcode(side_path(path, side), **kwargs)
             if out[side].get("sheet"):
                 with open(out[side]["sheet"], "a", encoding="utf-8") as fp:
                     fp.write("\n" + setup_text(project, side) + "\n")
