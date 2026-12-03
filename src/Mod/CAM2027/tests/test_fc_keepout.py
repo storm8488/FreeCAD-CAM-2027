@@ -201,11 +201,11 @@ class TestKeepoutToolShape(unittest.TestCase):
                 d0, d1 = (prev[4] if len(prev) > 4 else 0.0), (m[4] if len(m) > 4 else 0.0)
                 dy = min(abs(d0), abs(d1)) if d0 * d1 > 0 else 0.0
                 tilted += dy > 0
-                # le long du segment (X et Z interpolés, 41 points) : à chaque point, écart en X au mandrin grossi
+                # le long du segment (X et Z interpolés, 401 points) : à chaque point, écart en X au mandrin grossi
                 # et dessous de la fraise (bord exact) à cet écart, point par point en Y (descente raide en droite
                 # près du mandrin : sa pointe la plus basse n'est pas au bout le plus proche du mandrin)
-                for j in range(41):
-                    t = j / 40.0
+                for j in range(401):
+                    t = j / 400.0
                     x = prev[1] + t * (m[1] - prev[1])
                     gap = max(x0 - m_ - x, x - x1 - m_, 0.0)
                     if gap >= radius:
@@ -258,8 +258,8 @@ class TestKeepoutToolShape(unittest.TestCase):
             if (m[0] != "rapid" and flat_y and near and abs(dx) > 1e-9 and abs(m[2] - prev[2]) < 1e-9
                     and abs(dz) > rotary.STEEP_SLOPE * abs(dx)):
                 diagonals += 1
-                for j in range(41):
-                    t = j / 40.0
+                for j in range(401):
+                    t = j / 400.0
                     x = prev[1] + t * dx
                     gap = max(x0 - m_ - x, x - x1 - m_, 0.0)
                     if gap >= radius:
@@ -274,6 +274,28 @@ class TestKeepoutToolShape(unittest.TestCase):
             prev = m
         self.assertGreater(len(moves), 100)
 
+
+    def test_steep_clear_keeps_or_refuses_a_diagonal(self):
+        """``_steep_clear`` directement (boule R3, mandrin grossi R22 jusqu'à X 0, brut R20) : une descente raide
+        gardée en droite reste droite à 22,5 mm de l'axe ou plus tout le long, redevient une marche en dessous ;
+        loin du mandrin, ou pas raide, elle n'est pas touchée."""
+        from cam2027.project import rotary
+
+        grown = [(-62.0, 0.0, 22.0)]
+        cutter = _ball()
+
+        def kept(xa, ha, xb, hb, obstacles=grown):
+            run = [(xa, 0.0, ha - 20.0), (xb, 0.0, hb - 20.0)]
+            return rotary._steep_clear(run, [False, True], obstacles, cutter, [], 20.0, 3.0)[1]
+
+        self.assertTrue(kept(0.5, 24.0, 0.75, 23.0))  # 23 mm et plus de l'axe : au-dessus de 22,5
+        self.assertFalse(kept(0.5, 22.6, 0.75, 21.5))  # bout bas à 21,5 (+ bord de la boule) : sous 22,5
+        self.assertFalse(kept(0.5, 23.0, 0.75, 22.4))  # 22,4 + 0,095 de bord à 0,75 mm : 22,495, juste sous 22,5
+        self.assertTrue(kept(0.5, 23.2, 0.75, 22.6))  # 22,6 + bord : au-dessus
+        self.assertTrue(kept(30.5, 22.6, 30.75, 21.5))  # loin du mandrin (plus d'un rayon de fraise)
+        self.assertTrue(kept(0.5, 21.9, 1.0, 21.8))  # pente douce : jamais remise en marche
+        run = [(0.5, 0.0, 2.6), (0.75, 0.0, 1.5)]
+        self.assertEqual(rotary._steep_clear(run, [False, False], grown, cutter, [], 20.0, 3.0), [False, False])
 
 if __name__ == "__main__":
     unittest.main()
