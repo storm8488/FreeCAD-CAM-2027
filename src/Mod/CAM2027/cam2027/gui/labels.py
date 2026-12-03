@@ -11,6 +11,14 @@ from ..i18n import tr
 _ZONES = re.compile(r" ?\((X -?\d[\d.]*\.\.[^()]*)\)")
 
 
+def import_message(names):
+    """Confirmation with at most five object names (C262: large SVG imports)."""
+    objects = ", ".join(names[:5]) or "-"
+    if len(names) > 5:
+        objects += " " + tr("… and {n} more", n=len(names) - 5)
+    return tr("Imported: {objects}", objects=objects)
+
+
 def v_angle(tool):
     """Angle de pointe d'un outil en V (fraise en V, à graver, à chanfreiner), sinon None. Astra C102 : la fraise
     en V 60° d'une gravure se lisait « Ø12.7 » (diamètre de son corps), prise pour une fraise trop grosse."""

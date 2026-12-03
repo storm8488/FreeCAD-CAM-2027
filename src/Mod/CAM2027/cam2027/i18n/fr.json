@@ -919,6 +919,7 @@
   "holder": "porte-outil",
   "Importing {file}...": "Import de {file}...",
   "Imported: {objects}": "Importé : {objects}",
+  "… and {n} more": "… et {n} autres",
   "2D drawing: next, Prepare > Stock and origin > Set..., then Stock shape: Sheet under the 2D drawing.": "Dessin 2D : ensuite, Préparer > Brut et repère > Régler…, puis Forme du brut : Panneau sous le dessin 2D.",
   "Computing the toolpaths...": "Calcul des parcours...",
   "material check: the tool cuts {d:.2f} mm into the part (worst at X {x:.1f} Y {y:.1f})": "contrôle matière : la fraise entre de {d:.2f} mm dans la pièce (pire point X {x:.1f} Y {y:.1f})",
