@@ -624,9 +624,14 @@ class TestGpuMatchesCpu(unittest.TestCase):
                 self.assertEqual(at_start, [None])
                 self.assertTrue(runner.status()[0], runner.status())
                 armed.append(1)
-                outer = runner.rotary_heights(self.model, jobs, self.cutter)
-                self.assertIsNotNone(outer, runner.status())
-                self.assertTrue(inner and inner[0] is not None, runner.status())
+                # l'interface n'est appelée qu'après 50 ms sans ligne du processus GPU : machine chargée, la réponse
+                # peut arriver sans ce temps mort ; l'appel est refait jusqu'à ce que le calcul imbriqué ait eu lieu
+                for _try in range(20):
+                    outer = runner.rotary_heights(self.model, jobs, self.cutter)
+                    self.assertIsNotNone(outer, runner.status())
+                    if started:
+                        break
+                self.assertTrue(inner and inner[0] is not None, (started, runner.status()))
         finally:
             runner._keep_alive = real
         for ref, got in ((cpu, outer), (cpu_in, inner[0])):
