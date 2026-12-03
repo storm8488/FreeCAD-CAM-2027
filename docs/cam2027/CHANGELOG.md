@@ -19,7 +19,10 @@ Titre de la fenêtre « Fraiz 0.3.0 » (plus « alpha » dans le titre ; le rep�
 - **Finition 4 axes plus fine** : les parois raides sont suivies par des droites vérifiées au lieu de marches de la
   largeur de l'échantillon (carpe koï, T11 : marches jusqu'à 0,55 mm, 0 % au-dessus de 0,02 mm après), les creux
   entre deux points sont suivis à 0,01 mm, les descentes raides se font à l'avance de plongée (révision GEN4 5 :
-  les anciens parcours 4 axes sont recalculés une fois). Test `test_finish4_detail`.
+  les anciens parcours 4 axes sont recalculés une fois à l'ouverture). Test `test_finish4_detail`.
+- **Premier recalcul des projets 4 axes existants** : une seule fois (révision GEN4 5), avec la hauteur de crête
+  enregistrée dans chaque opération (0,01 mm pour celles créées avant la 0.3.0 : durée du même ordre qu'avant). Une
+  nouvelle finition 4 axes, à 0,001 mm par défaut, est environ 3 fois plus longue à calculer et à usiner.
 - **Marge renforcée près du mandrin** : une descente raide gardée en droite près du mandrin ou de la contre-pointe
   reste à 0,5 mm de plus que la marge de 2 mm tout le long, sinon la marche d'avant est gardée. Le contrôle du test
   du mandrin se fait le long de chaque segment. Tests `test_fc_keepout`.
