@@ -80,7 +80,76 @@ class TestRotaryMovesPinned(unittest.TestCase):
         self.assertEqual(got, PINNED_MOVES)
 
 
+def _moves_dy(seed=5, n=3000):
+    """Mouvements déroulés décalés en Y (passes inclinées XYZA, reprise 4 axes) : ``_moves`` plus un décalage
+    ``dy`` par mouvement (nul, constant, changeant, pivot sur place)."""
+    rng = random.Random(seed)
+    out = []
+    for kind, x, y, z in _moves(seed, n):
+        r = rng.random()
+        dy = 0.0 if r < 0.2 else (1.5 if r < 0.5 else rng.uniform(-4.0, 4.0))
+        if r > 0.97 and out:  # pivot sur place : même X / Y / Z, décalage changé
+            kind, x, y, z = "cut", out[-1][1], out[-1][2], out[-1][3]
+        out.append((kind, x, y, z, dy))
+    return out
+
+
+class TestTiltedWritersPinned(unittest.TestCase):
+    """Nuit 7 E : écriture XYZA (``rotary.gcode_lines`` avec décalage Y) et son aperçu (``rotary._preview``),
+    figés au bit près avant leur accélération."""
+
+    def test_gcode_lines_and_preview_with_y_offset(self):
+        from cam2027.project import rotary
+
+        moves = _moves_dy()
+        self.assertTrue(rotary.has_y_offset(moves))
+        got = {}
+        for name, sign, rate, prec in (("free", 1, None, 4), ("capped", -1, 2000.0, 4), ("prec3", 1, 900.0, 3)):
+            stats = {}
+            lines = rotary.gcode_lines(moves, 20.0, (0.5, -0.25), sign, 1200.0, 300.0, rate, stats, prec)
+            got[name] = (len(lines), _md5("\n".join(lines)), sorted(stats.items()))
+        got["preview"] = _md5(_vec_text(rotary._preview(moves, 20.0, (0.5, -0.25))))
+        self.assertEqual(got, PINNED_TILTED)
+
+
+class TestEdgeRisePinned(unittest.TestCase):
+    """Nuit 7 E : bord des fraises (``_fine_rise``, ``_rise_table`` : ``_edge_rise`` par OpenCamLib) figé au bit
+    près, relevé avec ``BatchDropCutter`` avant le passage à la chute directe sur la facette."""
+
+    def test_fine_rise_and_rise_table(self):
+        from cam2027.project import rotary
+
+        def h(r):
+            return None if r is None else hashlib.md5(r[0].tobytes() + r[1].tobytes()).hexdigest()
+
+        got = {}
+        for spec in PINNED_RISE:
+            c = rotary.cutter_from_spec(spec)
+            got[spec] = (h(rotary._fine_rise(c)), h(rotary._rise_table(c)))
+        self.assertEqual(got, PINNED_RISE)
+
+
 #: relevés au commit a3cd7ef019 (avant les accélérations de wrap / rotary)
+#: relevés au commit 5b11eb8a35 (avant l'accélération de l'écriture XYZA)
+PINNED_TILTED = {
+    "free": (17041, "7fc5bbeb7752ee7a1a7a35db48863dd3", [("cuts", 16557)]),
+    "capped": (17041, "0ccc52c6932eefe577203691b3a92489",
+               [("cuts", 16557), ("min_feed", 207.21765427181126), ("slowed", 1150)]),
+    "prec3": (17041, "e720bff02d0e97829921e300974b48f3",
+              [("cuts", 16557), ("min_feed", 93.24683304061773), ("slowed", 2655)]),
+    "preview": "cdab407c27e6e4b8beb0764ccb710e33",
+}
+#: relevés au commit 5b11eb8a35 (``BatchDropCutter`` sur une facette)
+PINNED_RISE = {
+    ("drop", 6.0, 3.0, 50.0): ("e4e42187b4eb1357c68decc69032fad4", "b4b767538d93254cbac63fd9ed471351"),
+    ("drop", 6.0, 1.0, 50.0): ("1d55b3639211c79d0fa5115b2e422a36", "b700c0ef597555984c2fc318311db131"),
+    ("cyl", 6.0, 50.0): ("516dd0f78784b9dd862d00c6c297244d", "615a78316303656597f133c0bd8c63a4"),
+    ("cone", 6.0, 0.5235987755982988, 50.0): ("094bea08ed25937c9d3a4866f3bbd9a9", "5762d0ffd4aedd5f653927200380e69d"),
+    ("ballcone", 1.0, 6.0, 0.2): ("586969f5b6a8e6c43117e749edfeef39", "452b63ee704205766ae5f2fdf75241a7"),
+    ("bullcone", 2.0, 0.5, 6.0, 0.3): ("6cd54f1e6ce2b47022bcb8ed80af8dfa", "6cc28f4638175a5e9d1f303f7b222615"),
+    ("cylcone", 1.0, 6.0, 0.4): ("a6ec7d9b145aba029cd75f2fe4f3b3e6", "7dbdcb952a7af6a24b16c99d836b5a08"),
+}
+
 PINNED_WRAP = {
     "free": ("4ddea589492c4e4abf2c02febe849dae", "e5352652f6f7d26a0431def211903ab9", [("cuts", 3849)]),
     "capped": ("12b12595309e60e01843d68c18470f77", "a38a925aa69d14c65825efb358f0ef0b",
