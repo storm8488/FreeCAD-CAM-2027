@@ -139,8 +139,18 @@ def setup(proj, tmp):
         obj = proj.import_model(src, label=part, matrix=m).objects[0]
         proj.create_job([obj])
         return list(proj.job.Model.Group), []
-    if part in ("figurine4", "carpe4", "cyl4"):
-        if part == "cyl4":
+    if part in ("figurine4", "carpe4", "cyl4", "twist4"):
+        if part == "twist4":  # test_n6_matrix4: bar 40 x 16 x 12 off-centre, turned 25 deg about X, on a R6 core
+            import Part
+
+            bar = Part.makeBox(40.0, 16.0, 12.0, V(0.0, -4.0, -6.0))
+            bar.rotate(V(0, 0, 0), V(1, 0, 0), 25.0)
+            body = Part.makeCylinder(6.0, 40.0, V(0, 0, 0), V(1, 0, 0)).fuse(bar).removeSplitter()
+            path = os.path.join(tmp, "twisted.step")
+            body.exportStep(path)
+            obj = proj.import_model(path, label="twisted").objects[0]
+            stock = {"kind": "cylinder_x", "radius": 25.0, "length": 60.0, "x_start": -10.0, "center": (0.0, 0.0)}
+        elif part == "cyl4":
             import Part
 
             body = Part.makeCylinder(20.0, 60.0, V(0, 0, 0), V(1, 0, 0))

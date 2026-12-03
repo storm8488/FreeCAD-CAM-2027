@@ -91,6 +91,10 @@ MATRIX = [
     ("cyl4", "rotary3d", [3, 5], F4, False),
     ("cyl4", "wrap_contour", [1], dict(W4, _machine={"feed_mode_rotary": "G94"}), False),
     ("cyl4", "rotary3d", [3], dict(F4, _machine={"feed_mode_rotary": "G94"}), False),
+    ("twist4", "rotary4_rough", [1, 3], R4, False),
+    ("twist4", "rotary4_finish", [3, 11], F4, False),
+    ("twist4", "rotary4_rest", [11], F4, False),
+    ("twist4", "rotary3d", [6], F4, False),
     ("figurine4", "rotary4_rough", [1, 3], R4, True),
     ("figurine4", "rotary4_finish", [3, 10, 11], F4, True),
     ("figurine4", "rotary4_rest", [11], F4, True),
@@ -123,7 +127,7 @@ KIND_FR = {
 }
 PART_FR = {"tray": "plateau (STEP)", "plate": "plaque percée (STEP)", "dome": "dôme (STEP)", "sign": "enseigne (SVG)",
            "figurine3": "figurine 3 axes", "carpe3": "carpe 3 axes", "cyl4": "cylindre 4 axes",
-           "figurine4": "figurine 4 axes", "carpe4": "carpe 4 axes (Ø49)"}
+           "figurine4": "figurine 4 axes", "twist4": "barre tordue 4 axes", "carpe4": "carpe 4 axes (Ø49)"}
 
 
 def cases(args):
