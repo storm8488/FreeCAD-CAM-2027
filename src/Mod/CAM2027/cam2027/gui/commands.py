@@ -8,7 +8,7 @@ import FreeCADGui
 
 from .qt import QtCore, QtGui, QtWidgets, exec_dialog
 from ..i18n import tr, tr_msg
-from .labels import preset_label
+from .labels import import_message, preset_label
 from .. import compat
 from ..version import __version__, FREECAD_PINNED_TAG, SUPPORT_URL
 from ..project.project import Project, ExportBlocked
@@ -75,7 +75,12 @@ def center_on_axis(proj):
 
 
 def _info(text):
-    QtWidgets.QMessageBox.information(FreeCADGui.getMainWindow(), "Fraiz", text)
+    box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Information, "Fraiz", text,
+                                QtWidgets.QMessageBox.Ok, FreeCADGui.getMainWindow())
+    label = box.findChild(QtWidgets.QLabel, "qt_msgbox_label")
+    if label is not None:
+        label.setWordWrap(True)
+    exec_dialog(box)
 
 
 def warnings_box(texts, parent=None):
@@ -403,7 +408,7 @@ class ImportModel(_Base):
         FreeCADGui.SendMsgToActiveView("ViewFit")
         _after_change()
         shown = [o.Label for o in res.objects if o.TypeId.startswith(("Part::", "Mesh::"))]  # pas les repères du STEP
-        lines = [tr("Imported: {objects}", objects=", ".join(shown) or "-")]
+        lines = [import_message(shown)]
         if res.kind == "vector" and not adopted:
             if round_stock:  # brut rond déjà posé : le dessin sert à une opération enroulée, pas de panneau
                 lines.append(tr("2D drawing: the stock is round, use it as the unrolled drawing of a wrapped operation (Rotary machining or Wrapped engraving)."))  # noqa: E501
