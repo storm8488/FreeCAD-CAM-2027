@@ -1235,7 +1235,7 @@ def material_report_text(rep):
     from . import twosided as tsgui
 
     lines += tsgui.report_lines(rep)
-    lines.append(tr("Not checked: undercuts seen from the A axis, tool holder and clamps (round stock).") if rep.get("rotary")
+    lines.append(tr("Not checked: undercuts seen from the A axis and clamps (round stock).") if rep.get("rotary")
                  else tr("Not checked: vertical walls and undercuts (height map), A axis operations."))
     return "\n".join(lines)
 

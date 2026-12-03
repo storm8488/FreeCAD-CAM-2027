@@ -41,7 +41,9 @@ def verification_rows(rep):
         x, y, _z = rep["leftover_at"]
         rows.append((tr("Stock left on the part"), "info",
                      tr("max {m} mm (at X {x} Y {y}), mean {a} mm", m="%.2f" % rep["leftover_max"], x="%.1f" % x, y="%.1f" % y,
-                        a="%.2f" % rep["leftover_mean"]), tr("columns of the part top")))
+                        a="%.2f" % rep["leftover_mean"]),
+                     tr("outer surface of the part, along each ray from the A axis") if rep.get("rotary")
+                     else tr("columns of the part top")))
     corner = rep.get("unreachable_left") or {}
     if corner.get("max", 0.0) > tol:
         x, y, _z = corner["at"]
@@ -94,7 +96,7 @@ def verification_rows(rep):
         rows.append((tr("Approximation"), "info", label, tr_msg(note)))
     rows.append((tr("Machine limits"), "not_checked", tr("Checked at export (travel, feeds, spindle)"), tr("machine profile")))
     rows.append((tr("Not checked here"), "not_checked",
-                 tr("Undercuts seen from the A axis, tool holder and clamps (round stock)") if rep.get("rotary")
+                 tr("Undercuts seen from the A axis and clamps (round stock)") if rep.get("rotary")
                  else tr("Vertical walls and undercuts (height map), A axis operations"), ""))
     return rows
 
