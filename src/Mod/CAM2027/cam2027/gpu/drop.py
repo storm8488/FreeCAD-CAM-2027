@@ -260,6 +260,8 @@ inline real contact(real x, real R, int kind, const real *P, real ax, real ay, r
 inline real contact_bull(real x, real R, const real *P, real ax, real ay, real az, real bx, real by, real bz,
                          real cx, real cy, real cz, real nx, real ny, real nz, int face, real cur) {
     real best = -INFINITY, q, rho = 0.0;
+    /* tout contact est sous le point touché, donc sous le plus haut sommet : facette entière écartée */
+    if (fmax(az, fmax(bz, cz)) + 1e-6 <= cur) return -INFINITY;
     q = sqrt((x - ax) * (x - ax) + ay * ay); if (q <= R) best = fmax(best, az - cutter_height(q, R, 2, P));
     q = sqrt((x - bx) * (x - bx) + by * by); if (q <= R) best = fmax(best, bz - cutter_height(q, R, 2, P));
     q = sqrt((x - cx) * (x - cx) + cy * cy); if (q <= R) best = fmax(best, cz - cutter_height(q, R, 2, P));
