@@ -9,13 +9,19 @@
 # Dossier par défaut : %USERPROFILE%\Fraiz. L'ancien dossier %USERPROFILE%\CAM2027 (-OldDest) est d'abord repris
 # (déplacé, puis reconstruit) si Fraiz n'existe pas encore et si Fraiz ne tourne pas depuis l'ancien dossier.
 #
+# Calcul GPU : pyopencl (5 wheels verifiees par SHA-256) est mis dans <Dest>\gpu\site avec THIRD-PARTY-LICENSES.md ;
+# wheels cherchees dans -GpuWheels (defaut : gpu-wheels a la racine du depot) ; absentes : Fraiz est construit
+# sans GPU (message clair), -NoGpu pour ne pas essayer.
+#
 # Usage : powershell -ExecutionPolicy Bypass -File scripts\build-distribution.ps1 [-Source <dossier>] [-Dest <dossier>]
 
 param(
     [string]$Source = "$env:LOCALAPPDATA\CAM2027\FreeCAD-1.1.4\FreeCAD_1.1.4-Windows-x86_64-py311",
     [string]$Dest = "$env:USERPROFILE\Fraiz",
     [string]$OldDest = "$env:USERPROFILE\CAM2027",
-    [string[]]$KeepExtra = @()
+    [string[]]$KeepExtra = @(),
+    [string]$GpuWheels = "",
+    [switch]$NoGpu
 )
 
 $ErrorActionPreference = "Stop"
@@ -97,6 +103,20 @@ $env:CAM2027_ICON_SRC = "$Dest\branding\cam2027-icon.png"
 $env:CAM2027_ICON_OUT = "$Dest\branding\fraiz.ico"
 & "$Dest\bin\FraizCmd.exe" "$Root\scripts\make-icon.py" 2>&1 | Out-Null
 if (-not (Test-Path "$Dest\branding\fraiz.ico")) { Write-Warning "icône .ico non générée" }
+
+# Calcul GPU : jamais bloquant. Echec ou wheels absentes : message clair, Fraiz fonctionne sur le CPU.
+function Add-FraizGpu([string]$Fraiz, [string]$Wheels) {
+    $py = Join-Path $Fraiz "bin\python.exe"
+    $install = Join-Path $Root "src\Mod\CAM2027\cam2027\gpu\install.py"
+    if (-not (Test-Path $py)) { Write-Warning "Calcul GPU non livre : python.exe absent de $Fraiz\bin."; return }
+    $out = & $py -I $install --wheels $Wheels --into-fraiz $Fraiz 2>&1 | ForEach-Object { "$_" }
+    if ($LASTEXITCODE -eq 0) { Write-Host "Calcul GPU (pyopencl) livre dans $Fraiz\gpu\site" }
+    else {
+        Write-Warning ("Calcul GPU non livre ({0}). Fraiz fonctionnera sur le CPU. Pour l'ajouter plus tard : scripts\install-gpu.ps1 -Download -Fraiz {1}" -f (($out | Out-String).Trim()), $Fraiz)
+    }
+}
+if (-not $GpuWheels) { $GpuWheels = Join-Path $Root "gpu-wheels" }
+if ($NoGpu) { Write-Host "Calcul GPU ignore (-NoGpu)." } else { Add-FraizGpu $Dest $GpuWheels }
 
 $size = (Get-ChildItem $Dest -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
 $mods = (Get-ChildItem "$Dest\Mod" -Directory | Select-Object -ExpandProperty Name) -join ", "

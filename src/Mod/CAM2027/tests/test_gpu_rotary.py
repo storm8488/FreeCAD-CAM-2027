@@ -376,6 +376,62 @@ class TestGpuSettings(unittest.TestCase):
         finally:
             install.manifest = orig
 
+    def test_install_into_fraiz_folder(self):
+        """``<Fraiz>/gpu/site`` + licences a cote, trouve ensuite par ``runner.site_dir`` ; SHA faux : refus, rien de laisse."""
+        import shutil
+
+        from cam2027.gpu import install, runner
+
+        orig = install.manifest
+        fraiz = os.path.join(self.tmp, "Fraiz")
+        os.makedirs(fraiz)
+        try:
+            wheels, manifest = self._fake_wheels(bad=True)
+            install.manifest = lambda: manifest
+            with self.assertRaisesRegex(RuntimeError, "SHA-256"):
+                install.install_into_fraiz(wheels, fraiz)
+            self.assertEqual(os.listdir(fraiz), [])  # ni gpu, ni dossier temporaire
+            with self.assertRaisesRegex(RuntimeError, "not found"):
+                install.install_into_fraiz(wheels, os.path.join(self.tmp, "nowhere"))
+            self.assertFalse(os.path.exists(os.path.join(self.tmp, "nowhere")))
+            shutil.rmtree(wheels)
+            wheels, manifest = self._fake_wheels()
+            install.manifest = lambda: manifest
+            site = install.install_into_fraiz(wheels, fraiz)
+            self.assertEqual(site, os.path.join(fraiz, "gpu", "site"))
+            self.assertTrue(os.path.isfile(os.path.join(fraiz, "gpu", "THIRD-PARTY-LICENSES.md")))
+            self.assertEqual(sorted(os.listdir(os.path.join(fraiz, "gpu"))),
+                             ["THIRD-PARTY-LICENSES.md", "installed.json", "site"])
+            real = install._home
+            install._home = lambda: fraiz + os.sep
+            try:
+                with _Env(CAM2027_GPU_SITE=None, CAM2027_GPU_DIR=os.path.join(self.tmp, "user")):
+                    self.assertEqual(os.path.normpath(runner.site_dir()), site)
+            finally:
+                install._home = real
+        finally:
+            install.manifest = orig
+
+    def test_install_cli_into_fraiz_without_wheels_leaves_nothing(self):
+        """Ligne de commande (celle de build-distribution) : wheels absentes => code 1, message, rien dans Fraiz."""
+        import subprocess
+        import sys
+
+        from cam2027.gpu import install
+
+        fraiz = os.path.join(self.tmp, "Fraiz")
+        os.makedirs(fraiz)
+        exe = sys.executable
+        if not os.path.basename(exe).lower().startswith("python"):  # freecadcmd : le python est a cote
+            exe = os.path.join(os.path.dirname(exe), "python.exe")
+        if not os.path.isfile(exe):
+            self.skipTest("no python.exe to run install.py")
+        r = subprocess.run([exe, "-I", install.__file__, "--wheels", os.path.join(self.tmp, "none"), "--into-fraiz", fraiz],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("wheel missing", r.stderr)
+        self.assertEqual(os.listdir(fraiz), [])
+
     def test_manifest_and_licenses_file_agree(self):
         """Les 5 paquets du manifeste, chacun avec sa licence, sont dans le fichier des licences."""
         from cam2027.gpu import install

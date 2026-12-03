@@ -7,7 +7,11 @@ processus GPU (``drop.py``) ajoute ce dossier a son ``sys.path`` (``runner.site_
 
 Dossier par defaut : ``%LOCALAPPDATA%\\Fraiz\\gpu`` (variable ``CAM2027_GPU_DIR`` pour un autre).
 
-    python.exe -I install.py [--wheels <dossier des .whl>] [--dest <dossier>] [--download] [--status]
+    python.exe -I install.py [--wheels <dossier des .whl>] [--dest <dossier> | --into-fraiz <dossier de Fraiz>]
+                             [--download] [--status]
+
+``--into-fraiz`` installe dans ``<dossier de Fraiz>/gpu/site`` (copie autonome : c'est le premier endroit regarde par
+Fraiz, voir ``bundled_site``), avec ``THIRD-PARTY-LICENSES.md`` a cote de ``site``.
 
 ``--download`` telecharge d'abord les wheels (pip, versions du manifeste) dans ``--wheels``.
 Sans option : cherche les wheels dans ``./gpu-wheels``. Module standard seulement (pas de FreeCAD requis)."""
@@ -97,6 +101,7 @@ def install(wheels_dir, dest=None):
         if sha256(path) != pkg["sha256"]:
             raise RuntimeError("wrong SHA-256 for %s: not the file of the manifest" % pkg["file"])
         paths.append(path)
+    created = not os.path.isdir(dest)
     os.makedirs(dest, exist_ok=True)
     stage = tempfile.mkdtemp(prefix="site-new-", dir=dest)
     try:
@@ -117,27 +122,51 @@ def install(wheels_dir, dest=None):
         shutil.rmtree(old, ignore_errors=True)
     except BaseException:
         shutil.rmtree(stage, ignore_errors=True)
+        if created:  # rien de laisse : le dossier cree pour l'occasion disparait aussi
+            shutil.rmtree(dest, ignore_errors=True)
         raise
     with open(os.path.join(dest, "installed.json"), "w", encoding="utf-8") as f:
         json.dump({"packages": [(p["name"], p["version"]) for p in m["packages"]]}, f)
     return os.path.join(dest, "site")
 
 
+def fraiz_gpu_dir(fraiz):
+    """Dossier du calcul GPU livre dans un dossier de Fraiz : ``<fraiz>/gpu``."""
+    return os.path.join(fraiz, "gpu")
+
+
+def install_into_fraiz(wheels_dir, fraiz):
+    """Installe dans ``<fraiz>/gpu/site`` (wheels verifiees, remplacement d'un bloc) et copie
+    ``THIRD-PARTY-LICENSES.md`` dans ``<fraiz>/gpu``. ``RuntimeError`` (rien de laisse) si le dossier de Fraiz
+    n'existe pas, si une wheel manque ou si sa somme est fausse ; retourne le dossier ``site``."""
+    if not os.path.isdir(fraiz):
+        raise RuntimeError("Fraiz folder not found: %s" % fraiz)
+    dest = fraiz_gpu_dir(fraiz)
+    site = install(wheels_dir, dest)
+    shutil.copyfile(os.path.join(HERE, "THIRD-PARTY-LICENSES.md"), os.path.join(dest, "THIRD-PARTY-LICENSES.md"))
+    return site
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--wheels", default="gpu-wheels", help="dossier des wheels (defaut : ./gpu-wheels)")
     ap.add_argument("--dest", default=None, help="dossier du calcul GPU (defaut : %%LOCALAPPDATA%%\\Fraiz\\gpu)")
+    ap.add_argument("--into-fraiz", default=None, metavar="DIR",
+                    help="installer dans <dossier de Fraiz>/gpu/site (copie autonome)")
     ap.add_argument("--download", action="store_true", help="telecharger d'abord les wheels avec pip")
     ap.add_argument("--status", action="store_true", help="dire seulement si pyopencl est installe")
     a = ap.parse_args(argv)
+    if a.into_fraiz and a.dest:
+        ap.error("--into-fraiz and --dest are exclusive")
     if a.status:
-        site = os.path.join(a.dest, "site") if a.dest else default_site()
+        site = (os.path.join(fraiz_gpu_dir(a.into_fraiz), "site") if a.into_fraiz
+                else os.path.join(a.dest, "site") if a.dest else default_site())
         print("installed: %s (%s)" % (installed(site), site))
         return 0 if installed(site) else 1
     try:
         if a.download:
             download(a.wheels)
-        site = install(a.wheels, a.dest)
+        site = install_into_fraiz(a.wheels, a.into_fraiz) if a.into_fraiz else install(a.wheels, a.dest)
     except (RuntimeError, subprocess.CalledProcessError, OSError, zipfile.BadZipFile) as e:
         print("GPU install failed: %s" % e, file=sys.stderr)
         return 1

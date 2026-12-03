@@ -23,6 +23,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install-shortcut.ps1
   `%USERPROFILE%\Fraiz` si celui-ci n'existe pas encore et si Fraiz ne tourne pas depuis l'ancien dossier ; sinon un
   message le dit et l'ancien dossier est gardé (le raccourci le vise alors). `uninstall.ps1 -RemoveApp` supprime
   les deux dossiers, sauf celui depuis lequel Fraiz tourne encore.
+- Calcul GPU : `build-distribution.ps1` met pyopencl (5 wheels vérifiées par SHA-256, `gpu-wheels\` à la racine du dépôt ou `-GpuWheels`) dans `<Fraiz>\gpu\site` avec `THIRD-PARTY-LICENSES.md` à côté ; wheels absentes : la distribution se construit quand même, sans GPU, avec un message (`-NoGpu` pour ne pas essayer). Ajout après coup : `scripts\install-gpu.ps1 -Download -Fraiz <dossier>` ; `uninstall.ps1 -RemoveApp` l'emporte avec le logiciel.
 - Réglages et bibliothèque d'outils : `%APPDATA%\Fraiz\v1-1\` (séparé de FreeCAD).
 - Désinstaller : `scripts\uninstall.ps1 -RemoveApp` (bibliothèques d'outils copiées d'abord dans
   `Documents\CAM2027-library-backup\<n>-<profil>`, projets jamais supprimés).
