@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+"""Nuit 7 (N7-GOUGE): 4-axis material check, shank and holder against the stock left along the WHOLE path.
+
+User case (figurine, roughing then finishing with T11): the 4-axis check said "flute length: NOT CHECKED" and
+"tool holder: NOT CHECKED" for every program, because it only looked at the first descent of each operation."""
+
+import unittest
+from unittest.mock import patch
+
+from cam2027.project import sim_rotary
+from tests.test_n6_post4 import operation, project
+
+
+def _check(proj):
+    with patch.object(proj, "compute"):
+        return sim_rotary.material_check(proj, resolution=1.)
+
+
+def _program(proj, op, lines, flute, stickout):
+    asm, tool, _holder = proj.library.resolve_assembly(proj.registry[op.Name]["assembly_id"])
+    tool.geometry.flute_length = flute
+    tool.geometry.shoulder_length = flute
+    asm.stickout = stickout
+    # imported/edited program: kept as written (no regeneration)
+    op.Gcode = ["G94", "G0 Z60"] + lines + ["G0 Z60"]
+    proj.doc.recompute()
+
+
+class TestBodiesAlongThePath(unittest.TestCase):
+    def test_generated_finish_with_long_flutes_is_checked_ok(self):
+        # 6 mm ball, 15 mm of flutes, 35 mm stickout, round stock R10: nothing above the flutes can reach the
+        # stock (the tip never goes below the A axis): both checks are done, not "not checked".
+        proj, _source = project()
+        self.addCleanup(proj.close)
+        operation(proj, "rotary4_finish")
+        proj.compute()
+        col = _check(proj)["collisions"]
+        self.assertEqual((col["flute_length"], col["holder"]), ("ok", "ok"), col)
+        self.assertEqual([e for e in col["events"] if e[0] in ("flute_length", "holder")], [])
+
+    def test_shank_rubbing_after_the_first_descent_is_reported(self):
+        # First descent 0.5 mm deep (clear); later in the same operation a 7 mm plunge with 4 mm of flutes into
+        # the full stock: the shank rubs 3 mm. Only the first descent was checked before.
+        proj, _source = project()
+        self.addCleanup(proj.close)
+        op = operation(proj, "rotary4_finish")
+        _program(proj, op, ["G0 X6 Y0 A0", "G1 Z9.5 F120", "G1 A90", "G0 Z60", "G0 X-6 A180", "G1 Z3", "G1 A200"],
+                 flute=4., stickout=30.)
+        rep = _check(proj)
+        col = rep["collisions"]
+        shank = [e for e in col["events"] if e[0] == "flute_length"]
+        self.assertEqual(col["flute_length"], "collision", col)
+        self.assertEqual(len(shank), 1, shank)
+        self.assertAlmostEqual(shank[0][3][0], -6., places=3)  # at the deep plunge, not the first descent
+        self.assertGreater(shank[0][4], 2.5)
+        self.assertEqual(col["holder"], "ok")
+
+    def test_stock_removed_earlier_in_the_operation_is_not_a_collision(self):
+        # Flat 6 mm, 4 mm of flutes, levels 2 mm apart over a band wider than the shank: each level is plunged
+        # into stock that the level above already removed; checked against the stock left at that move, not the
+        # stock before the operation (all moves are in one block of BODY_BLOCK).
+        proj, _source = project()
+        self.addCleanup(proj.close)
+        op = operation(proj, "rotary4_rough")
+        lines, a = ["G0 X-9 Y0 A0"], 0
+        for z in (8, 6, 4, 2):
+            lines.append("G1 Z%g F120" % z)
+            for x in (-9, -6, -3):
+                a += 360
+                lines += ["G1 X%g" % x, "G1 A%d" % a]
+            lines.append("G1 X-9")
+        _program(proj, op, lines, flute=4., stickout=30.)
+        col = _check(proj)["collisions"]
+        self.assertEqual([e for e in col["events"] if e[0] in ("flute_length", "holder")], [])
+        self.assertEqual((col["flute_length"], col["holder"]), ("ok", "ok"), col)
+
+
+class TestRotaryStockLeft(unittest.TestCase):
+    def test_stock_left_is_measured_around_the_a_axis_and_labelled_so(self):
+        # Part R8, stock R10: a flat 6 mm cuts down to R8 over A 0..120 deg only. The stock left (2 mm) is measured
+        # on the radius map, on the side the cut did not reach (a 3-axis top-column map cannot see it), and the
+        # verification window names that measure, not the 3-axis "columns of the part top".
+        import math
+
+        from cam2027.gui import verification
+        from cam2027.i18n import tr
+
+        proj, _source = project()
+        self.addCleanup(proj.close)
+        op = operation(proj, "rotary4_rough")
+        lines = ["G0 X3 Y0 A0", "G1 Z8 F120", "G1 A120", "G1 X6", "G1 A0", "G1 X9", "G1 A120"]
+        _program(proj, op, lines, flute=18., stickout=35.)
+        rep = _check(proj)
+        self.assertAlmostEqual(rep["leftover_max"], 2., delta=0.1)
+        x, y, z = rep["leftover_at"]
+        self.assertAlmostEqual(math.hypot(y, z), 8., delta=0.1)  # on the part surface, around the axis
+        # about 2 mm on the 240 deg the cutter did not reach, 0 on the 120 deg it cut: mean about 2 x 240 / 360
+        self.assertAlmostEqual(rep["leftover_mean"], 4. / 3., delta=0.25)
+        scopes = {row[0]: row[3] for row in verification.verification_rows(rep)}
+        self.assertNotEqual(scopes[tr("Stock left on the part")], tr("columns of the part top"))
+        rows = {row[0]: row[2] for row in verification.verification_rows(rep)}
+        self.assertNotIn(tr("Tool holder").lower(), rows[tr("Not checked here")].lower())
+
+
+if __name__ == "__main__":
+    unittest.main()
