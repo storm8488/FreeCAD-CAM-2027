@@ -186,6 +186,32 @@ class TestZMapGpu(unittest.TestCase):
         np.testing.assert_array_equal(cpu, gpu)
         self.assertTrue((cpu > h + 0.01).any())  # des coins hors de portée existent
 
+    def test_model_heights_identical(self):
+        """Hauteurs de la pièce (triangles rastérisés, décalages latéraux des parois) : identiques au bit près."""
+        import FreeCAD
+        import numpy as np
+        import Part
+
+        from cam2027.project import sim
+
+        plate = Part.makeBox(60, 40, 5)
+        dome = Part.makeSphere(25.0, FreeCAD.Vector(30, 20, -15)).common(Part.makeBox(60, 40, 30, FreeCAD.Vector(0, 0, 5)))
+        pocket = Part.makeCylinder(4.0, 10.0, FreeCAD.Vector(8, 8, 1))
+        shape = plate.fuse(dome).cut(pocket)
+        for res in (0.25, 0.37):
+            z = sim.ZMap(-2, -2, 62, 42, 31.0, res)
+            with _Env(CAM2027_GPU="0"):
+                cpu = sim.model_heights(z, [shape], lateral=sim.WALL_TOLERANCE)
+            with _GpuOn():
+                gpu = sim.model_heights(z, [shape], lateral=sim.WALL_TOLERANCE)
+                from cam2027.gpu import runner
+
+                self.assertTrue(runner.status()[0], runner.status()[1])
+                self.assertGreater(runner._STATE.get("zmap_tasks", 0), 0)
+            for a, b in zip(cpu, gpu):
+                np.testing.assert_array_equal(a, b)
+            self.assertTrue(np.isfinite(cpu[0]).any() and np.isinf(cpu[1]).any())
+
     def test_material_check_same_report(self):
         """Dôme : ébauche plate + finition boule ; même rapport et même carte finale avec et sans GPU."""
         import numpy as np

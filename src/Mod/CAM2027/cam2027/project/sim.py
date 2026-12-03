@@ -1258,6 +1258,30 @@ def _mesh_source_known(src, signature):
     return None
 
 
+def _raster_gpu(zmap, a, b, c, det, offsets, hs):
+    """``_raster_max`` de tous les triangles pour chaque décalage de ``offsets`` par la carte graphique
+    (``gpu.heightmap``, tâche ``zraster`` : mêmes formules, maximum atomique) ; True si ``hs`` est à jour, False
+    (rien n'est modifié) : calcul CPU."""
+    np = _np()
+    from ..gpu import runner
+
+    res = zmap.res
+    xspan = np.maximum(np.maximum(a[:, 0], b[:, 0]), c[:, 0]) - np.minimum(np.minimum(a[:, 0], b[:, 0]), c[:, 0])
+    yspan = np.maximum(np.maximum(a[:, 1], b[:, 1]), c[:, 1]) - np.minimum(np.minimum(a[:, 1], b[:, 1]), c[:, 1])
+    work = float(((xspan / res + 2) * (yspan / res + 2)).sum()) * len(offsets)
+    if not runner.heightmap_wanted(work):
+        return False
+    out = runner.heightmap_task({"task": np.array("zraster"), "h": np.stack(hs), "tri": np.hstack([a, b, c]),
+                                 "det": det, "xs": zmap.xs, "ys": zmap.ys,
+                                 "grid": np.array([zmap.x0, zmap.y0, zmap.res]),
+                                 "offsets": np.array(offsets, dtype=float).reshape(-1, 2)})
+    if out is None or out.shape != (len(hs),) + hs[0].shape:
+        return False
+    for h, o in zip(hs, out):
+        h[...] = o
+    return True
+
+
 def model_heights(zmap, shapes, deflection=MODEL_DEFLECTION, lateral=0.0):
     """Hauteur du dessus des pièces au centre de chaque colonne (-inf hors pièce).
 
@@ -1283,6 +1307,8 @@ def model_heights(zmap, shapes, deflection=MODEL_DEFLECTION, lateral=0.0):
         keep = np.abs(det) >= 1e-12  # faces verticales vues de dessus
         a, b, c, det = a[keep], b[keep], c[keep], det[keep]
         if not len(det):
+            continue
+        if _raster_gpu(zmap, a, b, c, det, offsets, hs):  # carte graphique : mêmes hauteurs au bit près
             continue
         for (ox, oy), h in zip(offsets, hs):
             for s0 in range(0, len(det), _RASTER_TRIANGLES):
